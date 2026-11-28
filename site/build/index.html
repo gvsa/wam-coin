@@ -153,7 +153,7 @@ sudo ln -sf /usr/local/bin/bitcoin-cli /usr/local/bin/wam-cli</code></pre>
 <hr>
 <h2 id="7-build-the-pool-s-native-addon">7. Build the pool's native addon</h2>
 <pre><code>cd pool
-npm install
+npm ci
 cd native
 RANDOMX_INCLUDE="$PWD/../../build/randomx/src" \
 RANDOMX_LIB="$PWD/../../build/randomx/build/librandomx.a" \
