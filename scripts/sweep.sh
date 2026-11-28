@@ -194,7 +194,29 @@ run "every link resolves"        "$PY" scripts/check_links.py
 # a note about moving the private key onto stdin two hundred lines below the
 # function that put the password on the command line. Both written by people
 # who knew the rule. Reported 13 November 2026.
-run "no RPC password in argv"    "$PY" scripts/check_rpc_secrets.py
+# WIDENED FROM ONE FLAG TO EVERY TOOL, 28 NOVEMBER 2026.
+#
+# That check was widened five times, once per outside report, each time
+# adding one more SPELLING of `-rpcpassword`. On 27 November a reporter sent
+# `redis-cli -a "$P"` and it passed the tree, because the string
+# "rpcpassword" was not in the line. Sweeping the whole class -- every tool
+# this repository invokes that takes a secret in argv -- found two more that
+# nobody had reported: deploy/wam-backup.sh on every scheduled backup, and
+# bots/setup.sh with the NODE's RPC password on a curl command line. bots/
+# was not in the list of directories the check scanned, so it had two ways to
+# miss and used both. It reads every script in the repository now.
+run "no secret in any argv"      "$PY" scripts/check_rpc_secrets.py
+
+# AND THE GUARD ITSELF IS WATCHED FAILING.
+#
+# Every one of those five widenings was made because somebody outside this
+# project ran the guard against a line nobody here had ever run it against.
+# This plants one live command line per catalogue entry and requires a
+# refusal for each, and the shapes that must stay quiet alongside them. It
+# found a real hole on its first run: in a Python file an unquoted word in
+# an argv list is a VARIABLE, and the test for "could this be real" was
+# looking for a shell `$`.
+run "and that guard can fail"    "$PY" scripts/test/test_argv_secret_catalogue.py
 
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
@@ -291,6 +313,20 @@ run "the published constants are the enforced ones" \
 # checked against each other.
 run "pool, miner and node agree on addresses" \
     "$PY" scripts/check_address_agreement.py
+
+# AND EVERY OPERATOR SCRIPT STARTS AGAINST EVERY CONFIG WE SHIP.
+#
+# pool/scripts/resolve_lost_payment.js read config.daemon where every shipped
+# config writes daemons, so it exited 2 on "at least one daemon must be
+# configured" before printing a line -- and it is the script somebody reaches
+# for when a payment has ALREADY gone wrong. check_pool_config_keys.py refuses
+# the shape; this starts each one and requires that it gets past its own
+# configuration before it fails at anything else.
+#
+# The commit that fixed that script said this file ran "every operator script
+# in this directory once against a shipped config". This file did not exist
+# for two days, and the sweep found the dangling reference, not a person.
+run "operator scripts start"     bash scripts/test/test_pool_scripts_start.sh
 
 # And the phone runs the same miner as the desktop. contrib/ carries its own
 # copy of miner/src for the Gradle build, and on 8 November two reported and

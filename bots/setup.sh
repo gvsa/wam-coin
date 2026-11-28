@@ -294,7 +294,23 @@ RPC_PORT="${RPC_PORT:-9554}"
 # Proven, not assumed. One call now, against the real node, so a wrong port or
 # a wrong password is a message here rather than a bot that starts cleanly and
 # announces nothing.
-CHAIN=$(curl -sS -m 15 --user "$RPC_USER:$RPC_PASS" \
+# THE CREDENTIALS GO IN ON STDIN, NOT IN ARGV.
+#
+# This read `curl --user "$RPC_USER:$RPC_PASS"`, which put the NODE's RPC
+# password into /proc/<pid>/cmdline, where every other local account could
+# read it with `ps`. Nobody reported this one: it was found on 2026-11-28 by
+# sweeping the class after the same mistake was reported in
+# scripts/sweep_pool_fee.py, which is also when it turned out that
+# scripts/check_rpc_secrets.py never looked in bots/ at all.
+#
+# `-K -` makes curl read its options from standard input. -d supplies the
+# body inline, so stdin is free. Quotes and backslashes are escaped because
+# a curl config file reads them.
+_RPC_CRED="$RPC_USER:$RPC_PASS"
+_RPC_CRED="${_RPC_CRED//\\/\\\\}"
+_RPC_CRED="${_RPC_CRED//\"/\\\"}"
+CHAIN=$(printf 'user = "%s"\n' "$_RPC_CRED" \
+        | curl -sS -m 15 -K - \
         -H 'Content-Type: application/json' \
         -d '{"jsonrpc":"2.0","id":1,"method":"getblockchaininfo","params":[]}' \
         "http://127.0.0.1:$RPC_PORT/" 2>/dev/null \

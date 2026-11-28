@@ -3,10 +3,18 @@
 # Distributed under the MIT software license, see COPYING.
 """
 ===============================================================================
- check_rpc_secrets.py -- no RPC password reaches a command line
+ check_rpc_secrets.py -- no secret reaches any command line
 ===============================================================================
 
      python3 scripts/check_rpc_secrets.py
+
+ THE NAME IS HISTORIC AND THE QUESTION IS NOT
+
+ This file was called check_rpc_secrets.py because it was written about one
+ flag, `-rpcpassword`. The name is kept because five other files cite it by
+ name in comments that record who reported what and when, and rewriting those
+ would falsify the record. What it asks has changed, and the reason it changed
+ is the whole point of the file.
 
  WHY THIS EXISTS
 
@@ -36,27 +44,66 @@
  Both were written by people who knew the rule. Knowing it is not the same as
  having it checked, which is the only reason this file exists.
 
- WHAT THIS DOES
+ AND THEN IT WAS WIDENED FOUR TIMES, ONCE PER REPORT, AND NEVER ONCE ASKED
+ THE GENERAL QUESTION
 
- Refuses the password option on a command line when its value comes from a
- variable -- a variable can hold the real password. A hard-coded literal in a
- file that only ever starts a throwaway regtest node is a fixture, not a
- secret, and is left alone.
+   2026-11-21   `-rpcpassword "$P"`, the separated spelling, was invisible.
+   2026-11-22   `["-rpcpassword", p]`, the argv-list spelling, was invisible.
+                Reported by Warung Bunda Kanse Bunda.
+   2026-11-26   `python3 - "$RPC_PASS"`, a secret as a bare positional with
+                no flag at all, was invisible. Reported by Radenlingga, who
+                read it out of /proc/<pid>/cmdline of a live process.
+   2026-11-26   this script's own argv -- a parent that offers --rpcpassword
+                as its own option. Reported by mpit.
+
+ Four reports, four patches, each adding one more SPELLING of one flag. On
+ 2026-11-27 a reporter sent `redis-cli -a "$P"` in scripts/sweep_pool_fee.py
+ and this file passed the tree while it stood, because the string
+ "rpcpassword" was not in it.
+
+ Sweeping the class on 2026-11-28 -- every tool this repository invokes that
+ takes a secret on its command line, not one flag -- found two more that
+ nobody had reported:
+
+   deploy/wam-backup.sh     redis-cli -a "$RP", on every scheduled backup
+   bots/setup.sh            curl --user "$RPC_USER:$RPC_PASS", and that one
+                            is the node's RPC password, not Redis's
+
+ bots/ was not even in the list of directories this file scanned. A guard
+ with a directory list has a second way to miss, and it used both.
+
+ WHAT THIS DOES NOW
+
+ It carries a catalogue of TOOLS AND THE FLAGS THAT TAKE A SECRET -- not a
+ catalogue of spellings of one flag -- and it reads every script in the
+ repository rather than a list of directories. The flag is only a secret flag
+ for the tool it belongs to: `-a` is a password for redis-cli and is `--all`
+ for half a dozen other programs, so the tool has to be on the line.
+
+ A value that is a variable, a format slot or a concatenation can hold the
+ real secret at run time and is refused. A bare literal in a file that only
+ ever starts a throwaway regtest node is a fixture, not a secret.
 
  WHAT IT DOES NOT DO
 
- It does not know whether a password reaches a terminal by some other route:
- an `echo` of an array, a log line, a shell trace. Those are real and this
- reads argv construction only. It is a floor, not a ceiling.
+ It does not know whether a secret reaches a terminal by some other route: an
+ `echo` of an array, a log line, a shell trace. Those are real and this reads
+ argv construction only. It is a floor, not a ceiling.
 
- THE TWO WAYS TO DO IT INSTEAD
+ THE SAFE FORM, PER TOOL
 
-   cookie auth    -- pass nothing. wam-cli reads <datadir>/.cookie, which the
-                     node writes mode 0600 and rewrites on every restart.
-   -stdinrpcpass  -- wam-cli reads the password as the first line of standard
-                     input. It composes with -stdin, which takes the
-                     remaining lines as arguments, so a key and a password can
-                     travel together without either being an argument.
+   wam-cli/wamd   pass nothing and let it read <datadir>/.cookie, which the
+                  node writes mode 0600 and rewrites on every restart; or
+                  -stdinrpcpass, which reads the password as the first line
+                  of standard input.
+   redis-cli      REDISCLI_AUTH=... in the environment. /proc/<pid>/environ
+                  is readable by the process's own user and root, and by
+                  nobody else.
+   curl / wget    --netrc-file, or -K - and feed `user = a:b` on stdin.
+   gpg            --passphrase-file or --passphrase-fd, never --passphrase.
+   mysql/psql     a defaults file, or PGPASSWORD in the environment.
+   openssl        -pass file:... or -pass fd:..., never -pass pass:...
+   ssh            a key, or sshpass -f, never sshpass -p.
 ===============================================================================
 """
 
@@ -75,71 +122,130 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
 
-# Everything that could invoke wam-cli or wamd.
-WHERE = ["scripts/*.sh", "scripts/*.py", "scripts/test/*.sh", "scripts/lib/*.sh",
-         "ops/*.py", "ops/*.sh", "deploy/**/*.sh", "miner/*.sh", "pool/*.js",
-         "pool/lib/*.js", "contrib/**/*.sh", "install.sh"]
+# EVERY SCRIPT, NOT A LIST OF DIRECTORIES.
+#
+# The list this file used to carry named eleven globs and did not name bots/,
+# which is where the node's RPC password was sitting on a curl command line.
+# A directory that nobody remembered to add is indistinguishable from a
+# directory with nothing wrong in it, and the summary said 186 scripts
+# scanned either way.
+SUFFIXES = {".sh", ".bash", ".py", ".js", ".mjs", ".cjs", ".yml", ".yaml",
+            ".ps1", ".bat", ".service", ".timer"}
 
-# BOTH SPELLINGS, BECAUSE ARGV DOES NOT CARE WHICH ONE YOU WROTE.
+# Not ours to fix, or not a command line.
+SKIP_DIRS = {".git", "build", "out", "node_modules", "__pycache__", "patches",
+             "depends", "venv", ".venv", "dist"}
+
+# A SECRET FLAG BELONGS TO A TOOL.
 #
-# This matched `-rpcpassword=VALUE` only. `-rpcpassword "$PASS"` -- the
-# separated form, which bitcoin-cli accepts identically and which
-# scripts/test_miner.sh already uses -- was invisible to it, and so was the
-# Python list form `[..., "-rpcpassword", pw]`. The guard exists because two
-# key-handling scripts put the password in argv, where /proc/<pid>/cmdline
-# makes it readable by every account on the machine; it would not have
-# caught the same mistake written the other way round.
+# (name, tool pattern, flag pattern, the safe form)
 #
-# Found in the pre-release review of v0.1.15. Nothing in the tree violates
-# it today -- the only separated uses are literals in a test -- which is
-# exactly when a hole is worth closing.
+# The flag pattern must not match the safe spelling of itself: --passphrase
+# is a secret and --passphrase-file is the fix, so the boundary is explicit.
 # wam:quote-begin
-# THE ARGV-LIST FORM, WHICH THIS MISSED WHILE SAYING IT DID NOT.
-#
-# The pattern required `=` or whitespace immediately after the option. In
-# Python's subprocess form the option is followed by a QUOTE and a comma --
-# ["-rpcpassword", pw] -- so it never matched, and the comment above claimed
-# the opposite in so many words.
-#
-# Nothing in the tree violates it today, so the defect is in the guard: the
-# next script written the idiomatic way, which is also the way the original
-# argv-password bug was actually written, sails through the release gate and
-# puts the password back in /proc/<pid>/cmdline for every account on the box.
-#
-# Reported by Warung Bunda Kanse Bunda on 2026-11-22, who ran this module's
-# own OPT over five spellings of the list form and got NO MATCH on all five.
-#
-# Three alternatives now, in order: `=value`, whitespace `value`, and the
-# list form -- a closing quote, then a comma or whitespace, then the value.
-# THE SHAPE THAT ACTUALLY HAPPENED, AND NOTHING WIDER.
-#
+CATALOGUE = [
+    ("wam-cli / wamd",
+     r"wam-cli|wamd|bitcoin-cli|bitcoind",
+     r"-{1,2}rpcpassword",
+     "let it read the .cookie file, or use -stdinrpcpass"),
+
+    ("redis-cli",
+     r"redis-cli",
+     r"-a(?![-\w])|--pass(?![-\w])",
+     "REDISCLI_AUTH=... in the environment"),
+
+    ("curl / wget",
+     r"\bcurl\b|\bwget\b",
+     r"-u(?![-\w])|--user(?![-\w])|--password(?![-\w])",
+     "--netrc-file, or -K - with the credentials on stdin"),
+
+    ("gpg",
+     r"\bgpg\b|\bgpg2\b",
+     r"--passphrase(?![-\w])",
+     "--passphrase-file or --passphrase-fd"),
+
+    ("mysql / psql",
+     r"\bmysql\b|\bmysqladmin\b|\bmysqldump\b|\bpsql\b",
+     r"-p(?=[\"'$])|--password(?![-\w])",
+     "a defaults file, or PGPASSWORD in the environment"),
+
+    ("openssl",
+     r"\bopenssl\b",
+     r"-pass(?:in|out)?\s+pass:",
+     "-pass file:... or -pass fd:..."),
+
+    ("sshpass",
+     r"\bsshpass\b",
+     r"-p(?![-\w])",
+     "a key, or sshpass -f with the password in a file"),
+
+    # Nobody's tool in particular. A flag spelled this way takes a secret
+    # whatever program reads it, and the value test is what keeps it quiet.
+    ("any program",
+     r".",
+     r"--token(?![-\w])|--api-key(?![-\w])|--apikey(?![-\w])"
+     r"|--secret(?![-\w])|--auth-token(?![-\w])|--access-key(?![-\w])",
+     "read it from the environment or from a file"),
+]
+
 # install.sh invoked `python3 - <path> "$RPC_PASS" ...`: an interpreter
-# reading its program from stdin, handed a secret as a positional
-# argument. No flag, so OPT could not see it, and every account on the
-# machine could read it from /proc/<pid>/cmdline.
-#
-# The first pattern written here matched any secret-named expansion in
-# quotes and fired 44 times on `if [ -n "$KEYFILE" ]` and its like. A
-# guard that cries that often is a guard that gets switched off. This
-# one names the invocation: python/perl/ruby/sh/bash reading from stdin,
-# with a PASS/PASSWORD/SECRET/WIF expansion among its arguments.
+# reading its program from stdin, handed a secret as a positional argument.
+# No flag, so no catalogue entry could see it. A bare value cannot be
+# recognised by its shape, so what is recognised is the VARIABLE: an
+# expansion whose name says password or secret, as an argument to a command.
 BARE_SECRET_ARG = re.compile(
     r"\b(?:python3?|perl|ruby|bash|sh)\s+-(?:\s|s\b)[^\n|;]*"
     r"\"\$\{?([A-Z_]*(?:PASS|PASSWORD|SECRET|WIF)[A-Z_]*)"
 )
-
-OPT = re.compile(
-    r"-{1,2}rpcpassword"
-    r"(?:"
-    r"=(\S*)"                                   # -rpcpassword=VALUE
-    r"|[\"']?\s*,\s*[\"']?([^\s\"',\])]+)"      # ["-rpcpassword", VALUE]
-    r"|\s+(?!-)[\"']?([^\s\"',)]+)"             # -rpcpassword VALUE
-    r")")
 # wam:quote-end
+
+# The value sitting after the flag: `=v`, ` v`, or `", v` in an argv list.
+# Returns (value, was_it_quoted), because in a Python or JavaScript file an
+# UNQUOTED token is the one thing that is certainly not a literal.
+def value_after(line: str, end: int):
+    rest = line[end:]
+    for form, pat in (("eq",     r"\s*=\s*([\"']?)([^\s;|&)\"']+)"),
+                      ("list",   r"[\"']?\s*,\s*([\"']?)([^\s\"',\])]+)"),
+                      ("space",  r"\s+(?!-)([\"']?)([^\s;|&)\"']+)"),
+                      ("joined", r"([\"']?)([^\s;|&)\"']+)")):
+        m = re.match(pat, rest)
+        if m:
+            return m.group(2), bool(m.group(1)), form
+    return None, False, None
+
 
 # A value that is a variable, a format slot, or a concatenation. Anything in
 # here can hold the real password at run time; a bare literal cannot.
 INTERPOLATED = re.compile(r"[$]|%s|%\(|\{|\}|\+\s*\w|`")
+
+# AN UNQUOTED WORD MEANS OPPOSITE THINGS IN A SHELL AND IN PYTHON.
+#
+# In a shell, `-rpcpassword=t` is the letter t. In Python,
+# `["-rpcpassword", pw]` is a VARIABLE named pw, and it holds whatever the
+# operator typed. The old test for "could this be the real password" looked
+# for a `$`, which is a shell question asked of every language, so the argv
+# list form -- the shape the original treasury_spend.py bug was written in
+# -- was read as a harmless literal even after the pattern was widened to
+# match it. Found on 2026-11-28 by scripts/test/test_argv_secret_catalogue.py
+# on its first run, which is what that file is for.
+# AND ONLY IN THE ARGV-LIST POSITION.
+#
+# A .py file holds both kinds of text. `["-rpcpassword", pw]` is Python, and
+# pw is a variable. `'wam-cli -regtest -rpcpassword=t'` is a SHELL command
+# inside a Python string, and t is the letter t. The first version of this
+# rule read both as Python and refused the second -- a guard that cries on a
+# regtest fixture is one that gets switched off within the week.
+CODE_SUFFIX = (".py", ".js", ".mjs", ".cjs")
+IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
+
+
+def could_be_real(value: str, was_quoted: bool, form: str, rel: str) -> bool:
+    if INTERPOLATED.search(value):
+        return True
+    if (form == "list" and rel.endswith(CODE_SUFFIX)
+            and not was_quoted and IDENTIFIER.match(value)):
+        return True            # a bare name in an argv list is a variable
+    return False
 
 # A FIXTURE IS A PROPERTY OF THE FILE, NOT OF THE LINE.
 #
@@ -148,23 +254,126 @@ INTERPOLATED = re.compile(r"[$]|%s|%\(|\{|\}|\+\s*\w|`")
 # psbt_rehearsal.sh's two -- all five of them throwaway nodes, started a few
 # lines above with a mktemp datadir. Seven permanent warnings is how a
 # project teaches itself to scroll past warnings, which is the opposite of
-# what this is for. A file that starts a throwaway node and nothing else may
-# write `f` into it.
-#
-# Getting this wrong costs little in one direction: it means a LITERAL
-# password in the repository goes unremarked. A literal is not the operator's
-# real one. Getting the interpolated case wrong is what would matter, and
-# that is decided on the value, not on this.
+# what this is for.
 FIXTURE = re.compile(r"-regtest\b|regtest|mktemp|TMPDIR|throwaway", re.I)
+
+# A COMMAND THAT HIDES BEHIND A BACKSLASH IS STILL ONE COMMAND.
+#
+# `curl -sS -m 15 --user "$U:$P" \` wraps onto the next line in bots/setup.sh.
+# A scanner that reads physical lines sees a tool with no flag and a flag with
+# no tool, and reports neither.
+CONTINUED = re.compile(r"\\\s*$")
+
+
+def logical_lines(text: str):
+    """[(first physical line number, joined text)] with \\-continuations joined."""
+    out, buf, start = [], "", 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if not buf:
+            start = n
+        if CONTINUED.search(line):
+            buf += CONTINUED.sub(" ", line)
+            continue
+        out.append((start, buf + line))
+        buf = ""
+    if buf:
+        out.append((start, buf))
+    return out
 
 
 def files():
+    # PRUNE ON THE WAY DOWN, NOT ON THE WAY OUT.
+    #
+    # rglob("*") walks into build/ before anything can skip it, and the
+    # patched Core tree carries libtool archives that Windows refuses to
+    # stat -- WinError 1920 on a .la file, and the guard dies rather than
+    # reporting. A guard that crashes is a guard that gets commented out.
+    import os
     out = []
-    for pat in WHERE:
-        for p in sorted(ROOT.glob(pat)):
-            if p.is_file():
-                out.append(p.relative_to(ROOT).as_posix())
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            p = pathlib.Path(dirpath) / fn
+            if p.suffix not in SUFFIXES:
+                continue
+            out.append(p.relative_to(ROOT).as_posix())
     return sorted(set(out))
+
+
+# A DOCSTRING IS A COMMENT THAT DOES NOT START WITH A HASH.
+#
+# Every documentary header in this repository is a triple-quoted string, and
+# the good ones quote the exact bad command line they exist to prevent. The
+# line-level comment skip above sees `#` and `//` and nothing else, so a
+# header that says `redis-cli -a "$P"  -- a different tool entirely` was read
+# as a command and refused. The guard excluded ITSELF from the scan, so its
+# own header never showed this, and the first file to prove it was the test
+# written to prove the guard could fail.
+#
+# ast is exact: every bare string statement is a docstring or a block
+# comment, and nothing else in a Python file is. A file that does not parse
+# keeps all its lines, because an unparseable file is one this cannot reason
+# about at all.
+def strip_docstrings(raw: str, rel: str) -> str:
+    if not rel.endswith(".py"):
+        return raw
+    import ast
+    try:
+        tree = ast.parse(raw)
+    except SyntaxError:
+        return raw
+    lines = raw.splitlines()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)):
+            for n in range(node.lineno - 1, (node.end_lineno or node.lineno)):
+                if 0 <= n < len(lines):
+                    lines[n] = ""
+    return "\n".join(lines)
+
+
+def findings_in(raw: str, rel: str = "<text>"):
+    """(fails, fixtures) for one file's text.
+
+    Separated from main() so that scripts/test/test_argv_secret_catalogue.py
+    can plant one command line per catalogue entry and prove this refuses it.
+    A guard nobody has watched fail is a guard nobody knows the shape of:
+    four of this file's five widenings were made after a reporter proved it
+    silent on a spelling its own header claimed it covered.
+    """
+    fails, fixtures = [], []
+    is_fixture_file = bool(FIXTURE.search(raw))
+    text = strip_docstrings(raw, rel)
+    text = quoted.strip_quoted(text)
+    for i, line in logical_lines(text):
+        # A COMMENT DESCRIBING THE FLAG IS NOT A COMMAND LINE.
+        if line.lstrip().startswith(("#", "//", "*")):
+            continue
+        # An argparse DECLARATION names an option so a caller can pass
+        # one; the value beside it is argparse's own keyword.
+        if "add_argument" in line:
+            continue
+
+        bare = BARE_SECRET_ARG.search(line)
+        if bare:
+            fails.append((rel, i, bare.group(1), line.strip()[:110],
+                          "a secret as a bare positional argument",
+                          "read it from the environment or from stdin"))
+            continue
+
+        for name, tool, flag, safe in CATALOGUE:
+            if not re.search(tool, line):
+                continue
+            for m in re.finditer(flag, line):
+                value, was_quoted, form = value_after(line, m.end())
+                if value is None:
+                    continue
+                if could_be_real(value, was_quoted, form, rel):
+                    fails.append((rel, i, value, line.strip()[:110],
+                                  name, safe))
+                else:
+                    fixtures.append((rel, i, value, is_fixture_file))
+    return fails, fixtures
 
 
 def main() -> int:
@@ -175,88 +384,38 @@ def main() -> int:
 
     fails, fixtures = [], []
     for rel in scanned:
+        if rel == "scripts/check_rpc_secrets.py":
+            continue                       # its own catalogue is not a command
         raw = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
-        is_fixture_file = bool(FIXTURE.search(raw))
-        text = quoted.strip_quoted(raw)
-        for i, line in enumerate(text.splitlines(), 1):
-            # A COMMENT DESCRIBING THE FLAG IS NOT A COMMAND LINE.
-            #
-            # Widening the pattern to the separated spelling made it read
-            # prose: check_mentions.py carries the sentence "-rpcpassword
-            # matched the comment describing the flag", and this reported
-            # "matched" as a password. That is this repository's own
-            # mention-is-not-use rule, in the file that enforces it.
-            if line.lstrip().startswith(("#", "//")):
-                continue
-            # A SECRET WITH NO FLAG IN FRONT OF IT IS STILL ON THE COMMAND
-            # LINE.
-            #
-            # install.sh:533 passed the node's RPC password and the pool's
-            # Redis password to python3 as bare positional arguments. No
-            # `-rpcpassword` anywhere, so OPT could not match, and this gate
-            # listed install.sh among the files it scanned and passed the
-            # tree. Reported by Radenlingga on 2026-11-26, who read both
-            # values out of /proc/<pid>/cmdline of a live process.
-            #
-            # A bare value cannot be recognised by its shape, so what is
-            # recognised instead is the VARIABLE: a shell expansion whose
-            # name says password or secret, appearing as an argument to a
-            # command, with no flag attached. That is narrow enough to name
-            # the mistake and wide enough to catch it with no flag at all.
-            bare = BARE_SECRET_ARG.search(line)
-            if bare and "add_argument" not in line:
-                fails.append((rel, i, bare.group(1),
-                              line.strip()[:110]))
-                continue
-
-            # An argparse DECLARATION is not a password on a command line.
-            # `p.add_argument("--rpcpassword", default="")` names the option
-            # so a caller can pass one; the value beside it is argparse's own
-            # keyword, not a secret. The list-form alternative added on
-            # 2026-11-22 matches that shape, so it is excluded here rather
-            # than by weakening the pattern it was added for.
-            if "add_argument" in line:
-                continue
-            for m in OPT.finditer(line):
-                # Group 1 is the =joined spelling, group 2 the argv-list
-                # form, group 3 the separated one; exactly one matched.
-                value = next((g for g in m.groups() if g is not None), None)
-                if value is None:
-                    continue
-                if INTERPOLATED.search(value):
-                    fails.append((rel, i, value, line.strip()[:110]))
-                else:
-                    fixtures.append((rel, i, value, is_fixture_file))
+        f, x = findings_in(raw, rel)
+        fails += f
+        fixtures += x
 
     print()
-    print(f"{BLD}no RPC password reaches a command line{OFF}")
-    print(f"  scanned   : {len(scanned)} script(s)")
+    print(f"{BLD}no secret reaches any command line{OFF}")
+    print(f"  scanned   : {len(scanned)} script(s), every directory")
+    print(f"  catalogue : {len(CATALOGUE)} tool(s) that take a secret in argv")
     print(f"  fixtures  : {len(fixtures)} literal value(s) on throwaway nodes")
     print()
 
-    for rel, i, value, line in fails:
-        print(f"  {RED}FAIL{OFF}  {rel}:{i} passes the password option in "
-              f"argv as [{value}], and that value comes from a variable")
+    for rel, i, value, line, name, safe in fails:
+        print(f"  {RED}FAIL{OFF}  {rel}:{i} gives {name} a secret in argv as "
+              f"[{value}], and that value comes from a variable")
         print(f"          {line}")
         print(f"          Any other account on the machine can read it from "
               f"/proc/<pid>/cmdline while this runs.")
-        print(f"          Pass nothing and let wam-cli read the cookie file, "
-              f"or use -stdinrpcpass.")
+        print(f"          Instead: {safe}.")
 
-    # A literal on something that does not look like a throwaway is worth a
-    # human reading: it is not a leak of a real secret, but it is a password
-    # written into the repository.
     loose = [(r, i, v) for r, i, v, is_fixture in fixtures if not is_fixture]
     for rel, i, value in loose:
-        print(f"  {YEL}!!{OFF}    {rel}:{i} passes the password option as a "
-              f"literal [{value}] in a file that never starts a throwaway "
-              f"node. Harmless if that node is one, worth a look if not.")
+        print(f"  {YEL}!!{OFF}    {rel}:{i} passes a literal [{value}] in a "
+              f"file that never starts a throwaway node. Harmless if that "
+              f"node is one, worth a look if not.")
 
     # ---- AND THE OTHER DIRECTION: THIS SCRIPT'S OWN COMMAND LINE ----------
     #
     # Everything above is about what we pass to a CHILD. The 13 November 2026
-    # fix moved the password out of wam-cli's argv and onto its stdin, and
-    # that is what this file was written to hold down.
+    # fix moved the password out of wam-cli's argv and onto its stdin.
     #
     # It said nothing about the parent. scripts/import_founder_key.sh and
     # scripts/treasury_spend.py both accept --rpcpassword as their own
@@ -266,10 +425,7 @@ def main() -> int:
     #
     # The flag is not taken away, because a written-down command has to keep
     # working. What is required is an alternative that does not need the
-    # command line: WAM_RPCPASSWORD from the environment, where
-    # /proc/<pid>/environ is readable by the process's own user and root and
-    # nobody else. A script that offers the flag and not the variable is one
-    # where the only documented way is the exposed way.
+    # command line.
     parent_opt = []
     for path in sorted(ROOT.glob("scripts/*.sh")) + sorted(ROOT.glob("scripts/*.py")):
         try:
@@ -291,18 +447,18 @@ def main() -> int:
         print(f"          so the only way to give it one is the way that "
               f"puts it in /proc/<pid>/cmdline, where every account on the "
               f"machine can read it.")
-        fails.append((rel, 0, "parent argv", ""))
+        fails.append((rel, 0, "parent argv", "", "this script", "the environment"))
 
     print()
     if fails:
-        print(f"  {RED}{len(fails)} command line(s) carry a password that could "
+        print(f"  {RED}{len(fails)} command line(s) carry a secret that could "
               f"be the real one{OFF}\n")
         return 1
     if loose:
         print(f"  {YEL}nothing interpolated; {len(loose)} literal(s) worth a "
               f"human reading{OFF}\n")
         return 0
-    print(f"  {GRN}{BLD}no password is built into any command line{OFF}\n")
+    print(f"  {GRN}{BLD}no secret is built into any command line{OFF}\n")
     return 0
 
 
