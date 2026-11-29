@@ -60,6 +60,23 @@ KEEP=0
 BASE_PORT=21000
 BASE_RPC=21100
 
+# ---------------------------------------------------------------------------
+# EVERY ARGUMENT, KEPT, BECAUSE THEY HAVE TO CROSS A RE-EXEC.
+#
+# This file re-executes itself inside a network namespace further down, and
+# the loop below consumes "$@" with shift. The re-exec passed "$@" AFTER that
+# loop had emptied it, so the second run of this file -- the one that does
+# all the work -- received no arguments at all and every option silently
+# reverted to its default.
+#
+# On 2026-11-29 this was run as `--tree <the v0.1.16 archive>` to gate the
+# release. It measured build/wam-core instead, whose node was nine days old,
+# printed `from WAM Coin version v0.1.15` in its own banner, and reported
+# `10 passed -- the candidate behaved like a network` about a candidate it
+# had never started. --nodes and --keep, both documented at the top of this
+# file, had never worked either.
+ARGV=("$@")
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --tree)  TREE="${2:?--tree needs a path}"; shift 2 ;;
@@ -113,8 +130,25 @@ if [ -z "${WAM_ISOLATED_NETNS:-}" ] && [ "${WAM_NO_SANDBOX:-}" != "1" ]; then
        && unshare -rn --fork true >/dev/null 2>&1; then
         export WAM_ISOLATED_NETNS=1
         exec unshare -rn --fork -- bash -c \
-            'ip link set lo up 2>/dev/null; exec "$@"' _ "$0" "$@"
+            'ip link set lo up 2>/dev/null; exec "$@"' _ "$0" \
+            ${ARGV[@]+"${ARGV[@]}"}
     fi
+fi
+
+# ---------------------------------------------------------------------------
+# WHAT THIS RUN WOULD DO, AND NOTHING ELSE.
+#
+# This exists for one reason: the options above have to cross the re-exec
+# into the namespace, and when they stopped crossing it nothing said so --
+# the harness came up, passed ten checks, and measured the wrong tree. This
+# prints what survived the crossing and stops, so a guard can assert it in
+# milliseconds without starting a node or mining a block. It is the same
+# arrangement as WAM_ALLOW_CI_MINING above: an env var that exists so a
+# promise this file makes is testable, and for nothing else.
+if [ -n "${WAM_ISOLATED_PRINT_PLAN:-}" ]; then
+    printf 'tree=%s\nnodes=%s\nkeep=%s\nnetns=%s\n' \
+           "$TREE" "$NODES" "$KEEP" "${WAM_ISOLATED_NETNS:-0}"
+    exit 0
 fi
 
 PASS=0

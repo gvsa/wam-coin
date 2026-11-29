@@ -254,6 +254,21 @@ run "upstream advisories"        "$PY" scripts/check_upstream_cves.py
 # after. The last two are what idempotence means and nothing checked them.
 run "the patch set still lands"  "$PY" scripts/test/test_patch_anchors.py
 
+# AND THE RELEASE GATE IS LOOKING AT THE CANDIDATE, NOT AT WHATEVER IS LYING
+# AROUND.
+#
+# isolated_network.sh decides whether a build may have a tag, and --tree is
+# how the build is named. It re-executes itself inside a network namespace,
+# and on 2026-11-29 the arguments did not survive that exec: the copy doing
+# the work ran with none, so TREE fell back to build/wam-core -- a node nine
+# days old -- and v0.1.16 was gated by measuring v0.1.15. The run printed
+# `from WAM Coin version v0.1.15` in its own banner above ten green checks.
+#
+# A check that runs, passes, and is about something else is this project's
+# recurring failure, not a new one. This asserts the crossing in
+# milliseconds, starting nothing and mining nothing.
+run "the release gate reads --tree" bash scripts/test/test_isolated_network_keeps_its_arguments.sh
+
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
 # importdescriptors builds its refusal by interpolating the descriptor it
