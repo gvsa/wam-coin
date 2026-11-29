@@ -3311,6 +3311,107 @@ MAGIC_BYTES = {
                  anchor="        BOOST_CHECK(partialBlock.FillBlock(block2, vtx_missing) == READ_STATUS_OK);\n",
                  replacement="        BOOST_CHECK(partialBlock.FillBlock(block2, vtx_missing, /*segwit_active=*/true) == READ_STATUS_OK);\n",
                  marker="FillBlock(block2, vtx_missing, /*segwit_active=*/true)"),
+
+            # ----------------------------------------------------------------
+            #  AND THE FUZZ HARNESS, WHICH I FOUND, NAMED, AND THEN DROPPED.
+            #
+            #  This file was in the list of what the header change breaks. It
+            #  was read, it was said out loud that it needed porting, and then
+            #  the unit test was done and this was not. The release build for
+            #  v0.1.16 died on it after 25 minutes:
+            #
+            #      'CheckBlockFn' does not name a type
+            #      no member named 'm_check_block_mock'
+            #      FillBlock: candidate expects 3 arguments, 2 provided
+            #      'READ_STATUS_CHECKBLOCK_FAILED' was not declared
+            #
+            #  AND THE REASON IT GOT THAT FAR IS WORTH MORE THAN THE FIX.
+            #
+            #  Every local verification built hand-picked targets -- the five
+            #  node objects, then test_bitcoin. scripts/build_linux.sh runs a
+            #  plain `make -j`, which compiles the fuzz objects whatever
+            #  --disable-tests-fuzz-binary does about the binary. So the thing
+            #  that was verified was not the thing that ships, and no number
+            #  of green runs of the wrong build says anything about the right
+            #  one.
+            #
+            #  Upstream's own patch, adapted in one place: v28.1's
+            #  BlockValidationResult list still has BLOCK_RECENT_CONSENSUS_CHANGE
+            #  and BLOCK_CHECKPOINT, which upstream had already removed, so
+            #  their hunk would not apply. The whole list is deleted here
+            #  anyway, so the difference does not survive the edit.
+            # ----------------------------------------------------------------
+            Edit(file="src/test/fuzz/partially_downloaded_block.cpp",
+                 description="the fuzzed mock becomes IsBlockMutated",
+                 anchor=("PartiallyDownloadedBlock::CheckBlockFn FuzzedCheckBlock(std::optional<BlockValidationResult> result)\n"
+                         "{\n"
+                         "    return [result](const CBlock&, BlockValidationState& state, const Consensus::Params&, bool, bool) {\n"
+                         "        if (result) {\n"
+                         "            return state.Invalid(*result);\n"
+                         "        }\n"
+                         "\n"
+                         "        return true;\n"
+                         "    };\n"
+                         "}\n"),
+                 replacement=("PartiallyDownloadedBlock::IsBlockMutatedFn FuzzedIsBlockMutated(bool result)\n"
+                              "{\n"
+                              "    return [result](const CBlock& block, bool) {\n"
+                              "        return result;\n"
+                              "    };\n"
+                              "}\n"),
+                 marker="FuzzedIsBlockMutated(bool result)"),
+            Edit(file="src/test/fuzz/partially_downloaded_block.cpp",
+                 description="and the target it drives, including the status that is gone",
+                 anchor=("    // Mock CheckBlock\n"
+                         "    bool fail_check_block{fuzzed_data_provider.ConsumeBool()};\n"
+                         "    auto validation_result =\n"
+                         "        fuzzed_data_provider.PickValueInArray(\n"
+                         "            {BlockValidationResult::BLOCK_RESULT_UNSET,\n"
+                         "             BlockValidationResult::BLOCK_CONSENSUS,\n"
+                         "             BlockValidationResult::BLOCK_RECENT_CONSENSUS_CHANGE,\n"
+                         "             BlockValidationResult::BLOCK_CACHED_INVALID,\n"
+                         "             BlockValidationResult::BLOCK_INVALID_HEADER,\n"
+                         "             BlockValidationResult::BLOCK_MUTATED,\n"
+                         "             BlockValidationResult::BLOCK_MISSING_PREV,\n"
+                         "             BlockValidationResult::BLOCK_INVALID_PREV,\n"
+                         "             BlockValidationResult::BLOCK_TIME_FUTURE,\n"
+                         "             BlockValidationResult::BLOCK_CHECKPOINT,\n"
+                         "             BlockValidationResult::BLOCK_HEADER_LOW_WORK});\n"
+                         "    pdb.m_check_block_mock = FuzzedCheckBlock(\n"
+                         "        fail_check_block ?\n"
+                         "            std::optional<BlockValidationResult>{validation_result} :\n"
+                         "            std::nullopt);\n"
+                         "\n"
+                         "    CBlock reconstructed_block;\n"
+                         "    auto fill_status{pdb.FillBlock(reconstructed_block, missing)};\n"
+                         "    switch (fill_status) {\n"
+                         "    case READ_STATUS_OK:\n"
+                         "        assert(!skipped_missing);\n"
+                         "        assert(!fail_check_block);\n"
+                         "        assert(block->GetHash() == reconstructed_block.GetHash());\n"
+                         "        break;\n"
+                         "    case READ_STATUS_CHECKBLOCK_FAILED: [[fallthrough]];\n"
+                         "    case READ_STATUS_FAILED:\n"
+                         "        assert(fail_check_block);\n"
+                         "        break;\n"),
+                 replacement=("    bool segwit_active{fuzzed_data_provider.ConsumeBool()};\n"
+                              "\n"
+                              "    // Mock IsBlockMutated\n"
+                              "    bool fail_block_mutated{fuzzed_data_provider.ConsumeBool()};\n"
+                              "    pdb.m_check_block_mutated_mock = FuzzedIsBlockMutated(fail_block_mutated);\n"
+                              "\n"
+                              "    CBlock reconstructed_block;\n"
+                              "    auto fill_status{pdb.FillBlock(reconstructed_block, missing, segwit_active)};\n"
+                              "    switch (fill_status) {\n"
+                              "    case READ_STATUS_OK:\n"
+                              "        assert(!skipped_missing);\n"
+                              "        assert(!fail_block_mutated);\n"
+                              "        assert(block->GetHash() == reconstructed_block.GetHash());\n"
+                              "        break;\n"
+                              "    case READ_STATUS_FAILED:\n"
+                              "        assert(fail_block_mutated);\n"
+                              "        break;\n"),
+                 marker="FuzzedIsBlockMutated(fail_block_mutated)"),
         ],
     ))
 
