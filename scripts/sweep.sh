@@ -269,6 +269,20 @@ run "the patch set still lands"  "$PY" scripts/test/test_patch_anchors.py
 # milliseconds, starting nothing and mining nothing.
 run "the release gate reads --tree" bash scripts/test/test_isolated_network_keeps_its_arguments.sh
 
+# AND THE STRANGER TEST DOES NOT CREDIT ITSELF WITH CHECKS THE SIGNATURE
+# NEVER LET IT RUN.
+#
+# Section 2 of stranger.sh reads one bit from verify_release.sh -- did it
+# exit non-zero -- which is right for a planted file and wrong for a missing
+# signature, because the verifier refuses both. Staging v0.1.16 before it was
+# signed, it printed one FAIL about the wrong event and five greens about
+# files it had never looked at.
+#
+# This builds a consistent, unsigned staging directory -- the state every
+# candidate passes through -- and requires that the section say so and claim
+# nothing else.
+run "the stranger test needs the signature" bash scripts/test/test_stranger_needs_the_signature.sh
+
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
 # importdescriptors builds its refusal by interpolating the descriptor it
