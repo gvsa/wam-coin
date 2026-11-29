@@ -218,6 +218,42 @@ run "no secret in any argv"      "$PY" scripts/check_rpc_secrets.py
 # looking for a shell `$`.
 run "and that guard can fail"    "$PY" scripts/test/test_argv_secret_catalogue.py
 
+# EVERY UPSTREAM ADVISORY, AGAINST THE TREE WE ACTUALLY BUILD FROM.
+#
+# docs/ROADMAP.md section 5 promised, three months ago, that a Core CVE would
+# be treated as a WAM CVE. Nothing was ever taught to check it, and on
+# 2026-11-29 the cost was counted: pinned to v28.1, EIGHT published advisory
+# fixes were absent from build/wam-core. A reporter found three of them. One
+# he did not find had been disclosed on the same day as two he did.
+#
+# The first online run of this check found four more -- CVE-2026-117346 and
+# its three siblings -- that nobody here had ever seen, including a node
+# crash a miner triggers with a short reorg, on a chain that makes a block
+# every 125 seconds.
+#
+# It is red while any published advisory has no decision written against it,
+# because "nobody looked" is the state this check exists to make impossible.
+run "upstream advisories"        "$PY" scripts/check_upstream_cves.py
+
+# AND EVERY ANCHOR IN THE PATCH SET STILL MATCHES, EXACTLY ONCE.
+#
+# patch_upstream.py holds this project's changes to Bitcoin Core as anchored
+# transformations, and it can only verify them against an UNPATCHED tree --
+# which is not the tree anybody has. So an anchor broken by an edit to a
+# neighbouring change sits undetected until a release build stops halfway.
+#
+# That is not hypothetical. On 2026-11-27 commit c3cda20 added a line inside
+# the block WAM-010 emits, which silently killed WAM-013's anchor AND its
+# marker, so the patcher neither skipped nor applied it -- it aborted. Every
+# clean build was broken for two days and nothing said so, because v0.1.15
+# had been tagged six days earlier and no release was cut in between.
+#
+# This reads upstream's own text out of the .wam-orig backups, applies every
+# change in order the way the patcher does, and requires of each edit that
+# its text match exactly once, that its marker be absent before and present
+# after. The last two are what idempotence means and nothing checked them.
+run "the patch set still lands"  "$PY" scripts/test/test_patch_anchors.py
+
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
 # importdescriptors builds its refusal by interpolating the descriptor it
