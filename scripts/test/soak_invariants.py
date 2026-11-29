@@ -52,6 +52,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
 
@@ -62,6 +63,24 @@ DATADIRS = [d for d in os.environ.get("SOAK_DATADIRS", "").split(":") if d]
 RPCPORTS = [p for p in os.environ.get("SOAK_RPCPORTS", "").split(":") if p]
 
 COIN = 100_000_000
+
+# AND A DEADLINE IS THE WRONG IDEA, WHICH COST ONE MORE FALSE ALARM.
+#
+# The first repair of inv_every_node_agrees waited 90 s and then called it a
+# defect. Measured against the live soak it fired on sample 14 of 14 -- and
+# the very next read, seconds later, found the two agreed. A node restarted
+# by SIGKILL reloads its chainstate, reconnects and re-syncs, and on a busy
+# laptop that is sometimes slower than any number written here.
+#
+# So the number was replaced by a sentence that does not need one: a node
+# that is behind is CATCHING UP. While its height keeps rising it is
+# working, however long it takes. The defect is a node that is behind and
+# has stopped moving -- and that is true on a fast machine and a slow one.
+# The deadline below survives only as a backstop for the opposite case: both
+# nodes advancing happily on two different chains, which is a split.
+STALL_SECONDS = int(os.environ.get("SOAK_STALL_SECONDS", "60"))
+NODE_CONVERGE_SECONDS = int(os.environ.get("SOAK_CONVERGE_SECONDS", "300"))
+POLL_SECONDS = 3
 
 failures: list[tuple[str, str]] = []
 checked = 0
@@ -95,13 +114,135 @@ def k(*parts: str) -> str:
     return ":".join([PREFIX, *parts])
 
 
+# ---------------------------------------------------------------------------
+#  ONE SNAPSHOT, BECAUSE THE POOL NEVER STOPS WRITING
+# ---------------------------------------------------------------------------
+#
+#  THE FIRST VERSION OF THIS FILE READ THE LIVE SERVER, KEY BY KEY, AND
+#  ANNOUNCED 145 DEFECTS IN A SYSTEM THAT HAD NONE.
+#
+#  Across 1,697 faults on 29 November 2026 it fired four different sentences:
+#
+#      the nodes do not agree on the chain            134 times
+#      the pool holds a fee it never earned             9
+#      the pool's ledger does not balance               1
+#      one block is in two of the pool's lists at once  1
+#
+#  Every one was this function's fault. blocks:pending and blocks:confirmed
+#  were two separate round-trips, so a block the pool moved between them was
+#  read out of both -- "it will be paid out of both", said an invariant about
+#  a pool that had done nothing wrong. poolfees was read after the block
+#  lists, so an orphan recorded between the two reads had left the due column
+#  and not yet left the counter. balances was read after the lists, so a
+#  credit that landed in between was owed by nobody.
+#
+#  The measurement that settles it: the pool logs "the orphan count and the
+#  fee reversal did not run" whenever that write fails. In 1,697 faults, with
+#  Redis refusing writes with OOM 227 times, it logged that line ZERO times.
+#  The reversal never once failed. The gap was always between our two reads.
+#
+#  So the keys below are read inside one Lua script. Redis runs a script to
+#  completion before it serves anything else, which is the same reason
+#  pool/lib/atomic.js is a script: there is no window inside one.
+#
+#  An invariant that cries on a healthy system is not a cautious invariant.
+#  It is a broken one, and it teaches its owner to scroll past the colour.
+SNAPSHOT_LUA = """
+local p = KEYS[1]
+local function h(key) return redis.call('HGETALL', key) end
+local function l(key) return redis.call('LRANGE', key, 0, -1) end
+return cjson.encode({
+  ['blocks:pending']   = h(p .. ':blocks:pending'),
+  ['blocks:maturing']  = h(p .. ':blocks:maturing'),
+  ['blocks:confirmed'] = l(p .. ':blocks:confirmed'),
+  ['blocks:orphaned']  = l(p .. ':blocks:orphaned'),
+  ['balances']         = h(p .. ':balances'),
+  ['paid']             = h(p .. ':paid'),
+  ['payments']         = l(p .. ':payments'),
+  ['poolfees']         = redis.call('GET', p .. ':poolfees') or '0',
+  -- The COUNTS, which are not the lengths. See truncated() below.
+  ['blocks:confirmed:count'] = redis.call('GET', p .. ':blocks:confirmed:count') or '0',
+  ['blocks:orphaned:count']  = redis.call('GET', p .. ':blocks:orphaned:count') or '0'
+})
+"""
+
+SNAP: dict[str, object] = {}
+
+
+def take_snapshot() -> bool:
+    """Freeze every key the invariants read, in one atomic server-side read."""
+    raw = redis("EVAL", SNAPSHOT_LUA, "1", PREFIX)
+    if not raw:
+        return False
+    try:
+        blob = json.loads(raw)
+    except ValueError:
+        return False
+    SNAP.clear()
+    SNAP.update(blob)
+    return True
+
+
+def _snap(key: str):
+    """The snapshot is keyed by suffix; k() prepends the prefix."""
+    return SNAP.get(key[len(PREFIX) + 1:]) if key.startswith(PREFIX + ":") else None
+
+
 def hash_of(key: str) -> dict[str, str]:
-    out = redis("HGETALL", key).splitlines()
-    return {out[i]: out[i + 1] for i in range(0, len(out) - 1, 2)}
+    flat = _snap(key)
+    if flat is None:                       # not in the snapshot: read it live
+        flat = redis("HGETALL", key).splitlines()
+    if isinstance(flat, dict):             # cjson renders an empty table as {}
+        return {}
+    return {flat[i]: flat[i + 1] for i in range(0, len(flat) - 1, 2)}
 
 
 def list_of(key: str) -> list[str]:
-    return [x for x in redis("LRANGE", key, "0", "-1").splitlines() if x]
+    items = _snap(key)
+    if items is None:
+        items = redis("LRANGE", key, "0", "-1").splitlines()
+    if isinstance(items, dict):
+        return []
+    return [x for x in items if x]
+
+
+def str_of(key: str) -> str:
+    v = _snap(key)
+    return redis("GET", key) if v is None else str(v)
+
+
+def truncated() -> int:
+    """How many confirmed blocks exist that blocks:confirmed does not hold.
+
+    THE THIRD TIME THIS FILE LIED IN ONE DAY, AND THE WORST OF THE THREE.
+
+    blocks:confirmed is a CAPPED SAMPLE. pool/lib/shareProcessor.js line 47
+    says so in as many words -- "blocks:confirmed is a sample, not a count:
+    it is trimmed, and the count lives in blocks:confirmed:count because a
+    number is not a collection" -- and the cap is 5000.
+
+    Two of the sentences below sum a per-block figure over that list and
+    compare the total against balances, paid and poolfees, which are
+    cumulative over EVERY block the pool ever found. While the pool has
+    fewer than 5000 confirmed blocks the two agree. The round it crosses
+    5000 they stop agreeing, for ever, by a growing amount -- and nothing
+    is wrong with the pool.
+
+    Measured on 2026-11-29: list 5000, count 8111, so 3111 blocks were
+    missing from the sum, and the soak reported "the pool's ledger does not
+    balance" 591 times in a row at a pool that was balancing perfectly.
+
+    A sentence that is true only while a number is small is not an
+    invariant. These two now say they CANNOT BE CHECKED, loudly, rather
+    than say something false -- because this repository's rule is that
+    "could not check" is not a pass, and a red that is wrong is worse than
+    a yellow that is honest.
+    """
+    try:
+        count = int(str_of(k("blocks:confirmed:count")) or "0")
+    except ValueError:
+        return 0
+    return max(0, count - len(list_of(k("blocks:confirmed"))))
 
 
 def records() -> list[tuple[str, str, dict]]:
@@ -194,6 +335,13 @@ def inv_the_ledger_balances(recs) -> None:
     right-hand side is the confirmed blocks and nothing else. Orphans pay
     nobody; pending and maturing have not paid yet.
     """
+    missing = truncated()
+    if missing:
+        skipped.append(
+            f"the ledger balances (blocks:confirmed is capped and {missing} "
+            f"confirmed block(s) are not in it, so the right-hand side "
+            f"cannot be totalled)")
+        return
     owed = sum(int(v) for v in hash_of(k("balances")).values())
     paid = sum(int(v) for v in hash_of(k("paid")).values())
     earned = sum(int(r.get("minerPot", 0) or 0)
@@ -234,7 +382,14 @@ def inv_fees_are_what_was_collected(recs) -> None:
     system is how a harness teaches its owner to ignore it, and this one
     did it on its first real run.
     """
-    have = redis("GET", k("poolfees")) or "0"
+    missing = truncated()
+    if missing:
+        skipped.append(
+            f"the pool holds only fees it earned (blocks:confirmed is capped "
+            f"and {missing} confirmed block(s) are not in it, so the fee due "
+            f"cannot be totalled)")
+        return
+    have = str_of(k("poolfees")) or "0"
     try:
         have_i = int(have)
     except ValueError:
@@ -288,18 +443,69 @@ def inv_no_secret_in_any_cmdline(_recs) -> None:
 
 
 def inv_every_node_agrees(_recs) -> None:
-    tips = []
-    for d, p in zip(DATADIRS, RPCPORTS):
-        h = cli(d, p, "getbestblockhash")
-        tips.append((d, h))
-    live = [(d, h) for d, h in tips if h]
-    if len(live) < 2:
-        skipped.append("every node agrees (fewer than two nodes answered)")
+    """The nodes CONVERGE on one chain. They are never identical at an instant.
+
+    THIS SENTENCE WAS WRONG FOR 134 OF THE 145 FAILURES OF 29 NOVEMBER 2026.
+
+    It used to read both tips once and demand they match. No chain promises
+    that and WAM does not either: between node 1 accepting a block and node 2
+    receiving, validating and accepting it, the two differ, by design, every
+    single block. The two faults that break propagation on purpose --
+    node-kill9, which SIGKILLs a node, and reorg, which invalidates a block
+    and mines four more -- fired it 91 and 44 times, and the very next round
+    found the pair agreeing again. Every time. It never once failed to
+    converge.
+
+    Bitcoin's own functional tests do not assert this either: they call
+    sync_blocks(), which waits. So does this.
+
+    And it waits on PROGRESS, not on a clock -- see STALL_SECONDS. A node
+    behind but still rising is working, and no number written here can know
+    how long that takes on a machine it has never seen. Two sentences can be
+    false, and they are different defects: one node stopped moving while
+    behind, or both kept moving on two different chains.
+    """
+    if len(DATADIRS) < 2:
+        skipped.append("every node agrees (fewer than two nodes configured)")
         return
-    distinct = {h for _, h in live}
-    if len(distinct) > 1:
-        fail("the nodes do not agree on the chain",
-             "; ".join(f"{d.split('/')[-1]} at {h[:16]}" for d, h in live))
+
+    def lowest_height() -> int:
+        hs = []
+        for d, p in zip(DATADIRS, RPCPORTS):
+            c = cli(d, p, "getblockcount").strip()
+            if c.isdigit():
+                hs.append(int(c))
+        return min(hs) if hs else -1
+
+    deadline = time.time() + NODE_CONVERGE_SECONDS
+    best = -1
+    moved_at = time.time()
+    while True:
+        tips = [(d, cli(d, p, "getbestblockhash"))
+                for d, p in zip(DATADIRS, RPCPORTS)]
+        live = [(d, h) for d, h in tips if h]
+        if len(live) < 2:
+            skipped.append("every node agrees (fewer than two nodes answered)")
+            return
+        if len({h for _, h in live}) == 1:
+            return                                   # they converged
+        where = "; ".join(f"{d.split('/')[-1]} at {h[:16]}" for d, h in live)
+
+        low = lowest_height()
+        if low > best:                               # the one behind is moving
+            best, moved_at = low, time.time()
+        stalled = time.time() - moved_at
+        if stalled >= STALL_SECONDS:
+            fail("a node fell behind and stopped catching up",
+                 f"{stalled:.0f}s with no new block on the node that is "
+                 f"behind (height {best}): {where}")
+            return
+        if time.time() >= deadline:
+            fail("the nodes are on two chains and both are extending them",
+                 f"{NODE_CONVERGE_SECONDS}s apart while still advancing "
+                 f"(height {best}): {where}")
+            return
+        time.sleep(POLL_SECONDS)
 
 
 def inv_the_chain_verifies(_recs) -> None:
@@ -330,6 +536,11 @@ def main() -> int:
     if redis("PING") != "PONG":
         print(f"  {YEL}redis did not answer; invariants not run{OFF}")
         return 0                      # the fault that broke redis reports it
+    if not take_snapshot():
+        print(f"  {YEL}could not take a consistent snapshot; invariants "
+              f"not run{OFF}")
+        return 0        # reading half a moving system is what produced 145
+                        # false defects. Saying nothing beats saying that.
     recs = records()
     for _, fn in CHECKS:
         fn(recs)
