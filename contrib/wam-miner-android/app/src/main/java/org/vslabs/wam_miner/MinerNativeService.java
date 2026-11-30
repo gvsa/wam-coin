@@ -92,6 +92,7 @@ public class MinerNativeService extends Service {
 
             // 1. Broadcast the quit message so LogsActivity drops closed automatically if running
             Intent syncQuitIntent = new Intent(ACTION_STOP_NATIVE);
+            syncQuitIntent.setPackage(getPackageName());
             sendBroadcast(syncQuitIntent);
 
             // 2. Tear down the persistent notification canvas
@@ -143,6 +144,7 @@ public class MinerNativeService extends Service {
                 }
 
                 Intent intent = new Intent(ACTION_NATIVE_LOG_BROADCAST);
+                intent.setPackage(getPackageName());
                 intent.putExtra("LOG_LINE", combinedPayload);
                 sendBroadcast(intent);
             }

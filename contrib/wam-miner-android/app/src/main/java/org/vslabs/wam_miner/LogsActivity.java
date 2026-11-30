@@ -119,7 +119,7 @@ public class LogsActivity extends AppCompatActivity {
             filter.addAction(MinerNativeService.ACTION_STOP_NATIVE);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(syncLogAndQuitReceiver, filter, Context.RECEIVER_EXPORTED);
+                registerReceiver(syncLogAndQuitReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
                 registerReceiver(syncLogAndQuitReceiver, filter);
             }

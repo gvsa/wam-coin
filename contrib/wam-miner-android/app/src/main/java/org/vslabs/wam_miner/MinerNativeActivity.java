@@ -118,13 +118,13 @@ public class MinerNativeActivity extends NativeActivity {
             filter.addAction(MinerNativeService.ACTION_STOP_NATIVE);         // Catch quit click
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(nativeLogReceiver, filter, Context.RECEIVER_EXPORTED); //
+                registerReceiver(nativeLogReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
-                registerReceiver(nativeLogReceiver, filter); //
+                registerReceiver(nativeLogReceiver, filter);
             }
 
             isReceiverRegistered = true;
-            Log.i("WAM_APK_UI", "Broadcast log monitoring subsystem mapped universally."); //
+            Log.i("WAM_APK_UI", "Broadcast log monitoring subsystem mapped universally.");
         }
     }
 
