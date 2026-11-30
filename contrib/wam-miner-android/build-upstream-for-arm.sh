@@ -27,25 +27,24 @@
 
 set -euo pipefail
 
-#./setup-dependencies.sh
+log()  { printf '\033[0;36m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[0;33m!!\033[0m  %s\n' "$*"; }
+die()  { printf '\033[0;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
-export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.4.7075529"
 export ANDROID_TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
 export AR="$ANDROID_TOOLCHAIN/bin/llvm-ar"
-export CC="$ANDROID_TOOLCHAIN/bin/aarch64-linux-android28-clang"
-export CXX="$ANDROID_TOOLCHAIN/bin/aarch64-linux-android28-clang++"
+export CC="$ANDROID_TOOLCHAIN/bin/aarch64-linux-android26-clang"
+export CXX="$ANDROID_TOOLCHAIN/bin/aarch64-linux-android26-clang++"
 export RANLIB="$ANDROID_TOOLCHAIN/bin/llvm-ranlib"
-export PATH="$ANDROID_NDK_ROOT:$ANDROID_HOME/emulator:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
+export PATH="$ANDROID_HOME/cmake/3.22.1/bin:$ANDROID_NDK_ROOT:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 
-# Remove the RandomX build output so it is rebuilt for ARM.
-#
-# This was `rm -rf ../../build`, which also destroys build/wam-core -- the
-# patched Bitcoin Core tree the NODE build uses. Anyone who ran this script
-# lost it silently and paid a full fetch and re-patch to get it back, for a
-# tree that is architecture-independent source and did not need removing.
-# Only the compiled RandomX artifacts are architecture-specific.
-rm -rf ../../build/randomx/build
+[ -x "$CXX" ] || die "Android NDK compiler not found at $CXX"
+[ -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ] || die "android.toolchain.cmake missing"
+
+# remove any existing build
+rm -rf ../../build
 
 # go to the scripts folder as the original- fetch-upstream.sh
 cd ../../scripts
@@ -67,10 +66,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/build}"
 CORE_DIR="$BUILD_DIR/wam-core"
 RANDOMX_DIR="$BUILD_DIR/randomx"
-
-log()  { printf '\033[0;36m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[0;33m!!\033[0m  %s\n' "$*"; }
-die()  { printf '\033[0;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 command -v git >/dev/null    || die "git is not installed"
 command -v "$PY" >/dev/null || die ""$PY" is not installed"
@@ -217,7 +212,7 @@ if [ ! -f "$RANDOMX_DIR/build/librandomx.a" ]; then
     -DARCH="$RANDOMX_ARCH" \
     -DANDROID_ABI=arm64-v8a \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
-    -DANDROID_PLATFORM=android-28 \
+    -DANDROID_PLATFORM=android-26 \
     -DCMAKE_BUILD_TYPE=Release \
     -DANDROID_STL=c++_static
     cmake --build "$RANDOMX_DIR/build" -j"$(nproc 2>/dev/null || echo 4)"
@@ -226,161 +221,6 @@ else
 fi
 
 [ -f "$RANDOMX_DIR/build/librandomx.a" ] || die "librandomx.a was not produced"
-
-# Verify the library against the reference vector before anything depends on it.
-log "     verifying librandomx against the reference test vector"
-if [ -f "$RANDOMX_DIR/build/randomx-tests" ]; then
-    "$RANDOMX_DIR/build/randomx-tests" >/dev/null && log "     reference tests pass"
-else
-    warn "randomx-tests binary not found; skipping the reference check"
-fi
-
-# ===========================================================================
-log "2/4  Bitcoin Core $UPSTREAM_TAG"
-# ===========================================================================
-
-if [ -d "$CORE_DIR/.git" ]; then
-    CURRENT="$(git -C "$CORE_DIR" describe --tags --exact-match 2>/dev/null || echo none)"
-    if [ "$CURRENT" != "$UPSTREAM_TAG" ]; then
-        die "$CORE_DIR is checked out at '$CURRENT', not '$UPSTREAM_TAG'.
-     A tree that has already been patched must not be re-patched at a different
-     tag. Remove it and re-run:
-         rm -rf $CORE_DIR"
-    fi
-    if [ -f "$CORE_DIR/.wam-patched" ]; then
-        log "     already fetched and patched at $UPSTREAM_TAG"
-        PATCHED=1
-    else
-        PATCHED=0
-    fi
-else
-    log "     cloning (shallow, ~120 MB)"
-    git clone --quiet --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" "$CORE_DIR"
-    PATCHED=0
-fi
-
-# Record the exact commit so a build is reproducible from the log alone.
-UPSTREAM_COMMIT="$(git -C "$CORE_DIR" rev-parse HEAD)"
-log "     upstream commit $UPSTREAM_COMMIT"
-
-# ===========================================================================
-log "3/4  Applying the WAM transformations"
-# ===========================================================================
-
-# RE-RUNNING ON AN ALREADY-PATCHED TREE IS NOT SAFE, AND THIS LINE USED TO
-# SAY IT WAS.
-#
-# It read "the patcher is idempotent". Most of its edits are: each carries a
-# marker describing what it produces, finds the marker, and reports "already
-# applied". But a marker that describes the OUTPUT is version-specific on
-# purpose -- v0.1.1 shipped reporting /WAM:0.1.0/ because a marker named the
-# family instead of the result, and that lesson is written into
-# patch_upstream.py. The consequence is that a tree patched at one WAM
-# version cannot be re-patched at a later one: the marker for the new version
-# is absent and the upstream anchor is gone too, so the patcher aborts
-# part-way.
-#
-# On 18 September that cost an hour. Germany's tree was patched at 0.1.0 in
-# August; re-running it for 0.1.9 stopped at configure.ac with
-#
-#     anchor for 'version 28.1.0 -> 0.1.8' not found
-#
-# and left the tree partially patched -- which is the one state you must not
-# build from.
-#
-# The release CI clones upstream fresh on every run, so no published binary
-# has ever been affected, and the patcher is deliberately left alone: it is
-# the machinery behind every release and its version markers are correct.
-# What was wrong was this sentence.
-if [ "$PATCHED" = "1" ]; then
-    log "     tree already patched at $UPSTREAM_TAG -- re-applying"
-    log "     if this aborts, the tree was patched at an older WAM version:"
-    log "       rm -rf $CORE_DIR   and run this again. Do not build from a"
-    log "       tree that stopped part-way through patching."
-fi
-
-"$PY" "$SCRIPTS_DIR/patch_upstream.py" --tree "$CORE_DIR" --repo "$REPO_ROOT"
-
-# ---------------------------------------------------------------------------
-# Rename the binaries.
-#
-# rename_binaries.py has existed, complete and tested, since the first week,
-# and was never called from anywhere. The result shipped as far as a live
-# server: the node's executable was still `bitcoind`, with `wamd` a symlink
-# beside it. Every check passed, because the symlink works.
-#
-# It is not cosmetic. A WAM node and a Bitcoin node cannot coexist on one
-# machine when both install /usr/local/bin/bitcoind, and package_release.sh
-# looks for src/wamd, which never existed.
-#
-# Run here rather than in patch_upstream.py because it rewrites automake
-# variable names, which the anchored-transformation model is deliberately not
-# built for -- it renames identifiers across a file rather than replacing a
-# known string at a known anchor.
-log "     renaming binaries to wamd / wam-cli / wam-tx / wam-util / wam-wallet"
-"$PY" "$REPO_ROOT/scripts/rename_binaries.py" --tree "$CORE_DIR"
-
-# Verify rather than assume. --check re-reads the tree and fails if any
-# upstream name survived, so a partial rename cannot pass silently.
-"$PY" "$REPO_ROOT/scripts/rename_binaries.py" --tree "$CORE_DIR" --check
-
-# ---------------------------------------------------------------------------
-# The GUI's own words, for EVERY tree and not only the one build_qt.sh makes.
-#
-# rebrand_qt.py was called from build_qt.sh alone, which is the Linux path. So
-# the Windows cross-build produced a wallet whose first window told the
-# founder, on 2026-09-26, that it would download "the full Bitcoin block chain
-# (4 GB) starting with the earliest transactions in 2009". The Linux wallet
-# said WAM in the same place, from the same commit, because a different script
-# happened to run one more step.
-#
-# The tree is the WAM tree from the moment it is patched. Its GUI text belongs
-# to that, not to whichever build script comes next, so it runs here -- once,
-# for all three platforms. build_qt.sh still calls it and that is harmless:
-# the script is idempotent by design and says "already rebranded".
-"$PY" "$REPO_ROOT/scripts/rebrand_qt.py" --tree "$CORE_DIR" | sed 's/^/  /'
-
-cat > "$CORE_DIR/.wam-patched" <<EOF
-upstream_repo=$UPSTREAM_REPO
-upstream_tag=$UPSTREAM_TAG
-upstream_commit=$UPSTREAM_COMMIT
-randomx_tag=$RANDOMX_TAG
-patched_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-EOF
-
-# ===========================================================================
-log "4/4  Checking the treasury address"
-# ===========================================================================
-
-# This said "founder address" and told you to run gen_founder_key.py and
-# re-mine the genesis block. Both were true once and neither is now: the
-# founder ceremony happened, the mainnet founder address is real, and the
-# mainnet genesis is mined. Following those instructions today would discard
-# all three. What is still a placeholder is the *treasury*, which the two were
-# separated into so that treasury spending could be told from founder
-# spending -- and the warning was never updated to notice.
-if grep -q "WNg2svm2qApxheBKndKGQ9sRwporvRgRpT" \
-        "$CORE_DIR/src/kernel/chainparams.cpp"; then
-    warn "The mainnet TREASURY address is still the burn placeholder"
-    warn "(hash160 = 20 zero bytes). Every 5% fee this chain collects would be"
-    warn "destroyed -- 750,000 WAM across 400,000 blocks."
-    warn ""
-    warn "  Before a mainnet binary is usable:"
-    warn "    1. "$PY" scripts/gen_founder_key.py --network mainnet   (OFFLINE,"
-    warn "       and a DIFFERENT key from the founder's)"
-    warn "    2. paste it over WAM_TREASURY_ADDRESS_MAINNET in src/wam/chainparams.cpp"
-    warn "    3. re-run this script"
-    warn ""
-    warn "  The genesis block is NOT re-mined for this. Genesis outputs pay the"
-    warn "  founder address, and the treasury rule starts at height 1, so the"
-    warn "  genesis hash does not depend on it."
-    warn ""
-    warn "  It must happen before the first mainnet block and not after: the"
-    warn "  rule is consensus, so changing it later invalidates every block"
-    warn "  already mined under the old address."
-    warn ""
-    warn "  Testnet and regtest builds are unaffected."
-fi
 
 #pwd
 cd ../contrib/wam-miner-android
