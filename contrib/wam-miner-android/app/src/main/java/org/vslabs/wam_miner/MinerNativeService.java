@@ -1,5 +1,6 @@
 package org.vslabs.wam_miner;
 
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -47,6 +48,8 @@ public class MinerNativeService extends Service {
     private native long getNativeAcceptedShares();
 
     private native long getNativeRejectedShares();
+
+    private native long getNativeBlocksFound();
 
     @androidx.annotation.Keep
     public void dispatchNativeLogToUI(String rawMessage) {
@@ -122,13 +125,15 @@ public class MinerNativeService extends Service {
                 long totalHashes = getNativeTotalHashes();
                 long accepted = getNativeAcceptedShares();
                 long rejected = getNativeRejectedShares();
+                long blocks = getNativeBlocksFound();
 
                 long hashesInWindow = totalHashes - lastHashCount;
                 lastHashCount = totalHashes;
                 double hashrate = hashesInWindow / 10.0;
 
-                String statsLine = String.format("[Native Engine] %.2f H/s | Shares Acc: %d | Rej: %d | Total Hashes: %d",
-                        hashrate, accepted, rejected, totalHashes);
+                @SuppressLint("DefaultLocale")
+                String statsLine = String.format("[Native Engine] %.2f H/s | Shares Acc: %d | Rej: %d | Blocks: %d | Total Hashes: %d",
+                        hashrate, accepted, rejected, blocks, totalHashes);
 
                 String combinedPayload;
                 synchronized (logBufferLock) {

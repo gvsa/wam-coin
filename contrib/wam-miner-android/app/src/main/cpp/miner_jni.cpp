@@ -175,6 +175,12 @@ void wamWorkerLoop(int workerId, wam::RandomXEngine &engine, wam::SharedState &s
                     std::memcpy(solved, header, 80);
                     wam::WriteLE32(solved + 76, hashedNonce);
 
+                    // this will update the blocks count - missing from V1.0.0
+                    if (isBlock) {
+                        state.blocksFound.fetch_add(1, std::memory_order_relaxed);
+                        pipeMessageToAndroidUI("🎉 BLOCK FOUND! Height " + std::to_string(job.height));
+                    }
+
                     state.submitted.fetch_add(1);
                     bool done = true;
                     if (state.onSolution) {
@@ -359,6 +365,7 @@ Java_org_vslabs_wam_1miner_MinerNativeService_initializeNativeEngine(JNIEnv *env
     globalSharedState.hashes.store(0);
     globalSharedState.accepted.store(0);
     globalSharedState.rejected.store(0);
+    globalSharedState.blocksFound.store(0); //reset blocks found to 0
 
     return JNI_TRUE;
 }
@@ -572,6 +579,11 @@ Java_org_vslabs_wam_1miner_MinerNativeService_getNativeAcceptedShares(JNIEnv *en
 JNIEXPORT jlong JNICALL
 Java_org_vslabs_wam_1miner_MinerNativeService_getNativeRejectedShares(JNIEnv *env, jobject thiz) {
     return (jlong) globalSharedState.rejected.load(std::memory_order_relaxed);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_vslabs_wam_1miner_MinerNativeService_getNativeBlocksFound(JNIEnv *env, jobject thiz) {
+    return (jlong) globalSharedState.blocksFound.load(std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL
