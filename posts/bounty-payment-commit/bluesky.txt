@@ -23,7 +23,7 @@ POST 2 — a reply to post 1
 WAM's source, in three places, at three companies:
 
 gitlab.com/WAMCoin/wam-coin
-github.com/wamcoin-Project/wam-coin
+github.com/wam-coin/wamcore
 gitea.com/WAMCoin/wam-coin
 
 wamcoin.org

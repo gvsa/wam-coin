@@ -32,7 +32,7 @@ Nothing here changes a consensus rule. A node that stays on v0.1.13 is on the sa
 [b]The source is in three places, at three companies[/b], so that no one of them can end it:
 
 https://gitlab.com/WAMCoin/wam-coin
-https://github.com/wamcoin-Project/wam-coin
+https://github.com/wam-coin/wamcore
 https://gitea.com/WAMCoin/wam-coin
 
 Site https://wamcoin.org — and https://wamcoin.net, written down empty before it is needed.

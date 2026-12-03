@@ -312,18 +312,18 @@ jobs:
 
   # -------------------------------------------------------------------------
   windows-consensus:
-    name: Windows binary agrees with the chain
+    name: Windows binaries run, and build a block their own node accepts
     needs: windows-cross
     runs-on: windows-latest
-    # 180, and SYNC_TIMEOUT to match below.
+    # The job keeps its id because other jobs name it, and lost its old title
+    # on 2026-12-03 with the step that earned it. It no longer agrees with
+    # any chain: the sync gate that did moved to hardware this project owns,
+    # for the reason written where that step used to stand.
     #
-    # The first run of this failed after 30 minutes and 40 seconds -- which is
-    # the gate's own default of 1800 seconds, not a disagreement with the
-    # chain. A hosted runner has four slow vCPUs and RandomX verification is
-    # the whole cost of a sync: the same binary reached height 6029 in about
-    # ten minutes on a real desktop. Reported as it stood, "Windows binary
-    # agrees with the chain: failed" is a verdict on consensus delivered about
-    # a clock.
+    # 180 minutes is now far more than this needs -- it was sized for a sync
+    # whose whole cost was RandomX verification on four slow vCPUs. It stays
+    # because a ceiling nobody reaches costs nothing, and the day the macOS
+    # queue is slow is not the day to discover a tight one.
     timeout-minutes: 180
     defaults:
       run:
@@ -458,19 +458,36 @@ jobs:
         if: failure()
         run: bash scripts/ci_annotate_failure.sh check.log "the Windows miner building a valid block"
 
-      - name: Sync the test chain from genesis, on Windows
-        run: |
-          set -o pipefail
-          chmod +x bin/*.exe 2>/dev/null || true
-          SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin 2>&1 | tee gate.log
-
-      # The annotator was put on the build steps and not on this one, so the
-      # job whose failure most needs reading said "Process completed with exit
-      # code 1" and nothing else -- the exact silence the annotator exists to
-      # end, left standing by only half-applying it.
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh gate.log "the Windows binary agreeing with the chain"
+      # THE CHAIN GATE USED TO RUN HERE, AND IT COST THE SECOND ACCOUNT.
+      #
+      # `SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin`
+      # stood on this line until 2026-12-03. It starts wamd -testnet with
+      # -addnode pointing at two WAM seeds and downloads the chain from
+      # genesis -- a cryptocurrency speaking peer-to-peer from a borrowed
+      # machine. It ran here on 2026-11-30 while packaging v0.1.16, on a
+      # Windows runner and a macOS runner, and GitHub suspended
+      # wamcoin-core within the hour: the repository, the draft release and
+      # every link to it went 404.
+      #
+      # No hash was computed. --check hashes nothing and --solo was removed
+      # from this file on 2026-10-29, after a miner cost the FIRST account
+      # on 2026-09-24. Two suspensions, one cause, and only the second one
+      # taught the right lesson: the rule is not "do not mine on their
+      # machines", it is NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN --
+      # no miner, no node, no peer-to-peer, no chain.
+      #
+      # So the gate moved to hardware this project owns, the way --solo did
+      # in October, and it is now refused three ways: this step is gone, the
+      # script refuses to start under CI, and
+      # scripts/test/test_ci_never_reaches_the_network.py reads these
+      # workflows in the sweep and fails the build if anything reachable
+      # from them can open a socket to the network again.
+      #
+      # What this job still proves is what a runner may prove: that the
+      # binaries unpack, that the miner verifies its own RandomX, what
+      # Defender says about them, and that the miner builds a block this
+      # platform's own node accepts -- all of it on regtest, in a temporary
+      # directory, connected to nothing.
 
   # -------------------------------------------------------------------------
   macos:
@@ -728,14 +745,11 @@ jobs:
         if: failure()
         run: bash scripts/ci_annotate_failure.sh check.log "the macOS miner building a valid block"
 
-      - name: Sync the test chain from genesis, on macOS
-        run: |
-          set -o pipefail
-          SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin 2>&1 | tee gate.log
-
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh gate.log "the macOS binary agreeing with the chain"
+      # The chain gate stood here too, and was removed on 2026-12-03 for the
+      # reason written out in the Windows job: a node connected to WAM's own
+      # seeds from a hosted runner suspended this project's second GitHub
+      # account on 2026-11-30, with no mining anywhere in it. It runs on
+      # hardware this project owns now.
 
       - uses: actions/upload-artifact@v7
         with:

@@ -326,7 +326,7 @@ const RESERVE_URL = process.env.WAM_RESERVE_URL || 'https://wamcoin.net';
 
 const SOURCES = (process.env.WAM_SOURCES || [
     'https://gitlab.com/WAMCoin/wam-coin',
-    'https://github.com/wamcoin-Project/wam-coin',
+    'https://github.com/wam-coin/wamcore',
     'https://gitea.com/WAMCoin/wam-coin',
 ].join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 

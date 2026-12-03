@@ -283,6 +283,27 @@ run "the release gate reads --tree" bash scripts/test/test_isolated_network_keep
 # nothing else.
 run "the stranger test needs the signature" bash scripts/test/test_stranger_needs_the_signature.sh
 
+# AND NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN.
+#
+# Two GitHub accounts have been suspended for this, and the second one did
+# not mine anything. 2026-09-24: three CI steps mined two regtest blocks each
+# -- the repository, every download and wamcoin.org went 404 on a release
+# day. 2026-11-30: platform-build's chain gate ran wamd -testnet with
+# -addnode pointing at our own seeds, on a Windows runner and a macOS runner,
+# while packaging v0.1.16 -- suspended within the hour, draft release gone.
+#
+# The rule written after the first was "never mine on someone else's CI", and
+# its narrowness is what allowed the second: a node is not a miner, so the
+# sentence did not cover it. The rule is that nothing of ours runs there at
+# all -- no miner, no node on a live network, no peer-to-peer, no chain. A
+# regtest node bound to loopback with no peers is not that.
+#
+# This reads every workflow, follows the scripts they invoke to depth 3, and
+# fails if any of it can dial a peer, start a node on a live network, name
+# one of our hosts, or compute proof of work -- and also if any of the four
+# files that do those things has lost its own refusal to start under CI.
+run "CI cannot reach our network"  "$PY" scripts/test/test_ci_never_reaches_the_network.py
+
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
 # importdescriptors builds its refusal by interpolating the descriptor it

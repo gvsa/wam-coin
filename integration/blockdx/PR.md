@@ -47,7 +47,7 @@ at height 31,072 with 90 peers when this was written. SLIP-0044 coin type
 satoshilabs/slips on 26 August 2026.
 
 Source:   https://gitlab.com/WAMCoin/wam-coin
-          https://github.com/wamcoin-Project/wam-coin
+          https://github.com/wam-coin/wamcore
           https://gitea.com/WAMCoin/wam-coin
 Explorer: https://explorer.wamcoin.org
 Releases: https://wamcoin.org/downloads/

@@ -1,7 +1,7 @@
 # WAM Coin
 
-[![release](https://img.shields.io/github/v/release/wamcoin-Project/wam-coin?include_prereleases&label=release&color=0a7)](https://github.com/wamcoin-Project/wam-coin/releases)
-[![downloads](https://img.shields.io/github/downloads/wamcoin-Project/wam-coin/total?label=downloads&color=0a7)](https://wamcoin.org/downloads/)
+[![release](https://img.shields.io/github/v/release/wam-coin/wamcore?include_prereleases&label=release&color=0a7)](https://github.com/wam-coin/wamcore/releases)
+[![downloads](https://img.shields.io/github/downloads/wam-coin/wamcore/total?label=downloads&color=0a7)](https://wamcoin.org/downloads/)
 [![licence MIT](https://img.shields.io/badge/licence-MIT-blue)](COPYING)
 
 **A CPU-mineable proof-of-work currency with a hard 22,000,000 cap.**

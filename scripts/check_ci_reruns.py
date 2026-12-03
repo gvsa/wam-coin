@@ -54,7 +54,7 @@ import json
 import subprocess
 import sys
 
-REPO = "wamcoin-Project/wam-coin"
+REPO = "wam-coin/wamcore"
 
 # Two runs of one workflow against one commit is a retry. Three is the thing
 # that was being done when the account went.

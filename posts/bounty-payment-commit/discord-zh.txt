@@ -40,7 +40,7 @@ https://wamcoin.org/security/
 
 源码，三处：
 https://gitlab.com/WAMCoin/wam-coin
-https://github.com/wamcoin-Project/wam-coin
+https://github.com/wam-coin/wamcore
 https://gitea.com/WAMCoin/wam-coin
 
 https://wamcoin.org

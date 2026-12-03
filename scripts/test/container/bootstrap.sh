@@ -41,7 +41,7 @@ set -uo pipefail
 
 VERSION="${VERSION:-v0.1.15}"
 BASE="${BASE:-https://wamcoin.org}"
-REPO="${REPO:-https://github.com/wamcoin-Project/wam-coin.git}"
+REPO="${REPO:-https://github.com/wam-coin/wamcore.git}"
 HOME_DIR="${HOME_DIR:-/opt/soak}"
 
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'

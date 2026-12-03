@@ -26,6 +26,6 @@ their hashes verify as
   regtest  b88f3d262f285e38e184f50bf3eea1c8e615486ae67d3d9eaf0976fbd6d3d30d
 
 Source:   https://gitlab.com/WAMCoin/wam-coin
-          https://github.com/wamcoin-Project/wam-coin
+          https://github.com/wam-coin/wamcore
           https://gitea.com/WAMCoin/wam-coin
 Explorer: https://explorer.wamcoin.org

@@ -44,7 +44,7 @@ https://discord.gg/Gxvmrjy9Qb
 [b]Source, in three places at three companies[/b]
 [code]
 https://gitlab.com/WAMCoin/wam-coin
-https://github.com/wamcoin-Project/wam-coin
+https://github.com/wam-coin/wamcore
 https://gitea.com/WAMCoin/wam-coin
 [/code]
 
