@@ -89,7 +89,8 @@ SKIPPED=0
 ok()   { PASS=$((PASS+1)); printf '  %sok%s    %s\n' "$GRN" "$OFF" "$*"; }
 bad()  { FAILED+=("$1"); printf '  %sFAIL%s  %s\n' "$RED" "$OFF" "$1"
          shift || true; for l in "$@"; do printf '        %s\n' "$l"; done; }
-skip() { SKIPPED=$((SKIPPED+1)); printf '  %sskip%s  %s\n' "$YLW" "$OFF" "$*"; }
+skip() { SKIPPED=$((SKIPPED+1)); printf '  %sskip%s  %s\n' "$YLW" "$OFF" "$1"
+         shift || true; for l in "$@"; do printf '        %s\n' "$l"; done; }
 step() { printf '\n%s%s%s\n\n' "$BLD" "$*" "$OFF"; }
 last3(){ tail -n 3 "$1" 2>/dev/null | tr '\n' ' ' | cut -c1-240; }
 
@@ -261,7 +262,43 @@ fi
 # ---------------------------------------------------------------------------
 step "2. he verifies them, and the verifier is awake"
 
-if [ -s "$DL/verify_release.sh" ] && [ -s "$DL/SHA256SUMS" ]; then
+# EVERY CHECK BELOW READS ONE BIT: DID verify_release.sh EXIT NON-ZERO.
+#
+# That is the right signal for a planted file and the wrong one for a missing
+# signature, because the verifier refuses both and says so only in its own
+# output. With SHA256SUMS.asc absent it refuses every single time -- so the
+# planted-file checks pass without the file ever being looked at, and the one
+# that runs first reports "verify_release.sh refused an honest download",
+# which is not what happened: it refused an UNSIGNED one, correctly.
+#
+# Measured on 2026-11-29, gating v0.1.16 from a staging directory before
+# step 4 had been run: 1 FAIL about the wrong thing, and five greens --
+# "it refuses unsigned files beside the release" and four "refused on its
+# own" -- every one of them vacuous. A check that passes for a reason
+# unrelated to what it tests is worse than a missing check, and this is the
+# third shape of that defect found tonight.
+#
+# So the signature is a precondition of this whole section, not an input to
+# its first line. Absent, and a candidate is being staged, it is a gap in the
+# evidence. Absent from something already PUBLISHED, it is the worst failure
+# this project can ship, and it stays a hard failure.
+if [ ! -s "$DL/verify_release.sh" ] || [ ! -s "$DL/SHA256SUMS" ]; then
+    skip "there is nothing to verify, so the verifier was not exercised"
+elif [ ! -s "$DL/SHA256SUMS.asc" ] && [ -n "$FROM" ]; then
+    skip "this candidate is not signed yet -- NONE of section 2 ran" \
+         "SHA256SUMS.asc is what verify_release.sh checks, and it does not" \
+         "exist until sign_release.sh runs: step 4 of docs/RELEASING.md." \
+         "The verifier, and the five checks that plant unsigned files beside" \
+         "the release, are unproved for this candidate until then. Run this" \
+         "again without --from once it is signed and uploaded."
+elif [ ! -s "$DL/SHA256SUMS.asc" ]; then
+    bad "SHA256SUMS.asc is not published, so nothing here can be verified" \
+        "The archives and the list are served and the signature over the" \
+        "list is not. verify_release.sh tells every reader to check it, so" \
+        "a reader following the instructions is stopped, and a reader who" \
+        "does not follow them has no proof of anything. This is the one" \
+        "state this project has said repeatedly it will not publish."
+else
     if ( cd "$DL" && bash verify_release.sh . ) >"$WORK/verify.log" 2>&1; then
         # Its own count, not a claim of ours: `sha256sum --ignore-missing`
         # passes a directory holding one file, so "it verified" without a
@@ -326,8 +363,6 @@ if [ -s "$DL/verify_release.sh" ] && [ -s "$DL/SHA256SUMS" ]; then
         rm -f -- "$DL/$target"
         rm -rf -- "$DL/sub"
     done
-else
-    skip "there is nothing to verify, so the verifier was not exercised"
 fi
 
 # ---------------------------------------------------------------------------

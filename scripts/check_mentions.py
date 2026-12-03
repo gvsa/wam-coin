@@ -75,6 +75,11 @@ HONOURS = re.compile(r"import quoted\b|lib/quoted\.(py|sh)|quoted\.strip_quoted"
 EXEMPT = {
     "scripts/check_mentions.py":
         "it matches the names of checks, not the contents of documents",
+    "scripts/test/test_wam_functional.sh":
+        "it reads a directory listing and asks whether each file exists; the "
+        "only text it ever passes through sed is the tail of a test log it "
+        "just produced itself, which is not a tracked document and has no "
+        "author to have marked it",
     "scripts/release_watch.py":
         "it greps the stdout of check_release_signed.sh for the lines worth "
         "quoting back to an operator, and a subprocess's output is not a "

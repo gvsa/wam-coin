@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node test/run-all.js",
-    "build:native": "cd native && node-gyp rebuild",
+    "build:native": "cd native && bash build.sh",
+    "build:native:gyp": "cd native && node-gyp rebuild",
     "postinstall": "echo 'Next: build the RandomX addon with npm run build:native'"
   },
   "dependencies": {

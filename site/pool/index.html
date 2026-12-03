@@ -91,13 +91,18 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
 <p><code>pool/test/rewards.test.js</code> includes a test that the reward calculator <em>throws</em> if handed the raw coinbase value instead of the distributable value.</p>
 <hr>
 <h2 id="setup">Setup</h2>
-<pre><code>cd pool
+<pre><code>bash scripts/fetch-upstream.sh   # builds librandomx; the addon needs it
+cd pool
 cp config.example.json config.json
 $EDITOR config.json
-npm install
+npm ci                      # exact versions from package-lock.json
 npm run build:native
 npm test
 node server.js</code></pre>
+<p>The first line is not optional and it was not here until 28 November 2026. The addon compiles against RandomX, and <code>fetch-upstream.sh</code> is what puts the headers and <code>librandomx.a</code> on the machine. Without it <code>npm run build:native</code> fails, and until the same day it failed with <code>fatal error: randomx.h: No such file or directory</code> — a compiler error naming a header, on the second line of a four-line setup, with nothing to tell an operator what to do about it. Found by running these four commands in a container that had never built anything, which is the only way a document like this gets tested.</p>
+<p>If RandomX is somewhere else already, say so instead of fetching it again:</p>
+<pre><code>RANDOMX_INCLUDE=/usr/local/include RANDOMX_LIB=/usr/local/lib/librandomx.a \
+    npm run build:native</code></pre>
 <h3 id="the-settings-that-matter">The settings that matter</h3>
 <pre><code>"poolAddress": "wam1...",  // or "W..." / "w...". Mainnet. Checked at startup.
 "rewardMode": "pplns",     // or "prop"

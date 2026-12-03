@@ -49,6 +49,7 @@ the raw coinbase value instead of the distributable value.
 ## Setup
 
 ```bash
+bash scripts/fetch-upstream.sh   # builds librandomx; the addon needs it
 cd pool
 cp config.example.json config.json
 $EDITOR config.json
@@ -56,6 +57,22 @@ npm ci                      # exact versions from package-lock.json
 npm run build:native
 npm test
 node server.js
+```
+
+The first line is not optional and it was not here until 28 November 2026. The
+addon compiles against RandomX, and `fetch-upstream.sh` is what puts the headers
+and `librandomx.a` on the machine. Without it `npm run build:native` fails, and
+until the same day it failed with `fatal error: randomx.h: No such file or
+directory` — a compiler error naming a header, on the second line of a four-line
+setup, with nothing to tell an operator what to do about it. Found by running
+these four commands in a container that had never built anything, which is the
+only way a document like this gets tested.
+
+If RandomX is somewhere else already, say so instead of fetching it again:
+
+```bash
+RANDOMX_INCLUDE=/usr/local/include RANDOMX_LIB=/usr/local/lib/librandomx.a \
+    npm run build:native
 ```
 
 ### The settings that matter

@@ -194,7 +194,94 @@ run "every link resolves"        "$PY" scripts/check_links.py
 # a note about moving the private key onto stdin two hundred lines below the
 # function that put the password on the command line. Both written by people
 # who knew the rule. Reported 13 November 2026.
-run "no RPC password in argv"    "$PY" scripts/check_rpc_secrets.py
+# WIDENED FROM ONE FLAG TO EVERY TOOL, 28 NOVEMBER 2026.
+#
+# That check was widened five times, once per outside report, each time
+# adding one more SPELLING of `-rpcpassword`. On 27 November a reporter sent
+# `redis-cli -a "$P"` and it passed the tree, because the string
+# "rpcpassword" was not in the line. Sweeping the whole class -- every tool
+# this repository invokes that takes a secret in argv -- found two more that
+# nobody had reported: deploy/wam-backup.sh on every scheduled backup, and
+# bots/setup.sh with the NODE's RPC password on a curl command line. bots/
+# was not in the list of directories the check scanned, so it had two ways to
+# miss and used both. It reads every script in the repository now.
+run "no secret in any argv"      "$PY" scripts/check_rpc_secrets.py
+
+# AND THE GUARD ITSELF IS WATCHED FAILING.
+#
+# Every one of those five widenings was made because somebody outside this
+# project ran the guard against a line nobody here had ever run it against.
+# This plants one live command line per catalogue entry and requires a
+# refusal for each, and the shapes that must stay quiet alongside them. It
+# found a real hole on its first run: in a Python file an unquoted word in
+# an argv list is a VARIABLE, and the test for "could this be real" was
+# looking for a shell `$`.
+run "and that guard can fail"    "$PY" scripts/test/test_argv_secret_catalogue.py
+
+# EVERY UPSTREAM ADVISORY, AGAINST THE TREE WE ACTUALLY BUILD FROM.
+#
+# docs/ROADMAP.md section 5 promised, three months ago, that a Core CVE would
+# be treated as a WAM CVE. Nothing was ever taught to check it, and on
+# 2026-11-29 the cost was counted: pinned to v28.1, EIGHT published advisory
+# fixes were absent from build/wam-core. A reporter found three of them. One
+# he did not find had been disclosed on the same day as two he did.
+#
+# The first online run of this check found four more -- CVE-2026-117346 and
+# its three siblings -- that nobody here had ever seen, including a node
+# crash a miner triggers with a short reorg, on a chain that makes a block
+# every 125 seconds.
+#
+# It is red while any published advisory has no decision written against it,
+# because "nobody looked" is the state this check exists to make impossible.
+run "upstream advisories"        "$PY" scripts/check_upstream_cves.py
+
+# AND EVERY ANCHOR IN THE PATCH SET STILL MATCHES, EXACTLY ONCE.
+#
+# patch_upstream.py holds this project's changes to Bitcoin Core as anchored
+# transformations, and it can only verify them against an UNPATCHED tree --
+# which is not the tree anybody has. So an anchor broken by an edit to a
+# neighbouring change sits undetected until a release build stops halfway.
+#
+# That is not hypothetical. On 2026-11-27 commit c3cda20 added a line inside
+# the block WAM-010 emits, which silently killed WAM-013's anchor AND its
+# marker, so the patcher neither skipped nor applied it -- it aborted. Every
+# clean build was broken for two days and nothing said so, because v0.1.15
+# had been tagged six days earlier and no release was cut in between.
+#
+# This reads upstream's own text out of the .wam-orig backups, applies every
+# change in order the way the patcher does, and requires of each edit that
+# its text match exactly once, that its marker be absent before and present
+# after. The last two are what idempotence means and nothing checked them.
+run "the patch set still lands"  "$PY" scripts/test/test_patch_anchors.py
+
+# AND THE RELEASE GATE IS LOOKING AT THE CANDIDATE, NOT AT WHATEVER IS LYING
+# AROUND.
+#
+# isolated_network.sh decides whether a build may have a tag, and --tree is
+# how the build is named. It re-executes itself inside a network namespace,
+# and on 2026-11-29 the arguments did not survive that exec: the copy doing
+# the work ran with none, so TREE fell back to build/wam-core -- a node nine
+# days old -- and v0.1.16 was gated by measuring v0.1.15. The run printed
+# `from WAM Coin version v0.1.15` in its own banner above ten green checks.
+#
+# A check that runs, passes, and is about something else is this project's
+# recurring failure, not a new one. This asserts the crossing in
+# milliseconds, starting nothing and mining nothing.
+run "the release gate reads --tree" bash scripts/test/test_isolated_network_keeps_its_arguments.sh
+
+# AND THE STRANGER TEST DOES NOT CREDIT ITSELF WITH CHECKS THE SIGNATURE
+# NEVER LET IT RUN.
+#
+# Section 2 of stranger.sh reads one bit from verify_release.sh -- did it
+# exit non-zero -- which is right for a planted file and wrong for a missing
+# signature, because the verifier refuses both. Staging v0.1.16 before it was
+# signed, it printed one FAIL about the wrong event and five greens about
+# files it had never looked at.
+#
+# This builds a consistent, unsigned staging directory -- the state every
+# candidate passes through -- and requires that the section say so and claim
+# nothing else.
+run "the stranger test needs the signature" bash scripts/test/test_stranger_needs_the_signature.sh
 
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
@@ -291,6 +378,20 @@ run "the published constants are the enforced ones" \
 # checked against each other.
 run "pool, miner and node agree on addresses" \
     "$PY" scripts/check_address_agreement.py
+
+# AND EVERY OPERATOR SCRIPT STARTS AGAINST EVERY CONFIG WE SHIP.
+#
+# pool/scripts/resolve_lost_payment.js read config.daemon where every shipped
+# config writes daemons, so it exited 2 on "at least one daemon must be
+# configured" before printing a line -- and it is the script somebody reaches
+# for when a payment has ALREADY gone wrong. check_pool_config_keys.py refuses
+# the shape; this starts each one and requires that it gets past its own
+# configuration before it fails at anything else.
+#
+# The commit that fixed that script said this file ran "every operator script
+# in this directory once against a shipped config". This file did not exist
+# for two days, and the sweep found the dangling reference, not a person.
+run "operator scripts start"     bash scripts/test/test_pool_scripts_start.sh
 
 # And the phone runs the same miner as the desktop. contrib/ carries its own
 # copy of miner/src for the Gradle build, and on 8 November two reported and

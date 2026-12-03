@@ -1,0 +1,58 @@
+# ===========================================================================
+#  A bound on debug.log, for the operators who actually have one
+#
+#      sudo cp deploy/logrotate/wam-node /etc/logrotate.d/wam-node
+#      sudo logrotate --debug /etc/logrotate.d/wam-node     # dry run
+#
+#  Edit the paths at the top to your datadir. logrotate silently ignores a
+#  pattern that matches nothing, so leaving the ones you do not use costs
+#  nothing.
+# ===========================================================================
+#
+#  WHY THIS FILE EXISTS, AND WHY IT IS NOT UPSTREAM'S FIX
+#
+#  CVE-2025-54604 and CVE-2025-54605: a peer can make this node write a log
+#  line per event, for as long as it keeps sending -- a replayed version
+#  nonce that looks like a self-connection, or an invalid block. Upstream
+#  fixed both by rate-limiting every log site in Bitcoin Core.
+#
+#  RATE LIMITING SLOWS DISK FILLING. IT DOES NOT STOP IT.
+#
+#  Upstream's limit is 1 MiB per source location per hour. One site is then
+#  24 MiB a day and 8.7 GB a year, which on a VPS with a 40 GB disk is still
+#  the same outage, later. Both advisories say the harm takes "a long time";
+#  so does the harm after their fix. A SIZE bound is the thing that actually
+#  answers "run out of disk space", and it answers it for every log-filling
+#  path, including the ones nobody has found yet.
+#
+#  Our own three hosts run the node with -printtoconsole into journald,
+#  which is already capped, so this file is not for them -- see
+#  deploy/systemd/wamd.service.d/20-a-flooding-node-must-not-evict-other-logs.conf
+#  for what they needed instead. This file is for everybody who followed
+#  docs/ and runs wamd the ordinary way, writing a debug.log that nothing
+#  in this project ever bounded. That gap was ours, not upstream's, and no
+#  advisory was going to tell us about it.
+#
+#  size 64M rather than daily: an attacker chooses the rate, so a rotation
+#  keyed to the calendar is a rotation he decides the size of. Four
+#  generations of 64 MB is 256 MB, bounded, whatever he does.
+#
+#  copytruncate because wamd holds the file open and does not reopen on
+#  SIGHUP. Without it, rotation renames the file and the node keeps writing
+#  to a name nobody can see, which is a bound that only looks like one.
+# ===========================================================================
+
+/root/.wam-mainnet/debug.log
+/root/.wam/debug.log
+/home/*/.wam/debug.log
+/home/*/.wam-mainnet/debug.log
+{
+    size 64M
+    rotate 4
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}

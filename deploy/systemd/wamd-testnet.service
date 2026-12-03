@@ -9,10 +9,26 @@ After=network.target
 # Both were found by a person going and looking.
 OnFailure=wam-alert@%n.service
 
+# NO PASSWORD ON THIS COMMAND LINE EITHER.
+#
+# It carried -rpcuser=t -rpcpassword=t on both lines. deploy/systemd/laptop
+# says of a different unit "It carries no secret. The unit used to pass
+# -rpcuser=t -rpcpassword=t" -- so this exact mistake was found once, fixed
+# in the unit in front of the person who found it, and left standing here.
+# That is the pattern this project keeps paying for: the instance is fixed
+# and the class is not swept. Found 2026-11-28, reported by nobody.
+#
+# The password was "t", and the RPC listener binds to 127.0.0.1 only, so
+# the reach is a local account on that host. A local account on that host
+# is exactly who reads /proc/<pid>/cmdline.
+#
+# With no rpcpassword set, the node writes <datadir>/.cookie mode 0600 on
+# every start and wam-cli with the same -datadir reads it. Nothing else in
+# the repository speaks to 19556, so nothing else has to change.
 [Service]
 Type=simple
-ExecStart=/home/grgo/wam/build/wam-core/src/wamd -testnet -datadir=/home/grgo/wam-testnet -rpcuser=t -rpcpassword=t -rpcport=19556 -listen=0 -fallbackfee=0.0001 -printtoconsole=1
-ExecStop=/home/grgo/wam/build/wam-core/src/wam-cli -testnet -datadir=/home/grgo/wam-testnet -rpcuser=t -rpcpassword=t -rpcport=19556 stop
+ExecStart=/home/grgo/wam/build/wam-core/src/wamd -testnet -datadir=/home/grgo/wam-testnet -rpcport=19556 -listen=0 -fallbackfee=0.0001 -printtoconsole=1
+ExecStop=/home/grgo/wam/build/wam-core/src/wam-cli -testnet -datadir=/home/grgo/wam-testnet -rpcport=19556 stop
 Restart=always
 RestartSec=5
 TimeoutStopSec=120

@@ -35,8 +35,29 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 POOL="$(cd "$HERE/.." && pwd)"
 
-RANDOMX_INCLUDE="${RANDOMX_INCLUDE:-$HOME/wam/build/randomx/src}"
-RANDOMX_LIB="${RANDOMX_LIB:-$HOME/wam/build/randomx/build/librandomx.a}"
+# THE DEFAULT IS WHERE THIS CHECKOUT PUT IT, NOT WHERE ONE DEVELOPER'S IS.
+#
+# These defaulted to $HOME/wam/build/randomx, which is one person's layout.
+# An operator who clones the repository anywhere else -- /opt/wam, /srv,
+# a container at /opt/soak -- has librandomx sitting in build/randomx of
+# their own checkout and gets told it is not there. Found on 2026-11-28 in
+# a container whose HOME is /root and whose checkout is /opt/soak/repo.
+#
+# So: this checkout first, the historical layout second, and the error names
+# every place it looked rather than one.
+REPO="$(cd "$POOL/.." && pwd)"
+CANDIDATES=("$REPO/build/randomx" "$HOME/wam/build/randomx")
+if [ -z "${RANDOMX_INCLUDE:-}" ] || [ -z "${RANDOMX_LIB:-}" ]; then
+    for c in "${CANDIDATES[@]}"; do
+        if [ -f "$c/src/randomx.h" ] && [ -f "$c/build/librandomx.a" ]; then
+            RANDOMX_INCLUDE="${RANDOMX_INCLUDE:-$c/src}"
+            RANDOMX_LIB="${RANDOMX_LIB:-$c/build/librandomx.a}"
+            break
+        fi
+    done
+fi
+RANDOMX_INCLUDE="${RANDOMX_INCLUDE:-${CANDIDATES[0]}/src}"
+RANDOMX_LIB="${RANDOMX_LIB:-${CANDIDATES[0]}/build/librandomx.a}"
 NODE_INCLUDE="${NODE_INCLUDE:-/usr/include/node}"
 NAPI_INCLUDE="$POOL/node_modules/node-addon-api"
 
@@ -62,11 +83,17 @@ ok "node-addon-api    $NAPI_INCLUDE"
 
 [ -f "$RANDOMX_INCLUDE/randomx.h" ] \
     || fail "randomx.h not found at $RANDOMX_INCLUDE.
-     Run scripts/fetch-upstream.sh first."
+     Looked in: ${CANDIDATES[*]}
+     Build it with:  bash $REPO/scripts/fetch-upstream.sh
+     Or point at an existing copy:
+       RANDOMX_INCLUDE=/usr/local/include RANDOMX_LIB=/usr/local/lib/librandomx.a \\
+           npm run build:native"
 ok "randomx headers   $RANDOMX_INCLUDE"
 
 [ -f "$RANDOMX_LIB" ] \
-    || fail "librandomx.a not found at $RANDOMX_LIB."
+    || fail "librandomx.a not found at $RANDOMX_LIB.
+     Looked in: ${CANDIDATES[*]}
+     Build it with:  bash $REPO/scripts/fetch-upstream.sh"
 ok "librandomx        $RANDOMX_LIB"
 
 mkdir -p "$OUT_DIR"

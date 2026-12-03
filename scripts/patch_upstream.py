@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 # inside reported /WAM:0.1.0/ to every peer it met.
 #
 # Raise it in the same commit that gets tagged, never separately.
-WAM_CLIENT_VERSION = "0.1.15"
+WAM_CLIENT_VERSION = "0.1.16"
 
 # ===========================================================================
 # Framework
@@ -564,6 +564,256 @@ def _gate_edits():
             replacement=comment + decl[:-1] + ", *boost::unit_test::disabled())",
         ))
     return edits
+
+
+def _sighash_cache_edits() -> list[Edit]:
+    """CVE-2025-46598 / upstream #32473, as six contiguous regions.
+
+    Generated from upstream's own patch applied to a pristine v28.1
+    interpreter, then read back region by region -- not transcribed by
+    hand. The only adaptation is nHashType: upstream had already
+    changed it from int to int32_t in unrelated churn, and this tree
+    still says int. SigHashCache takes int32_t, and int converts to it
+    silently and identically on every platform this project builds for,
+    so the type churn stays out of a security backport.
+    """
+    return [
+        Edit(file='src/script/interpreter.h',
+             description='the SigHashCache class, and SignatureHash takes one',
+             anchor=(
+                 'extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.\n'
+                 'extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.\n'
+                 '\n'
+                 'template <class T>\n'
+                 'uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache = nullptr);\n'
+                 '\n'
+                 'class BaseSignatureChecker\n'
+                 '{\n'),
+             replacement=(
+                 'extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.\n'
+                 'extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.\n'
+                 '\n'
+                 '/** Data structure to cache SHA256 midstates for the ECDSA sighash calculations\n'
+                 ' *  (bare, P2SH, P2WPKH, P2WSH). */\n'
+                 'class SigHashCache\n'
+                 '{\n'
+                 '    /** For each sighash mode (ALL, SINGLE, NONE, ALL|ANYONE, SINGLE|ANYONE, NONE|ANYONE),\n'
+                 '     *  optionally store a scriptCode which the hash is for, plus a midstate for the SHA256\n'
+                 '     *  computation just before adding the hash_type itself. */\n'
+                 '    std::optional<std::pair<CScript, HashWriter>> m_cache_entries[6];\n'
+                 '\n'
+                 '    /** Given a hash_type, find which of the 6 cache entries is to be used. */\n'
+                 '    int CacheIndex(int32_t hash_type) const noexcept;\n'
+                 '\n'
+                 'public:\n'
+                 '    /** Load into writer the SHA256 midstate if found in this cache. */\n'
+                 '    [[nodiscard]] bool Load(int32_t hash_type, const CScript& script_code, HashWriter& writer) const noexcept;\n'
+                 '    /** Store into this cache object the provided SHA256 midstate. */\n'
+                 '    void Store(int32_t hash_type, const CScript& script_code, const HashWriter& writer) noexcept;\n'
+                 '};\n'
+                 '\n'
+                 'template <class T>\n'
+                 'uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache = nullptr, SigHashCache* sighash_cache = nullptr);\n'
+                 '\n'
+                 'class BaseSignatureChecker\n'
+                 '{\n'),
+             marker='uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache = nullptr, SigHashCache* sighash_cache = nullptr);'),
+        Edit(file='src/script/interpreter.h',
+             description='the cache is a member of the per-input checker',
+             anchor=(
+                 '    unsigned int nIn;\n'
+                 '    const CAmount amount;\n'
+                 '    const PrecomputedTransactionData* txdata;\n'
+                 '\n'
+                 'protected:\n'
+                 '    virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;\n'),
+             replacement=(
+                 '    unsigned int nIn;\n'
+                 '    const CAmount amount;\n'
+                 '    const PrecomputedTransactionData* txdata;\n'
+                 '    mutable SigHashCache m_sighash_cache;\n'
+                 '\n'
+                 'protected:\n'
+                 '    virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;\n'),
+             marker='mutable SigHashCache m_sighash_cache;'),
+        Edit(file='src/script/interpreter.cpp',
+             description='the three cache methods, the early SIGHASH_SINGLE check, and the lookup',
+             anchor=(
+                 '    return true;\n'
+                 '}\n'
+                 '\n'
+                 'template <class T>\n'
+                 'uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache)\n'
+                 '{\n'
+                 '    assert(nIn < txTo.vin.size());\n'
+                 '\n'
+                 '    if (sigversion == SigVersion::WITNESS_V0) {\n'
+                 '        uint256 hashPrevouts;\n'),
+             replacement=(
+                 '    return true;\n'
+                 '}\n'
+                 '\n'
+                 'int SigHashCache::CacheIndex(int32_t hash_type) const noexcept\n'
+                 '{\n'
+                 '    // Note that we do not distinguish between BASE and WITNESS_V0 to determine the cache index,\n'
+                 '    // because no input can simultaneously use both.\n'
+                 '    return 3 * !!(hash_type & SIGHASH_ANYONECANPAY) +\n'
+                 '           2 * ((hash_type & 0x1f) == SIGHASH_SINGLE) +\n'
+                 '           1 * ((hash_type & 0x1f) == SIGHASH_NONE);\n'
+                 '}\n'
+                 '\n'
+                 'bool SigHashCache::Load(int32_t hash_type, const CScript& script_code, HashWriter& writer) const noexcept\n'
+                 '{\n'
+                 '    auto& entry = m_cache_entries[CacheIndex(hash_type)];\n'
+                 '    if (entry.has_value()) {\n'
+                 '        if (script_code == entry->first) {\n'
+                 '            writer = HashWriter(entry->second);\n'
+                 '            return true;\n'
+                 '        }\n'
+                 '    }\n'
+                 '    return false;\n'
+                 '}\n'
+                 '\n'
+                 'void SigHashCache::Store(int32_t hash_type, const CScript& script_code, const HashWriter& writer) noexcept\n'
+                 '{\n'
+                 '    auto& entry = m_cache_entries[CacheIndex(hash_type)];\n'
+                 '    entry.emplace(script_code, writer);\n'
+                 '}\n'
+                 '\n'
+                 'template <class T>\n'
+                 'uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache, SigHashCache* sighash_cache)\n'
+                 '{\n'
+                 '    assert(nIn < txTo.vin.size());\n'
+                 '\n'
+                 '    if (sigversion != SigVersion::WITNESS_V0) {\n'
+                 '        // Check for invalid use of SIGHASH_SINGLE\n'
+                 '        if ((nHashType & 0x1f) == SIGHASH_SINGLE) {\n'
+                 '            if (nIn >= txTo.vout.size()) {\n'
+                 '                //  nOut out of range\n'
+                 '                return uint256::ONE;\n'
+                 '            }\n'
+                 '        }\n'
+                 '    }\n'
+                 '\n'
+                 '    HashWriter ss{};\n'
+                 '\n'
+                 '    // Try to compute using cached SHA256 midstate.\n'
+                 '    if (sighash_cache && sighash_cache->Load(nHashType, scriptCode, ss)) {\n'
+                 '        // Add sighash type and hash.\n'
+                 '        ss << nHashType;\n'
+                 '        return ss.GetHash();\n'
+                 '    }\n'
+                 '\n'
+                 '    if (sigversion == SigVersion::WITNESS_V0) {\n'
+                 '        uint256 hashPrevouts;\n'),
+             marker='uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn, int nHashType, const CAmount& amount, SigVersion sigversion, const PrecomputedTransactionData* cache, SigHashCache* sighash_cache)'),
+        Edit(file='src/script/interpreter.cpp',
+             description="the witness branch's inner writer is renamed, the outer one reused",
+             anchor=(
+                 '            hashSequence = cacheready ? cache->hashSequence : SHA256Uint256(GetSequencesSHA256(txTo));\n'
+                 '        }\n'
+                 '\n'
+                 '\n'
+                 '        if ((nHashType & 0x1f) != SIGHASH_SINGLE && (nHashType & 0x1f) != SIGHASH_NONE) {\n'
+                 '            hashOutputs = cacheready ? cache->hashOutputs : SHA256Uint256(GetOutputsSHA256(txTo));\n'
+                 '        } else if ((nHashType & 0x1f) == SIGHASH_SINGLE && nIn < txTo.vout.size()) {\n'
+                 '            HashWriter ss{};\n'
+                 '            ss << txTo.vout[nIn];\n'
+                 '            hashOutputs = ss.GetHash();\n'
+                 '        }\n'
+                 '\n'
+                 '        HashWriter ss{};\n'
+                 '        // Version\n'
+                 '        ss << txTo.version;\n'
+                 '        // Input prevouts/nSequence (none/all, depending on flags)\n'),
+             replacement=(
+                 '            hashSequence = cacheready ? cache->hashSequence : SHA256Uint256(GetSequencesSHA256(txTo));\n'
+                 '        }\n'
+                 '\n'
+                 '        if ((nHashType & 0x1f) != SIGHASH_SINGLE && (nHashType & 0x1f) != SIGHASH_NONE) {\n'
+                 '            hashOutputs = cacheready ? cache->hashOutputs : SHA256Uint256(GetOutputsSHA256(txTo));\n'
+                 '        } else if ((nHashType & 0x1f) == SIGHASH_SINGLE && nIn < txTo.vout.size()) {\n'
+                 '            HashWriter inner_ss{};\n'
+                 '            inner_ss << txTo.vout[nIn];\n'
+                 '            hashOutputs = inner_ss.GetHash();\n'
+                 '        }\n'
+                 '\n'
+                 '        // Version\n'
+                 '        ss << txTo.version;\n'
+                 '        // Input prevouts/nSequence (none/all, depending on flags)\n'),
+             marker='hashOutputs = inner_ss.GetHash();'),
+        Edit(file='src/script/interpreter.cpp',
+             description='the legacy branch becomes an else, and the midstate is stored',
+             anchor=(
+                 '        ss << hashOutputs;\n'
+                 '        // Locktime\n'
+                 '        ss << txTo.nLockTime;\n'
+                 '        // Sighash type\n'
+                 '        ss << nHashType;\n'
+                 '\n'
+                 '        return ss.GetHash();\n'
+                 '    }\n'
+                 '\n'
+                 '    // Check for invalid use of SIGHASH_SINGLE\n'
+                 '    if ((nHashType & 0x1f) == SIGHASH_SINGLE) {\n'
+                 '        if (nIn >= txTo.vout.size()) {\n'
+                 '            //  nOut out of range\n'
+                 '            return uint256::ONE;\n'
+                 '        }\n'
+                 '    }\n'
+                 '\n'
+                 '    // Wrapper to serialize only the necessary parts of the transaction being signed\n'
+                 '    CTransactionSignatureSerializer<T> txTmp(txTo, scriptCode, nIn, nHashType);\n'
+                 '\n'
+                 '    // Serialize and hash\n'
+                 '    HashWriter ss{};\n'
+                 '    ss << txTmp << nHashType;\n'
+                 '    return ss.GetHash();\n'
+                 '}\n'
+                 '\n'),
+             replacement=(
+                 '        ss << hashOutputs;\n'
+                 '        // Locktime\n'
+                 '        ss << txTo.nLockTime;\n'
+                 '    } else {\n'
+                 '        // Wrapper to serialize only the necessary parts of the transaction being signed\n'
+                 '        CTransactionSignatureSerializer<T> txTmp(txTo, scriptCode, nIn, nHashType);\n'
+                 '\n'
+                 '        // Serialize\n'
+                 '        ss << txTmp;\n'
+                 '    }\n'
+                 '\n'
+                 '    // If a cache object was provided, store the midstate there.\n'
+                 '    if (sighash_cache != nullptr) {\n'
+                 '        sighash_cache->Store(nHashType, scriptCode, ss);\n'
+                 '    }\n'
+                 '\n'
+                 '    // Add sighash type and hash.\n'
+                 '    ss << nHashType;\n'
+                 '    return ss.GetHash();\n'
+                 '}\n'
+                 '\n'),
+             marker='sighash_cache->Store(nHashType, scriptCode, ss);'),
+        Edit(file='src/script/interpreter.cpp',
+             description="the call site hands the checker's own cache in",
+             anchor=(
+                 '    // Witness sighashes need the amount.\n'
+                 '    if (sigversion == SigVersion::WITNESS_V0 && amount < 0) return HandleMissingData(m_mdb);\n'
+                 '\n'
+                 '    uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, sigversion, this->txdata);\n'
+                 '\n'
+                 '    if (!VerifyECDSASignature(vchSig, pubkey, sighash))\n'
+                 '        return false;\n'),
+             replacement=(
+                 '    // Witness sighashes need the amount.\n'
+                 '    if (sigversion == SigVersion::WITNESS_V0 && amount < 0) return HandleMissingData(m_mdb);\n'
+                 '\n'
+                 '    uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, sigversion, this->txdata, &m_sighash_cache);\n'
+                 '\n'
+                 '    if (!VerifyECDSASignature(vchSig, pubkey, sighash))\n'
+                 '        return false;\n'),
+             marker='uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, sigversion, this->txdata, &m_sighash_cache);'),
+    ]
 
 
 def build_changes() -> list[Change]:
@@ -1787,16 +2037,56 @@ MAGIC_BYTES = {
                     "bool fCheckPOW = true) "
                     "EXCLUSIVE_LOCKS_REQUIRED(::cs_main)"),
             ),
+            # THIS EDIT BROKE EVERY CLEAN BUILD FOR TWO DAYS, AND THEN I
+            # DELETED IT, WHICH BROKE THIRTY-NINE UNIT TESTS INSTEAD.
+            #
+            # On 2026-11-27 at 14:54, commit c3cda20 -- "a branch we are not
+            # on could evict the key of the chain we are" -- put
+            # wam::PinActiveChainSeeds INSIDE the block WAM-010 emits,
+            # between the brace and the seed lookup. This edit's anchor was
+            # `    {` followed directly by the seed lookup, so it stopped
+            # matching, and its marker stopped matching too -- so the
+            # patcher did not skip it, it ABORTED. Every tree fetched fresh
+            # from 27 November on stopped halfway.
+            #
+            # Found by scripts/test/test_patch_anchors.py on its first run.
+            # patch_upstream.py --check could never have found it: that can
+            # only run against an UNpatched tree, and the tree a developer
+            # has is the patched one.
+            #
+            # AND THEN I GOT THE FIX WRONG. I looked at build/wam-core, saw
+            # `if (fCheckPOW) {` standing in validation.cpp, and concluded
+            # WAM-010 had taken this edit's work over -- so I deleted this
+            # edit as dead. It was not dead. That tree was patched BEFORE
+            # 27 November, while the anchor still matched: I was reading a
+            # historical artefact and calling it the present. WAM-010 emits
+            # a bare `    {` and always has.
+            #
+            # What the deletion cost, measured: ./test/test_bitcoin came
+            # back with 39 failures, every one of them
+            #
+            #     CreateNewBlock: TestBlockValidity failed: high-hash,
+            #     RandomX proof of work failed
+            #
+            # because TestBlockValidity passes fCheckPOW=false for a
+            # template that has not been mined yet, and with the guard gone
+            # the RandomX check ran anyway and refused it. A node that
+            # cannot validate its own template cannot mine.
+            #
+            # The anchor is updated instead. It now carries the pin comment
+            # that c3cda20 introduced, so it describes what WAM-010 actually
+            # emits today -- and test_patch_anchors.py fails the moment that
+            # stops being true, which is the whole reason it exists.
             Edit(
                 file="src/validation.cpp",
                 description="guard the RandomX check with fCheckPOW",
-                marker="    if (fCheckPOW) {\n        const uint256 seed = wam::GetRandomXSeedHash",
+                marker="    if (fCheckPOW) {\n        // WAM_RANDOMX_PIN_ACTIVE_SEEDS",
                 anchor=(
                     "    {\n"
-                    "        const uint256 seed = wam::GetRandomXSeedHash(pindexPrev, consensusParams);"),
+                    "        // WAM_RANDOMX_PIN_ACTIVE_SEEDS\n"),
                 replacement=(
                     "    if (fCheckPOW) {\n"
-                    "        const uint256 seed = wam::GetRandomXSeedHash(pindexPrev, consensusParams);"),
+                    "        // WAM_RANDOMX_PIN_ACTIVE_SEEDS\n"),
             ),
             Edit(
                 file="src/validation.cpp",
@@ -2582,6 +2872,636 @@ MAGIC_BYTES = {
                     "            }\n"
                     "        }\n"),
             ),
+        ],
+    ))
+
+    changes.append(Change(
+        id="WAM-035",
+        title="CVE-2024-52911: destroy the script-check guard before the data it reads",
+        rationale=(
+            "A remote crash, rated High, present from Core 0.14.0 to 28.x -- "
+            "which is this tree. Bitcoin Core's own advisory names the "
+            "mechanism exactly: CCheckQueueControl is constructed BEFORE the "
+            "vector of PrecomputedTransactionData, C++ destroys locals in "
+            "reverse order of construction, so the data is destroyed FIRST "
+            "and the control second. With a valid block nothing shows, "
+            "because Wait() runs before the function returns. On an EARLY "
+            "RETURN -- a separate check failing -- background script threads "
+            "read precomputed data that has already been freed. A miner with "
+            "enough proof of work could crash nodes at will. "
+            "AND THE COMMENT ABOVE THOSE TWO LINES ALREADY ASKED FOR THE FIX: "
+            "'keep txsdata in scope for as long as control'. The requirement "
+            "was written down and the next two lines contradicted it. "
+            "THIS IS NOT UPSTREAM'S FIX, AND THAT IS DELIBERATE. Upstream's "
+            "PR #31112 is a 245-line refactor of the parallel check queue "
+            "from bool to optional<R>, across nine files including the "
+            "hottest path in consensus, and its title speaks only of debug "
+            "logging -- the security fix was pushed covertly into a refactor "
+            "that was already open. The advisory says in its own words that "
+            "it 'works around the issue by removing the early returns'. "
+            "Removing early returns is a workaround that the next early "
+            "return undoes. Swapping the two declarations fixes the cause: "
+            "the control is then destroyed first on EVERY exit from this "
+            "function -- every early return, and an exception too -- and its "
+            "destructor joins the threads before the data they read goes "
+            "away. Two lines instead of two hundred and forty-five, in a "
+            "function where two hundred and forty-five lines of unrelated "
+            "churn is its own risk. "
+            "What we give up is upstream's better script-error reporting, "
+            "which is not security and can be taken later on its own merits. "
+            "Swept: CCheckQueueControl appears exactly once in production "
+            "code in this tree. "
+            "Reported against this project by Yoga Pebriana on 2026-11-28, "
+            "who named PR #31112 correctly when its own title did not."),
+        edits=[
+            Edit(file="src/validation.cpp",
+                 description="the data outlives the guard that reads it",
+                 anchor=("    // Precomputed transaction data pointers must not be invalidated\n"
+                         "    // until after `control` has run the script checks (potentially\n"
+                         "    // in multiple threads). Preallocate the vector size so a new allocation\n"
+                         "    // doesn't invalidate pointers into the vector, and keep txsdata in scope\n"
+                         "    // for as long as `control`.\n"
+                         "    CCheckQueueControl<CScriptCheck> control(fScriptChecks && parallel_script_checks ? &m_chainman.GetCheckQueue() : nullptr);\n"
+                         "    std::vector<PrecomputedTransactionData> txsdata(block.vtx.size());\n"),
+                 replacement=(
+                     "    // WAM_CHECK_CONTROL_DIES_FIRST -- CVE-2024-52911\n"
+                     "    //\n"
+                     "    // ORDER IS THE WHOLE FIX. Each CScriptCheck holds a POINTER into\n"
+                     "    // txsdata, and the checks run on background threads. C++ destroys\n"
+                     "    // locals in reverse order of construction, so whichever of these two\n"
+                     "    // is declared second is destroyed first.\n"
+                     "    //\n"
+                     "    // txsdata must therefore be declared FIRST, so that `control` is\n"
+                     "    // destroyed before it. ~CCheckQueueControl() joins the script\n"
+                     "    // threads; only after that is it safe for the data they are reading\n"
+                     "    // to go away. This holds on every exit from this function -- the\n"
+                     "    // early returns below, and an exception -- which is why it is the\n"
+                     "    // declarations and not the returns that were changed.\n"
+                     "    //\n"
+                     "    // Preallocate the vector size as well, so that a later allocation\n"
+                     "    // cannot invalidate pointers into it.\n"
+                     "    std::vector<PrecomputedTransactionData> txsdata(block.vtx.size());\n"
+                     "    CCheckQueueControl<CScriptCheck> control(fScriptChecks && parallel_script_checks ? &m_chainman.GetCheckQueue() : nullptr);\n"),
+                 marker="WAM_CHECK_CONTROL_DIES_FIRST"),
+        ],
+    ))
+
+    changes.append(Change(
+        id="WAM-034",
+        title="CVE-2025-46598: a sighash midstate cache, per input",
+        rationale=(
+            "Upstream PR #32473 (with #33050). Every ECDSA signature check "
+            "in a script re-serialised the whole transaction to build its "
+            "sighash, so a script with many checks over one input did that "
+            "work once per check -- quadratic, on a transaction nobody had "
+            "to pay a fee for, because this is mempool acceptance. "
+            "THE DANGEROUS QUESTION IS NOT WHETHER IT IS FAST ENOUGH. A "
+            "cache inside the script interpreter that returns a midstate "
+            "for the wrong key does not slow a node down: it computes a "
+            "DIFFERENT sighash, accepts or rejects a signature the rest of "
+            "the network does not, and splits the chain. So the only thing "
+            "worth checking is what the key is. It is readable in upstream's "
+            "own header, from where the cache lives: beside `unsigned int "
+            "nIn`, inside GenericTransactionSignatureChecker, which is "
+            "constructed once per input. The key is therefore (this input, "
+            "this sighash class, this scriptCode), and within one input "
+            "those three determine every byte before the hash type. "
+            "Memoisation, not a change in what is computed. "
+            "Built from upstream's own patch applied to a pristine v28.1 "
+            "interpreter and read back region by region. Nothing here was "
+            "typed from the diff by hand."),
+        edits=_sighash_cache_edits(),
+    ))
+
+    changes.append(Change(
+        id="WAM-033",
+        title="CVE-2025-46597: bound -maxmempool on 32-bit builds",
+        rationale=(
+            "Upstream PR #32530. On a 32-bit build an operator could set a "
+            "mempool larger than the address space, and the node died on a "
+            "block that filled it. "
+            "HALF OF THIS FIX IS ALREADY IN v28.1, AND TAKING THE OTHER HALF "
+            "WOULD HAVE BEEN WRONG. Upstream's patch caps two things: "
+            "-dbcache and -maxmempool. The dbcache cap it adds -- "
+            "MAX_32BIT_DBCACHE{1024_MiB} -- is the cap v28.1 ALREADY HAS, at "
+            "src/txdb.h:29: `nMaxDbCache = sizeof(void*) > 4 ? 16384 : 1024`. "
+            "A later upstream refactor rewrote node/caches.cpp and dropped "
+            "it, and #32530 is partly the act of putting it back. Our tree "
+            "predates the refactor, so the anchor upstream edits does not "
+            "exist here and the ceiling it restores is already standing. "
+            "Copying that half would have been a second cap on top of a cap, "
+            "written against code we do not have. "
+            "The -maxmempool half does apply: v28.1 reads the argument and "
+            "multiplies, with no ceiling at all, exactly as the vulnerable "
+            "upstream did. "
+            "Our published binaries are x86_64 and arm64, so our own users "
+            "are not the exposure. Anybody who builds this source for a "
+            "32-bit machine is, and this repository tells people to build "
+            "from source."),
+        edits=[
+            Edit(file="src/node/mempool_args.cpp",
+                 description="refuse a mempool a 32-bit address space cannot hold",
+                 anchor=("    if (auto mb = argsman.GetIntArg(\"-maxmempool\")) "
+                         "mempool_opts.max_size_bytes = *mb * 1'000'000;\n"),
+                 replacement=("    if (auto mb = argsman.GetIntArg(\"-maxmempool\")) {\n"
+                              "        constexpr bool is_32bit{sizeof(void*) == 4};\n"
+                              "        if (is_32bit && *mb > MAX_32BIT_MEMPOOL_MB) {\n"
+                              "            return util::Error{Untranslated(strprintf(\"-maxmempool is set to %i but "
+                              "can't be over %i MB on 32-bit systems\", *mb, MAX_32BIT_MEMPOOL_MB))};\n"
+                              "        }\n"
+                              "        mempool_opts.max_size_bytes = *mb * 1'000'000;\n"
+                              "    }\n"),
+                 # NOT the bare constant name: the edit below introduces that
+                 # too, and a marker both edits satisfy is a marker that can
+                 # skip the one that matters.
+                 marker="is_32bit && *mb > MAX_32BIT_MEMPOOL_MB"),
+            Edit(file="src/node/mempool_args.cpp",
+                 description="the ceiling itself, after the includes",
+                 anchor=("#include <chrono>\n"
+                         "#include <memory>\n"
+                         "\n"),
+                 replacement=("#include <chrono>\n"
+                              "#include <memory>\n"
+                              "\n"
+                              "//! Maximum mempool size on 32-bit systems.\n"
+                              "static constexpr int MAX_32BIT_MEMPOOL_MB{500};\n"
+                              "\n"),
+                 marker="static constexpr int MAX_32BIT_MEMPOOL_MB{500};"),
+        ],
+    ))
+
+    changes.append(Change(
+        id="WAM-032",
+        title="CVE-2025-62860: an inbound tor peer has no address to whitelist",
+        rationale=(
+            "Upstream PR #33395, disclosed 2026-11-10, fixed in Core 28.3. "
+            "A connection arriving over an onion service does not carry the "
+            "peer's real address -- it carries a placeholder. "
+            "AddWhitelistPermissionFlags matched that placeholder against "
+            "the operator's -whitelist ranges, so an operator whose range "
+            "happened to cover it handed noban, relay, forcerelay, mempool "
+            "and download to every anonymous inbound peer, silently. "
+            "The fix does not try to match it better. It passes no address "
+            "at all for an onion inbound, so no address-based rule can "
+            "match -- which is the correct shape: the information is absent, "
+            "not wrong. "
+            "Our own three hosts do not set -whitelist, so this is not an "
+            "exposure we carry; it is one every operator who follows "
+            "share/examples/wam.conf would carry. "
+            "Found by scripts/check_upstream_cves.py, not reported to us: "
+            "it was disclosed on the same day as the two that were."),
+        edits=[
+            Edit(file="src/net.h",
+                 description="the declaration takes an optional address",
+                 anchor=("    void AddWhitelistPermissionFlags(NetPermissionFlags& flags, const CNetAddr &addr, "
+                         "const std::vector<NetWhitelistPermissions>& ranges) const;\n"),
+                 replacement=("    void AddWhitelistPermissionFlags(NetPermissionFlags& flags, std::optional<CNetAddr> addr, "
+                              "const std::vector<NetWhitelistPermissions>& ranges) const;\n"),
+                 marker="AddWhitelistPermissionFlags(NetPermissionFlags& flags, std::optional<CNetAddr> addr"),
+            Edit(file="src/net.cpp",
+                 description="an absent address matches no range",
+                 anchor=("void CConnman::AddWhitelistPermissionFlags(NetPermissionFlags& flags, const CNetAddr &addr, "
+                         "const std::vector<NetWhitelistPermissions>& ranges) const {\n"
+                         "    for (const auto& subnet : ranges) {\n"
+                         "        if (subnet.m_subnet.Match(addr)) {\n"),
+                 replacement=("void CConnman::AddWhitelistPermissionFlags(NetPermissionFlags& flags, std::optional<CNetAddr> addr, "
+                              "const std::vector<NetWhitelistPermissions>& ranges) const {\n"
+                              "    for (const auto& subnet : ranges) {\n"
+                              "        if (addr.has_value() && subnet.m_subnet.Match(addr.value())) {\n"),
+                 marker="if (addr.has_value() && subnet.m_subnet.Match(addr.value()))"),
+            Edit(file="src/net.cpp",
+                 description="decide onion before whitelisting, and pass nothing for it",
+                 anchor=("    int nInbound = 0;\n"
+                         "\n"
+                         "    AddWhitelistPermissionFlags(permission_flags, addr, vWhitelistedRangeIncoming);\n"),
+                 replacement=("    int nInbound = 0;\n"
+                              "\n"
+                              "    const bool inbound_onion = std::find(m_onion_binds.begin(), m_onion_binds.end(), addr_bind) != m_onion_binds.end();\n"
+                              "    // Tor inbound connections do not reveal the peer's actual network address.\n"
+                              "    // Therefore do not apply address-based whitelist permissions to them.\n"
+                              "    AddWhitelistPermissionFlags(permission_flags, inbound_onion ? std::optional<CNetAddr>{} : addr, vWhitelistedRangeIncoming);\n"),
+                 marker="inbound_onion ? std::optional<CNetAddr>{} : addr"),
+            Edit(file="src/net.cpp",
+                 description="and it is no longer declared further down the same function",
+                 # The anchor carries the line that FOLLOWS it, because by the
+                 # time this edit runs the edit above has already put an
+                 # identical declaration earlier in the same function -- so the
+                 # bare line is no longer unique, and a patcher that replaced
+                 # the first match would delete the one we just added.
+                 anchor=("    const bool inbound_onion = std::find(m_onion_binds.begin(), m_onion_binds.end(), addr_bind) != m_onion_binds.end();\n"
+                         "    // The V2Transport transparently falls back to V1 behavior when an incoming V1 connection is\n"),
+                 replacement="    // The V2Transport transparently falls back to V1 behavior when an incoming V1 connection is\n",
+                 # "Already applied" for a REMOVAL is the seam the removal
+                 # leaves behind: the nonce line running straight into the
+                 # V2Transport comment, with nothing between them. There is
+                 # no added string to look for, so look for the join.
+                 marker=("uint64_t nonce = GetDeterministicRandomizer(RANDOMIZER_ID_LOCALHOSTNONCE).Write(id).Finalize();\n"
+                         "\n"
+                         "    // The V2Transport transparently falls back to V1 behavior")),
+        ],
+    ))
+
+    # -----------------------------------------------------------------------
+    #  WAM-031 anchors. Upstream PR #32646, CVE-2025-62859.
+    #
+    #  FillBlock asked CheckBlock whether the block it had just reassembled
+    #  was good. CheckBlock CACHES its verdict on the CBlock -- that is what
+    #  the TODO it left behind says, in upstream's own words:
+    #
+    #      We really want to just check merkle tree manually here, but that
+    #      is expensive, and CheckBlock caches a block's "checked-status"
+    #
+    #  So a peer that sends a compact block whose witness data is malleated
+    #  gets the block marked checked, and the mutation is never caught where
+    #  it would have been. The node clears its download state for that block
+    #  and stalls. The fix asks IsBlockMutated directly, with the witness
+    #  root checked explicitly, and drops READ_STATUS_CHECKBLOCK_FAILED --
+    #  which existed only to carry CheckBlock's other failures back.
+    #
+    #  Everything it needs is already in v28.1: IsBlockMutated is declared
+    #  at src/validation.h:407, blockencodings.cpp already includes
+    #  validation.h, and DeploymentActiveAfter is already used in
+    #  net_processing.cpp. Measured before writing a line of this.
+    #
+    #  NOT copied from upstream's diff: it also turns LogPrint into LogDebug
+    #  and %lu into %u in the same hunk. That is later upstream churn with
+    #  nothing to do with the vulnerability, and a security backport that
+    #  drags unrelated changes along is a security backport nobody can
+    #  review.
+    # -----------------------------------------------------------------------
+    cb_fill_anchor = """    BlockValidationState state;
+    CheckBlockFn check_block = m_check_block_mock ? m_check_block_mock : CheckBlock;
+    if (!check_block(block, state, Params().GetConsensus(), /*fCheckPoW=*/true, /*fCheckMerkleRoot=*/true)) {
+        // TODO: We really want to just check merkle tree manually here,
+        // but that is expensive, and CheckBlock caches a block's
+        // "checked-status" (in the CBlock?). CBlock should be able to
+        // check its own merkle root and cache that check.
+        if (state.GetResult() == BlockValidationResult::BLOCK_MUTATED)
+            return READ_STATUS_FAILED; // Possible Short ID collision
+        return READ_STATUS_CHECKBLOCK_FAILED;
+    }
+"""
+
+    cb_fill_replacement = """    // Check for possible mutations early now that we have a seemingly good block
+    IsBlockMutatedFn check_mutated{m_check_block_mutated_mock ? m_check_block_mutated_mock : IsBlockMutated};
+    if (check_mutated(/*block=*/block,
+                      /*check_witness_root=*/segwit_active)) {
+        return READ_STATUS_FAILED; // Possible Short ID collision
+    }
+"""
+
+    np_comment_anchor = """            // Block is either okay, or possibly we received
+            // READ_STATUS_CHECKBLOCK_FAILED.
+            // Note that CheckBlock can only fail for one of a few reasons:
+            // 1. bad-proof-of-work (impossible here, because we've already
+            //    accepted the header)
+            // 2. merkleroot doesn't match the transactions given (already
+            //    caught in FillBlock with READ_STATUS_FAILED, so
+            //    impossible here)
+            // 3. the block is otherwise invalid (eg invalid coinbase,
+            //    block is too big, too many legacy sigops, etc).
+            // So if CheckBlock failed, #3 is the only possibility.
+            // Under BIP 152, we don't discourage the peer unless proof of work is
+            // invalid (we don't require all the stateless checks to have
+            // been run).  This is handled below, so just treat this as
+            // though the block was successfully read, and rely on the
+            // handling in ProcessNewBlock to ensure the block index is
+            // updated, etc.
+"""
+
+    changes.append(Change(
+        id="WAM-031",
+        title="CVE-2025-62859: catch a malleated witness inside FillBlock",
+        rationale=(
+            "Upstream PR #32646, disclosed 2026-11-10. A compact block "
+            "reassembled with malleated witness data was handed to "
+            "CheckBlock, which caches its verdict on the block, so the "
+            "mutation stopped being catchable and the node cleared its "
+            "download state and stalled. "
+            "This chain is more exposed than Bitcoin, not less: segwit is "
+            "active from height 1 here, so every block on this network "
+            "carries the witness commitment the check exists to protect. "
+            "Reported by Yoga Pebriana on 2026-11-28."),
+        edits=[
+            Edit(file="src/blockencodings.h",
+                 description="drop the status that only carried CheckBlock's other failures",
+                 anchor=("    READ_STATUS_CHECKBLOCK_FAILED, // Used only by FillBlock to indicate a\n"
+                         "                                   // failure in CheckBlock.\n"),
+                 replacement="",
+                 marker="READ_STATUS_FAILED, // Failed to process object\n} ReadStatus;"),
+            Edit(file="src/blockencodings.h",
+                 description="the test hook becomes IsBlockMutated",
+                 anchor=("    using CheckBlockFn = std::function<bool(const CBlock&, BlockValidationState&, const Consensus::Params&, bool, bool)>;\n"
+                         "    CheckBlockFn m_check_block_mock{nullptr};\n"),
+                 replacement=("    using IsBlockMutatedFn = std::function<bool(const CBlock&, bool)>;\n"
+                              "    IsBlockMutatedFn m_check_block_mutated_mock{nullptr};\n"),
+                 marker="IsBlockMutatedFn m_check_block_mutated_mock"),
+            Edit(file="src/blockencodings.h",
+                 description="FillBlock is told whether segwit is active",
+                 anchor="    ReadStatus FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing);\n",
+                 replacement=("    // segwit_active enforces witness mutation checks just before reporting a healthy status\n"
+                              "    ReadStatus FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, bool segwit_active);\n"),
+                 marker="vtx_missing, bool segwit_active);"),
+            Edit(file="src/blockencodings.cpp",
+                 description="the definition takes it too",
+                 anchor="ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing)\n",
+                 replacement="ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, bool segwit_active)\n",
+                 marker="FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, bool segwit_active)"),
+            Edit(file="src/blockencodings.cpp",
+                 description="ask IsBlockMutated instead of the caching CheckBlock",
+                 anchor=cb_fill_anchor,
+                 replacement=cb_fill_replacement,
+                 marker="check_witness_root=*/segwit_active"),
+            Edit(file="src/net_processing.cpp",
+                 description="first call site: pass segwit activation from the parent",
+                 anchor="        ReadStatus status = partialBlock.FillBlock(*pblock, block_transactions.txn);\n",
+                 replacement=("\n"
+                              "        // We should not have gotten this far in compact block processing unless it's attached to a known header\n"
+                              "        const CBlockIndex* prev_block{Assume(m_chainman.m_blockman.LookupBlockIndex(partialBlock.header.hashPrevBlock))};\n"
+                              "        ReadStatus status = partialBlock.FillBlock(*pblock, block_transactions.txn,\n"
+                              "                                                   /*segwit_active=*/DeploymentActiveAfter(prev_block, m_chainman, Consensus::DEPLOYMENT_SEGWIT));\n"),
+                 marker="partialBlock.FillBlock(*pblock, block_transactions.txn,"),
+            Edit(file="src/net_processing.cpp",
+                 description="the comment describing a status that no longer exists",
+                 anchor=np_comment_anchor,
+                 replacement="            // Block is okay for further processing\n",
+                 marker="// Block is okay for further processing"),
+            Edit(file="src/net_processing.cpp",
+                 description="second call site, in the cmpctblock path",
+                 anchor="                status = tempBlock.FillBlock(*pblock, dummy);\n",
+                 replacement=("                const CBlockIndex* prev_block{Assume(m_chainman.m_blockman.LookupBlockIndex(cmpctblock.header.hashPrevBlock))};\n"
+                              "                status = tempBlock.FillBlock(*pblock, dummy,\n"
+                              "                                             /*segwit_active=*/DeploymentActiveAfter(prev_block, m_chainman, Consensus::DEPLOYMENT_SEGWIT));\n"),
+                 marker="tempBlock.FillBlock(*pblock, dummy,"),
+
+            # ----------------------------------------------------------------
+            #  AND THE EIGHT CALLERS IN THE UNIT TESTS, WHICH I HAD MISSED.
+            #
+            #  The first version of this change stopped at the node. It
+            #  compiled -- all five node translation units, exit 0 -- and the
+            #  unit tests would not have, because changing a signature in a
+            #  header changes it for everybody who calls it. The compiler
+            #  that said yes had not been shown src/test.
+            #
+            #  Two of the eight call sites are byte-identical to each other,
+            #  surrounding lines included, so neither can be anchored on its
+            #  own line. Each of those anchors runs on to the first line that
+            #  differs -- block.vtx[2] in one test, block.vtx[1] in the other
+            #  -- and fixes both of that test's calls in one edit.
+            #
+            #  true, not the node's computed value: every block these tests
+            #  build carries a witness commitment, and upstream's own patch
+            #  passes /*segwit_active=*/true here.
+            # ----------------------------------------------------------------
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="first test: the empty fill and the wrong transaction",
+                 anchor=("            BOOST_CHECK(partialBlock.FillBlock(block2, {}) == READ_STATUS_INVALID); // No transactions\n"
+                         "            partialBlock = tmp;\n"
+                         "        }\n"
+                         "\n"
+                         "        // Wrong transaction\n"
+                         "        {\n"
+                         "            PartiallyDownloadedBlock tmp = partialBlock;\n"
+                         "            partialBlock.FillBlock(block2, {block.vtx[2]}); // Current implementation doesn't check txn here, but don't require that\n"),
+                 replacement=("            BOOST_CHECK(partialBlock.FillBlock(block2, {}, /*segwit_active=*/true) == READ_STATUS_INVALID); // No transactions\n"
+                              "            partialBlock = tmp;\n"
+                              "        }\n"
+                              "\n"
+                              "        // Wrong transaction\n"
+                              "        {\n"
+                              "            PartiallyDownloadedBlock tmp = partialBlock;\n"
+                              "            partialBlock.FillBlock(block2, {block.vtx[2]}, /*segwit_active=*/true); // Current implementation doesn't check txn here, but don't require that\n"),
+                 marker="FillBlock(block2, {block.vtx[2]}, /*segwit_active=*/true)"),
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="second test: the same two, told apart by vtx[1]",
+                 anchor=("            BOOST_CHECK(partialBlock.FillBlock(block2, {}) == READ_STATUS_INVALID); // No transactions\n"
+                         "            partialBlock = tmp;\n"
+                         "        }\n"
+                         "\n"
+                         "        // Wrong transaction\n"
+                         "        {\n"
+                         "            PartiallyDownloadedBlock tmp = partialBlock;\n"
+                         "            partialBlock.FillBlock(block2, {block.vtx[1]}); // Current implementation doesn't check txn here, but don't require that\n"),
+                 replacement=("            BOOST_CHECK(partialBlock.FillBlock(block2, {}, /*segwit_active=*/true) == READ_STATUS_INVALID); // No transactions\n"
+                              "            partialBlock = tmp;\n"
+                              "        }\n"
+                              "\n"
+                              "        // Wrong transaction\n"
+                              "        {\n"
+                              "            PartiallyDownloadedBlock tmp = partialBlock;\n"
+                              "            partialBlock.FillBlock(block2, {block.vtx[1]}, /*segwit_active=*/true); // Current implementation doesn't check txn here, but don't require that\n"),
+                 marker="FillBlock(block2, {block.vtx[1]}, /*segwit_active=*/true)"),
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="the good fill in the first test",
+                 anchor="        BOOST_CHECK(partialBlock.FillBlock(block3, {block.vtx[1]}) == READ_STATUS_OK);\n",
+                 replacement="        BOOST_CHECK(partialBlock.FillBlock(block3, {block.vtx[1]}, /*segwit_active=*/true) == READ_STATUS_OK);\n",
+                 marker="FillBlock(block3, {block.vtx[1]}, /*segwit_active=*/true)"),
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="the good fill in the second test",
+                 anchor="        BOOST_CHECK(partialBlock.FillBlock(block3, {block.vtx[0]}) == READ_STATUS_OK);\n",
+                 replacement="        BOOST_CHECK(partialBlock.FillBlock(block3, {block.vtx[0]}, /*segwit_active=*/true) == READ_STATUS_OK);\n",
+                 marker="FillBlock(block3, {block.vtx[0]}, /*segwit_active=*/true)"),
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="the empty-but-valid fill",
+                 anchor="        BOOST_CHECK(partialBlock.FillBlock(block2, {}) == READ_STATUS_OK);\n",
+                 replacement="        BOOST_CHECK(partialBlock.FillBlock(block2, {}, /*segwit_active=*/true) == READ_STATUS_OK);\n",
+                 marker="FillBlock(block2, {}, /*segwit_active=*/true) == READ_STATUS_OK"),
+            Edit(file="src/test/blockencodings_tests.cpp",
+                 description="the fill from the missing-transaction list",
+                 anchor="        BOOST_CHECK(partialBlock.FillBlock(block2, vtx_missing) == READ_STATUS_OK);\n",
+                 replacement="        BOOST_CHECK(partialBlock.FillBlock(block2, vtx_missing, /*segwit_active=*/true) == READ_STATUS_OK);\n",
+                 marker="FillBlock(block2, vtx_missing, /*segwit_active=*/true)"),
+
+            # ----------------------------------------------------------------
+            #  AND THE FUZZ HARNESS, WHICH I FOUND, NAMED, AND THEN DROPPED.
+            #
+            #  This file was in the list of what the header change breaks. It
+            #  was read, it was said out loud that it needed porting, and then
+            #  the unit test was done and this was not. The release build for
+            #  v0.1.16 died on it after 25 minutes:
+            #
+            #      'CheckBlockFn' does not name a type
+            #      no member named 'm_check_block_mock'
+            #      FillBlock: candidate expects 3 arguments, 2 provided
+            #      'READ_STATUS_CHECKBLOCK_FAILED' was not declared
+            #
+            #  AND THE REASON IT GOT THAT FAR IS WORTH MORE THAN THE FIX.
+            #
+            #  Every local verification built hand-picked targets -- the five
+            #  node objects, then test_bitcoin. scripts/build_linux.sh runs a
+            #  plain `make -j`, which compiles the fuzz objects whatever
+            #  --disable-tests-fuzz-binary does about the binary. So the thing
+            #  that was verified was not the thing that ships, and no number
+            #  of green runs of the wrong build says anything about the right
+            #  one.
+            #
+            #  Upstream's own patch, adapted in one place: v28.1's
+            #  BlockValidationResult list still has BLOCK_RECENT_CONSENSUS_CHANGE
+            #  and BLOCK_CHECKPOINT, which upstream had already removed, so
+            #  their hunk would not apply. The whole list is deleted here
+            #  anyway, so the difference does not survive the edit.
+            # ----------------------------------------------------------------
+            Edit(file="src/test/fuzz/partially_downloaded_block.cpp",
+                 description="the fuzzed mock becomes IsBlockMutated",
+                 anchor=("PartiallyDownloadedBlock::CheckBlockFn FuzzedCheckBlock(std::optional<BlockValidationResult> result)\n"
+                         "{\n"
+                         "    return [result](const CBlock&, BlockValidationState& state, const Consensus::Params&, bool, bool) {\n"
+                         "        if (result) {\n"
+                         "            return state.Invalid(*result);\n"
+                         "        }\n"
+                         "\n"
+                         "        return true;\n"
+                         "    };\n"
+                         "}\n"),
+                 replacement=("PartiallyDownloadedBlock::IsBlockMutatedFn FuzzedIsBlockMutated(bool result)\n"
+                              "{\n"
+                              "    return [result](const CBlock& block, bool) {\n"
+                              "        return result;\n"
+                              "    };\n"
+                              "}\n"),
+                 marker="FuzzedIsBlockMutated(bool result)"),
+            Edit(file="src/test/fuzz/partially_downloaded_block.cpp",
+                 description="and the target it drives, including the status that is gone",
+                 anchor=("    // Mock CheckBlock\n"
+                         "    bool fail_check_block{fuzzed_data_provider.ConsumeBool()};\n"
+                         "    auto validation_result =\n"
+                         "        fuzzed_data_provider.PickValueInArray(\n"
+                         "            {BlockValidationResult::BLOCK_RESULT_UNSET,\n"
+                         "             BlockValidationResult::BLOCK_CONSENSUS,\n"
+                         "             BlockValidationResult::BLOCK_RECENT_CONSENSUS_CHANGE,\n"
+                         "             BlockValidationResult::BLOCK_CACHED_INVALID,\n"
+                         "             BlockValidationResult::BLOCK_INVALID_HEADER,\n"
+                         "             BlockValidationResult::BLOCK_MUTATED,\n"
+                         "             BlockValidationResult::BLOCK_MISSING_PREV,\n"
+                         "             BlockValidationResult::BLOCK_INVALID_PREV,\n"
+                         "             BlockValidationResult::BLOCK_TIME_FUTURE,\n"
+                         "             BlockValidationResult::BLOCK_CHECKPOINT,\n"
+                         "             BlockValidationResult::BLOCK_HEADER_LOW_WORK});\n"
+                         "    pdb.m_check_block_mock = FuzzedCheckBlock(\n"
+                         "        fail_check_block ?\n"
+                         "            std::optional<BlockValidationResult>{validation_result} :\n"
+                         "            std::nullopt);\n"
+                         "\n"
+                         "    CBlock reconstructed_block;\n"
+                         "    auto fill_status{pdb.FillBlock(reconstructed_block, missing)};\n"
+                         "    switch (fill_status) {\n"
+                         "    case READ_STATUS_OK:\n"
+                         "        assert(!skipped_missing);\n"
+                         "        assert(!fail_check_block);\n"
+                         "        assert(block->GetHash() == reconstructed_block.GetHash());\n"
+                         "        break;\n"
+                         "    case READ_STATUS_CHECKBLOCK_FAILED: [[fallthrough]];\n"
+                         "    case READ_STATUS_FAILED:\n"
+                         "        assert(fail_check_block);\n"
+                         "        break;\n"),
+                 replacement=("    bool segwit_active{fuzzed_data_provider.ConsumeBool()};\n"
+                              "\n"
+                              "    // Mock IsBlockMutated\n"
+                              "    bool fail_block_mutated{fuzzed_data_provider.ConsumeBool()};\n"
+                              "    pdb.m_check_block_mutated_mock = FuzzedIsBlockMutated(fail_block_mutated);\n"
+                              "\n"
+                              "    CBlock reconstructed_block;\n"
+                              "    auto fill_status{pdb.FillBlock(reconstructed_block, missing, segwit_active)};\n"
+                              "    switch (fill_status) {\n"
+                              "    case READ_STATUS_OK:\n"
+                              "        assert(!skipped_missing);\n"
+                              "        assert(!fail_block_mutated);\n"
+                              "        assert(block->GetHash() == reconstructed_block.GetHash());\n"
+                              "        break;\n"
+                              "    case READ_STATUS_FAILED:\n"
+                              "        assert(fail_block_mutated);\n"
+                              "        break;\n"),
+                 marker="FuzzedIsBlockMutated(fail_block_mutated)"),
+        ],
+    ))
+
+    # -----------------------------------------------------------------------
+    #  WAM-030 anchor and replacement. Kept out of the Change for the same
+    #  reason as WAM-023, WAM-024 and WAM-026 above: the C++ reads as C++.
+    #
+    #  This is upstream's fix byte for byte, re-indent included, so that a
+    #  future diff of this file against a Core release that carries it shows
+    #  nothing at all. A security backport is the worst place to be clever:
+    #  the shorter forms that occurred to me (a ternary onto std::nullopt)
+    #  were not compiled by anybody, and upstream's was.
+    # -----------------------------------------------------------------------
+    truc_anchor = """    if (const auto err{SingleTRUCChecks(ws.m_ptx, ws.m_ancestors, ws.m_conflicts, ws.m_vsize)}) {
+        // Single transaction contexts only.
+        if (args.m_allow_sibling_eviction && err->second != nullptr) {
+            // We should only be considering where replacement is considered valid as well.
+            Assume(args.m_allow_replacement);
+
+            // Potential sibling eviction. Add the sibling to our list of mempool conflicts to be
+            // included in RBF checks.
+            ws.m_conflicts.insert(err->second->GetHash());
+            // Adding the sibling to m_iters_conflicting here means that it doesn't count towards
+            // RBF Carve Out above. This is correct, since removing to-be-replaced transactions from
+            // the descendant count is done separately in SingleTRUCChecks for TRUC transactions.
+            ws.m_iters_conflicting.insert(m_pool.GetIter(err->second->GetHash()).value());
+            ws.m_sibling_eviction = true;
+            // The sibling will be treated as part of the to-be-replaced set in ReplacementChecks.
+            // Note that we are not checking whether it opts in to replaceability via BIP125 or TRUC
+            // (which is normally done in PreChecks). However, the only way a TRUC transaction can
+            // have a non-TRUC and non-BIP125 descendant is due to a reorg.
+        } else {
+            return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "TRUC-violation", err->first);
+        }
+    }
+"""
+
+    truc_replacement = """    if (!args.m_bypass_limits) {
+        if (const auto err{SingleTRUCChecks(ws.m_ptx, ws.m_ancestors, ws.m_conflicts, ws.m_vsize)}) {
+            // Single transaction contexts only.
+            if (args.m_allow_sibling_eviction && err->second != nullptr) {
+                // We should only be considering where replacement is considered valid as well.
+                Assume(args.m_allow_replacement);
+
+                // Potential sibling eviction. Add the sibling to our list of mempool conflicts to be
+                // included in RBF checks.
+                ws.m_conflicts.insert(err->second->GetHash());
+                // Adding the sibling to m_iters_conflicting here means that it doesn't count towards
+                // RBF Carve Out above. This is correct, since removing to-be-replaced transactions from
+                // the descendant count is done separately in SingleTRUCChecks for TRUC transactions.
+                ws.m_iters_conflicting.insert(m_pool.GetIter(err->second->GetHash()).value());
+                ws.m_sibling_eviction = true;
+                // The sibling will be treated as part of the to-be-replaced set in ReplacementChecks.
+                // Note that we are not checking whether it opts in to replaceability via BIP125 or TRUC
+                // (which is normally done in PreChecks). However, the only way a TRUC transaction can
+                // have a non-TRUC and non-BIP125 descendant is due to a reorg.
+            } else {
+                return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "TRUC-violation", err->first);
+            }
+        }
+    }
+"""
+
+    changes.append(Change(
+        id="WAM-030",
+        title="CVE-2025-62861: do not enforce TRUC checks when re-adding on a reorg",
+        rationale=(
+            "Upstream PR #33504, disclosed 2026-11-10, affecting Core 28.0 "
+            "to 28.2 -- which is the v28.1 this chain is pinned to. When a "
+            "reorg puts a block's transactions back into the mempool, they "
+            "are re-added with m_bypass_limits set, and a TRUC transaction "
+            "whose sibling was also disconnected fails SingleTRUCChecks on "
+            "the way back in. Upstream's own title for the symptom is the "
+            "clearest statement of why this chain cares: block template "
+            "creation halted. A miner that cannot build a template during a "
+            "reorg stops finding blocks, and a pool that stops finding "
+            "blocks stops paying anybody. "
+            "WAM makes a block every 125 seconds and retargets difficulty on "
+            "every one of them, so a short reorg here is an ordinary Tuesday "
+            "rather than the rare event it is on Bitcoin -- the same defect, "
+            "reached far more often. "
+            "Reported against this project by Yoga Pebriana on 2026-11-28, "
+            "one of three he named; scripts/check_upstream_cves.py was "
+            "written because the class was eight."),
+        edits=[
+            Edit(file="src/validation.cpp",
+                 description="gate the TRUC checks behind m_bypass_limits",
+                 anchor=truc_anchor,
+                 replacement=truc_replacement,
+                 marker="if (!args.m_bypass_limits) {\n        if (const auto err{SingleTRUCChecks("),
         ],
     ))
 

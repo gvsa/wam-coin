@@ -41,6 +41,18 @@ import os
 import re
 import sys
 
+# QUOTATION FIRST, THEN COMMENTS.
+#
+# Stripping `//` and `/* */` covers the ordinary case, and a config.X
+# inside a string literal is not a read either. What neither covers is a
+# file that deliberately writes a key name as an EXAMPLE -- which is the
+# whole reason scripts/lib/quoted.py exists, and scripts/check_mentions.py
+# refuses any scanner that does not honour its marks. This one did not,
+# and the sweep said so on 2026-11-28 -- three commits after it shipped.
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "lib"))
+import quoted  # noqa: E402
+
 GRN, RED, OFF = "\033[32m", "\033[31m", "\033[0m"
 if not sys.stdout.isatty():
     GRN = RED = OFF = ""
@@ -105,7 +117,7 @@ for path in SOURCES:
         continue
     try:
         with io.open(path, encoding="utf-8", errors="replace") as handle:
-            text = without_comments(handle.read())
+            text = without_comments(quoted.strip_quoted(handle.read()))
     except OSError as err:
         print("%serror%s  %s: %s" % (RED, OFF, path, err))
         sys.exit(2)
@@ -139,7 +151,7 @@ for parent, children in sorted(nested.items()):
         if not os.path.exists(path):
             continue
         with io.open(path, encoding="utf-8", errors="replace") as handle:
-            text = without_comments(handle.read())
+            text = without_comments(quoted.strip_quoted(handle.read()))
         pattern = r"\bconfig\.%s\.([a-zA-Z_][a-zA-Z0-9_]*)" % re.escape(parent)
         for match in re.finditer(pattern, text):
             child = match.group(1)

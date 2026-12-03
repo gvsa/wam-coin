@@ -393,22 +393,31 @@ done < <(find "$DATADIR" -name 'wallet.dat' -not -path '*.old-*' 2>/dev/null)
 # --- the pool's share ledger ----------------------------------------------
 if command -v redis-cli >/dev/null && systemctl is-active --quiet redis-server 2>/dev/null; then
     RP="$(grep -oP '(?<=^requirepass ).*' /etc/redis/redis.conf 2>/dev/null | head -1 || true)"
-    RC=(redis-cli); [ -n "$RP" ] && RC=(redis-cli -a "$RP" --no-auth-warning)
+    # THE PASSWORD GOES IN THE ENVIRONMENT, NOT IN ARGV.
+    #
+    # This read `redis-cli -a "$RP"`, which put the pool's Redis password
+    # into /proc/<pid>/cmdline -- world-readable -- on every scheduled
+    # backup, five times over. Nobody reported this one; it was found on
+    # 2026-11-28 by sweeping the class after the same mistake was reported
+    # in scripts/sweep_pool_fee.py. REDISCLI_AUTH is read from the
+    # environment, which is 0600 to the process's own user.
+    rcli() { if [ -n "$RP" ]; then REDISCLI_AUTH="$RP" redis-cli --no-auth-warning "$@"
+             else redis-cli "$@"; fi; }
 
-    LAST="$("${RC[@]}" lastsave 2>/dev/null)"
-    "${RC[@]}" bgsave >/dev/null 2>&1
+    LAST="$(rcli lastsave 2>/dev/null)"
+    rcli bgsave >/dev/null 2>&1
     for _ in $(seq 1 30); do
-        NOW="$("${RC[@]}" lastsave 2>/dev/null)"
+        NOW="$(rcli lastsave 2>/dev/null)"
         [ -n "$NOW" ] && [ "$NOW" != "$LAST" ] && break
         sleep 1
     done
 
-    RDBDIR="$("${RC[@]}" config get dir 2>/dev/null | tail -1)"
+    RDBDIR="$(rcli config get dir 2>/dev/null | tail -1)"
     RDB="${RDBDIR:-/var/lib/redis}/dump.rdb"
     [ -f "$RDB" ] || RDB=/var/lib/redis/dump.rdb
     if [ -f "$RDB" ]; then
         mkdir -p "$STAGE/redis"; cp "$RDB" "$STAGE/redis/dump.rdb"
-        ok "redis ledger ($("${RC[@]}" dbsize 2>/dev/null) keys, $(stat -c%s "$STAGE/redis/dump.rdb") bytes)"
+        ok "redis ledger ($(rcli dbsize 2>/dev/null) keys, $(stat -c%s "$STAGE/redis/dump.rdb") bytes)"
     else
         die "redis is running but its dump was not found -- the share ledger would be lost"
     fi
