@@ -1,0 +1,14 @@
+X — 257 of 280. X counts every link as 23 characters whatever its length, so
+the five homes cost 115 and only 165 are left for words. One sentence about
+the fixes, not two. Do not type https:// -- X links a bare domain itself and
+the scheme costs characters for nothing.
+
+WAM Coin v0.1.16 — eight security fixes from Bitcoin Core this chain was missing. One is a remote crash.
+
+Linux, Windows, macOS. Signed.
+
+wamcoin.org/downloads/v0.1.16/
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.net
