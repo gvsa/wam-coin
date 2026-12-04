@@ -95,6 +95,7 @@ curl -fs localhost:8081/api/health || echo "WAM node is down"
 | Release | [v0.1.16](https://wamcoin.org/downloads/), built and published by CI from a tag |
 | Independent review | two developers outside the project, both still reading — every finding that produced a change is in [SECURITY.md](SECURITY.md) |
 | Registry | [SLIP-0044](https://github.com/satoshilabs/slips/blob/master/slip-0044.md) coin type **5718349** and [SLIP-0173](https://github.com/satoshilabs/slips/blob/master/slip-0173.md) prefix **`wam`** — merged into SatoshiLabs' registry, 2026-08-26 |
+| In software nobody here owns | [NBitcoin](https://github.com/MetacoSA/NBitcoin) — the C# library BTCPay Server and the .NET wallets build on — merged WAM's network definition as `d081293`, 2026-12-04 |
 | Paid security audit | **none** |
 
 Two developers outside the project have read this code. The first found two

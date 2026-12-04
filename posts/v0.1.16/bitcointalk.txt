@@ -1,12 +1,12 @@
-BITCOINTALK — the release. Reply in the WAM thread. BBCode.
+REPLY IN THE ANNOUNCEMENT THREAD
 https://bitcointalk.org/index.php?topic=5591218.0
+BBCode. Post as a reply, not a new topic. A reply has no subject of its own,
+so the title is the first line of the post -- the shape v0.1.13 used, and the
+one this thread has always had. One paste, nothing to fill in.
+=================================================
 
-SUBJECT
-=======
-v0.1.16 — eight security fixes this chain was a fork away from and had never taken
+[b]WAM v0.1.16 — eight security fixes from Bitcoin Core this chain had never taken[/b]
 
-BODY
-====
 [b]Update your node.[/b]
 
 This project is a fork of Bitcoin Core v28.1. Its roadmap has said since launch that a Core CVE is a WAM CVE until proven otherwise, and nothing was ever taught to check it. On 29 November the class was swept by reading the source rather than trusting an advisory, and eight published fixes were absent.

@@ -1,0 +1,18 @@
+X -- 265 of 280. X counts every link as 23 characters whatever its length, so
+the five homes cost 115 and the words live in what is left. Do not type
+https:// -- X links a bare domain itself and the scheme costs characters for
+nothing.
+
+The NBitcoin pull request is deliberately NOT linked: a sixth link costs 23
+more characters than this sentence can spare, and the three homes and both
+domains are not optional.
+
+WAM is in NBitcoin — the C# library BTCPay Server and the .NET wallets build on. Merged by its maintainer, unchanged.
+
+Not a listing. A library.
+
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.org
+wamcoin.net

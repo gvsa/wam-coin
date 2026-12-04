@@ -8,7 +8,7 @@ what became of them and what, if anything, is owed.
 |---|---|---|---|
 | satoshilabs/slips | 2051 | **merged** | coin type 5718349 and prefixes wam/twam/wamrt, 26 August |
 | blocknetdx/blockchain-configuration-files | 197 → 199 → **200** | **open** | 197 superseded by 199 when the first account closed; 199 went down with the account that pushed it; recovered and reopened as #200 on 30 October |
-| MetacoSA/NBitcoin | 1362 → **1369** | **open** | opened 19 October, went down with the account that pushed it, recovered and reopened as #1369 on 30 October |
+| MetacoSA/NBitcoin | 1362 → 1369 → **1392** | **MERGED 2026-12-04** | three pull requests for one 110-line commit: #1362 (19 Oct) and #1369 (30 Oct) each went down with the account that pushed it. `81fff83` was recovered both times from `refs/pull/<n>/head` in MetacoSA's own repository and merged as `d081293` by NicolasDorier, unchanged, with no review comments |
 | KomodoPlatform/coins | 21, 23 | gone, not reopened | the obsolete mirror. Its maintainer confirmed on 1 October that GLEEC's registry replaced it, and WAM is already merged there |
 | GLEECBTC/coins | 1975 → **2034** | **MERGED 2026-09-22** | cipig fixed the conflicts himself, opened #2034, ran the first WAM swap and merged it. WAM is live on dex.gleec.com. #1975 closed as superseded |
 | GLEECBTC/coins | **2077** | **MERGED 2026-10-30** | the merged entry's `links.github` started answering 404 when the account that pushed it was suspended. One line, opened 13:05Z and merged by cipig at 13:20Z |

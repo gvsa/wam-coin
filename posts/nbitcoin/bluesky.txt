@@ -1,0 +1,14 @@
+BLUESKY -- 252 of 300. Bluesky counts the characters it is given, with no link
+shortening, so the same text costs more here than the number X reports. It
+still fits, and it is deliberately the same text: two wordings of one
+announcement is how one of them gets posted and the other forgotten.
+
+WAM is in NBitcoin — the C# library BTCPay Server and the .NET wallets build on. Merged by its maintainer, unchanged.
+
+Not a listing. A library.
+
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.org
+wamcoin.net

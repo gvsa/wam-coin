@@ -1,0 +1,20 @@
+TELEGRAM -- the announcement channel. Telegram markdown.
+
+**WAM is in NBitcoin.**
+
+NBitcoin is the C# library that BTCPay Server and the .NET wallets are built on. Its maintainer merged this chain's network definition on 4 December — 110 lines, unchanged from what was sent, with no review comments.
+
+**What changes.** Somebody writing a WAM wallet, an explorer or a payment integration in C# now reads the address prefixes, the genesis block and the ports out of the library, instead of copying 110 lines of parameters by hand. A prefix copied wrong does not look wrong. It sends coins nowhere.
+
+**What does not change.** Nothing can be paid with WAM because of this. It is a library, not a listing, and the steps that would reach a merchant checkout live in other people's repositories — none asked for, none promised. The day somebody wants to be paid in WAM is the day those are worth opening.
+
+SatoshiLabs' SLIP registry holds the coin type and the prefix. The GLEEC coins registry holds the chain's parameters. Both of those are tables. This is the first time WAM is inside software that runs.
+
+Source, in three places at three companies, so that no one of them can end it:
+https://gitlab.com/WAMCoin/wam-coin
+https://github.com/wam-coin/wamcore
+https://gitea.com/WAMCoin/wam-coin
+
+https://wamcoin.org — and https://wamcoin.net, written down empty before it is needed.
+
+https://discord.gg/Gxvmrjy9Qb
