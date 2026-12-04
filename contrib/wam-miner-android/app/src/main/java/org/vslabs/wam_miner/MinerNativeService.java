@@ -33,6 +33,10 @@ public class MinerNativeService extends Service {
     private final Object logBufferLock = new Object();
     private final StringBuilder logBuffer = new StringBuilder();
 
+    private final Object timerLock = new Object();
+    private volatile boolean isStopping = false;
+
+
     static {
         System.loadLibrary("wam-miner");
     }
@@ -74,6 +78,7 @@ public class MinerNativeService extends Service {
         String action = intent.getAction();
 
         if (action.equalsIgnoreCase(ACTION_START_NATIVE)) {
+            isStopping = false;
             MinerConfigModel config = (MinerConfigModel) intent.getSerializableExtra("CONFIG");
             if (config == null) {
                 stopSelf();
@@ -88,6 +93,7 @@ public class MinerNativeService extends Service {
 
             executeNativeMinerPipeline(config);
         } else if (action.equalsIgnoreCase(ACTION_STOP_NATIVE)) {
+            isStopping = true;
             Log.i(TAG, "Termination request processed. Broadcasting system signals down to windows.");
 
             // 1. Broadcast the quit message so LogsActivity drops closed automatically if running
@@ -102,11 +108,14 @@ public class MinerNativeService extends Service {
 
         return START_NOT_STICKY;
     }
-
     private void executeNativeMinerPipeline(MinerConfigModel config) {
         new Thread(() -> {
             int coresToUse = (config.cores > 0) ? config.cores : 1;
             if (initializeNativeEngine(coresToUse)) {
+                if (isStopping) {
+                    terminateNativeEngine();
+                    return;
+                }
                 // config.address already contains adress.worker_name (if provided)
                 startPoolMining(config.stratum, config.port, config.address, config.name);
                 startUIReportingLoop();
@@ -117,39 +126,44 @@ public class MinerNativeService extends Service {
     }
 
     private void startUIReportingLoop() {
-        if (statReportingTimer != null) statReportingTimer.cancel();
+        synchronized (timerLock) {
+            if (isStopping) return;
+            if (statReportingTimer != null) statReportingTimer.cancel();
 
-        statReportingTimer = new Timer();
-        statReportingTimer.schedule(new TimerTask() {
-            @Override
-            public void run() {
-                long totalHashes = getNativeTotalHashes();
-                long accepted = getNativeAcceptedShares();
-                long rejected = getNativeRejectedShares();
-                long blocks = getNativeBlocksFound();
+            statReportingTimer = new Timer();
+            statReportingTimer.schedule(new TimerTask() {
+                @Override
+                public void run() {
+                    if (isStopping) return;
+                    long totalHashes = getNativeTotalHashes();
+                    long accepted = getNativeAcceptedShares();
+                    long rejected = getNativeRejectedShares();
+                    long blocks = getNativeBlocksFound();
 
-                long hashesInWindow = totalHashes - lastHashCount;
-                lastHashCount = totalHashes;
-                double hashrate = hashesInWindow / 10.0;
+                    long hashesInWindow = totalHashes - lastHashCount;
+                    lastHashCount = totalHashes;
+                    double hashrate = hashesInWindow / 10.0;
 
-                @SuppressLint("DefaultLocale")
-                String statsLine = String.format("[Native Engine] %.2f H/s | Shares Acc: %d | Rej: %d | Blocks: %d | Total Hashes: %d",
-                        hashrate, accepted, rejected, blocks, totalHashes);
+                    @SuppressLint("DefaultLocale")
+                    String statsLine = String.format("[Native Engine] %.2f H/s | Shares Acc: %d | Rej: %d | Blocks: %d | Total Hashes: %d",
+                            hashrate, accepted, rejected, blocks, totalHashes);
 
-                String combinedPayload;
-                synchronized (logBufferLock) {
-                    logBuffer.append(statsLine).append("\n");
-                    combinedPayload = logBuffer.toString();
-                    logBuffer.setLength(0);
+                    String combinedPayload;
+                    synchronized (logBufferLock) {
+                        logBuffer.append(statsLine).append("\n");
+                        combinedPayload = logBuffer.toString();
+                        logBuffer.setLength(0);
+                    }
+
+                    Intent intent = new Intent(ACTION_NATIVE_LOG_BROADCAST);
+                    intent.setPackage(getPackageName());
+                    intent.putExtra("LOG_LINE", combinedPayload);
+                    sendBroadcast(intent);
                 }
-
-                Intent intent = new Intent(ACTION_NATIVE_LOG_BROADCAST);
-                intent.setPackage(getPackageName());
-                intent.putExtra("LOG_LINE", combinedPayload);
-                sendBroadcast(intent);
-            }
-        }, 10000, 10000);
+            }, 10000, 10000);
+        }
     }
+
 
     private Notification buildForegroundNotification(String stratum, int port) {
 // 1. Tapping the notification body opens LogsActivity normally
@@ -183,29 +197,35 @@ public class MinerNativeService extends Service {
     }
 
     private void createNotificationChannel() {
-            NotificationChannel serviceChannel = new NotificationChannel(
-                    CHANNEL_ID, "WAM Native Miner Processing Channel", NotificationManager.IMPORTANCE_LOW
-            );
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) manager.createNotificationChannel(serviceChannel);
+        NotificationChannel serviceChannel = new NotificationChannel(
+                CHANNEL_ID, "WAM Native Miner Processing Channel", NotificationManager.IMPORTANCE_LOW
+        );
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.createNotificationChannel(serviceChannel);
     }
 
     @Override
     public void onDestroy() {
-        if (statReportingTimer != null) {
-            statReportingTimer.cancel();
-            statReportingTimer = null;
+        isStopping = true;
+
+        synchronized (timerLock) {
+            if (statReportingTimer != null) {
+                statReportingTimer.cancel();
+                statReportingTimer = null;
+            }
         }
 
         synchronized (logBufferLock) {
             logBuffer.setLength(0);
         }
 
-        try {
-            terminateNativeEngine();
-        } catch (Exception e) {
-            Log.e(TAG, "Error cleaning native execution context: " + e.getMessage());
-        }
+        new Thread(() -> {
+            try {
+                terminateNativeEngine();
+            } catch (Exception e) {
+                Log.e(TAG, "Error cleaning native execution context: " + e.getMessage());
+            }
+        }, "NativeEngineShutdownThread").start();
 
         super.onDestroy();
     }

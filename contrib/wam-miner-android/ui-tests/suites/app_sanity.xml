@@ -1,4 +1,4 @@
-<!DOCTYPE suite SYSTEM "https://testng.org">
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
 <suite name="WAM Miner Sanity Suite">
     <test name="Sanity Checks">
         <classes>

@@ -1,0 +1,13 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="WAM Miner Android Sanity Tests">
+    <test name="Sanity Checks">
+        <classes>
+            <class name="org.vslabs.wam_miner.tests.WamMinerSanityTest"/>
+        </classes>
+    </test>
+    <test name="WAM Miner Android Mining activity Tests">
+        <classes>
+            <class name="org.vslabs.wam_miner.tests.MiningActivityTest"/>
+        </classes>
+    </test>
+</suite>

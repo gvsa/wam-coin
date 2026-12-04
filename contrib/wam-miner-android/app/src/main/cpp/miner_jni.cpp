@@ -64,6 +64,7 @@ namespace wam {
 // Add a global tracking pointer at the top of your namespace/anonymous block alongside logMethodID:
 namespace {
     std::mutex lifecycleMutex;
+    std::mutex jniCallbackMutex;
     std::unique_ptr<wam::RandomXEngine> globalEngine = nullptr;
     std::unique_ptr<wam::StratumClient> globalClient = nullptr;
 
@@ -135,7 +136,7 @@ void wamWorkerLoop(int workerId, wam::RandomXEngine &engine, wam::SharedState &s
             en2.assign(size_t(job.extranonce2Size), 0);
             for (int i = 0; i < job.extranonce2Size && i < 4; i++) {
                 en2[size_t(job.extranonce2Size - 1 - i)] =
-                    uint8_t(uint32_t(workerId) >> (8 * i));
+                        uint8_t(uint32_t(workerId) >> (8 * i));
             }
             job.extranonce2Hex = wam::ToHex(en2);
             wam::BuildHeader(job, en2, header);
@@ -178,7 +179,8 @@ void wamWorkerLoop(int workerId, wam::RandomXEngine &engine, wam::SharedState &s
                     // this will update the blocks count - missing from V1.0.0
                     if (isBlock) {
                         state.blocksFound.fetch_add(1, std::memory_order_relaxed);
-                        pipeMessageToAndroidUI("🎉 BLOCK FOUND! Height " + std::to_string(job.height));
+                        pipeMessageToAndroidUI(
+                                "🎉 BLOCK FOUND! Height " + std::to_string(job.height));
                     }
 
                     state.submitted.fetch_add(1);
@@ -228,7 +230,7 @@ static constexpr int64_t kRekeyCooldownMs = 5 * 60 * 1000;
 
 static int64_t wamNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 bool wamPublishJob(wam::RandomXEngine &engine, wam::SharedState &state, int threads,
@@ -253,8 +255,8 @@ bool wamPublishJob(wam::RandomXEngine &engine, wam::SharedState &state, int thre
                      (long long) ((now - lastRekeyMs) / 1000),
                      (long long) ((kRekeyCooldownMs - (now - lastRekeyMs)) / 1000));
                 pipeMessageToAndroidUI(
-                    "⏳ A second RandomX key change arrived within five "
-                    "minutes. Mining continues on the current key.");
+                        "⏳ A second RandomX key change arrived within five "
+                        "minutes. Mining continues on the current key.");
             }
             // The current template under the key we are holding: a stale key
             // with a current template beats a stale template.
@@ -329,7 +331,7 @@ JNIEXPORT jboolean JNICALL
 Java_org_vslabs_wam_1miner_MinerNativeService_initializeNativeEngine(JNIEnv *env, jobject thiz,
                                                                      jint threads) {
     std::lock_guard<std::mutex> lock(lifecycleMutex);
-
+    std::lock_guard<std::mutex> cbLock(jniCallbackMutex);
     env->GetJavaVM(&cachedJVM);
 
     if (cachedServiceRef != nullptr) {
@@ -401,64 +403,6 @@ Java_org_vslabs_wam_1miner_MinerNativeService_startPoolMining(JNIEnv *env, jobje
         }
         return true;
     };
-
-//    networkThread = std::thread([host, port, user, pass]() {
-//        globalClient = std::make_unique<wam::StratumClient>(host, uint16_t(port), user, pass);
-//
-//        globalClient->onLog = [](const std::string &m) {
-//            pipeMessageToAndroidUI("[Stratum]: " + m);
-//        };
-//        globalClient->onError = [](const std::string &m) {
-//            pipeMessageToAndroidUI("[Error]: " + m);
-//        };
-//
-//        globalClient->onDifficulty = [](double d) {
-//            globalSharedState.SetDifficulty(d);
-//            globalSharedState.jobEpoch.fetch_add(1);
-//            pipeMessageToAndroidUI("[Network]: Diff set to " + std::to_string(d));
-//        };
-//
-//        globalClient->onSubmitResult = [](bool accepted, const std::string &reason) {
-//            if (accepted) {
-//                globalSharedState.accepted.fetch_add(1);
-//                pipeMessageToAndroidUI("🚀 Share Accepted!");
-//            } else {
-//                globalSharedState.rejected.fetch_add(1);
-//                pipeMessageToAndroidUI("❌ Share Rejected: " + reason);
-//            }
-//        };
-//
-//        globalClient->onJob = [](const wam::StratumJob &incoming) {
-//            if (globalEngine) {
-//                wamPublishJob(*globalEngine, globalSharedState, activeCoresAllocated, incoming);
-//                pipeMessageToAndroidUI(
-//                        "🧱 Block Template: Height " + std::to_string(incoming.height));
-//            }
-//        };
-//
-//        std::string runtimeConnectError;
-//        if (!globalClient->Connect(runtimeConnectError)) {
-//            isNativeRunning = false;
-//            pipeMessageToAndroidUI("[Error]: Connect failed: " + runtimeConnectError);
-//            return;
-//        }
-//
-//        {
-//            std::lock_guard<std::mutex> workerLock(lifecycleMutex);
-//            workerThreads.clear();
-//            for (int i = 0; i < activeCoresAllocated; i++) {
-//                workerThreads.emplace_back(wamWorkerLoop, i, std::ref(*globalEngine),
-//                                           std::ref(globalSharedState));
-//            }
-//        }
-//
-//        while (isNativeRunning) {
-//            globalClient->Poll();
-//            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-//        }
-//
-//        globalClient->Close();
-//    });
 
     networkThread = std::thread([host, port, user, pass]() {
         // Run a continuous persistent reconnection supervisor container loop
@@ -540,29 +484,35 @@ Java_org_vslabs_wam_1miner_MinerNativeService_startPoolMining(JNIEnv *env, jobje
 
 JNIEXPORT void JNICALL
 Java_org_vslabs_wam_1miner_MinerNativeService_terminateNativeEngine(JNIEnv *env, jobject thiz) {
-    std::lock_guard<std::mutex> lock(lifecycleMutex);
-    if (!isNativeRunning) return;
+    // 1. Immediately sever UI callbacks so background threads don't call into a destroyed Service
+    {
+        std::lock_guard<std::mutex> cbLock(jniCallbackMutex);
+        if (cachedServiceRef != nullptr) {
+            env->DeleteGlobalRef(cachedServiceRef);
+            cachedServiceRef = nullptr;
+        }
+        if (cachedServiceClass != nullptr) {
+            env->DeleteGlobalRef(cachedServiceClass);
+            cachedServiceClass = nullptr;
+        }
+        logMethodID = nullptr;
+    }
 
-    isNativeRunning = false;
+    // 2. Signal all loops to stop immediately (even before acquiring lifecycleMutex)
+    isNativeRunning.store(false);
     globalSharedState.running.store(false);
 
+    // 3. Join threads and free RandomX engine safely under lifecycleMutex
+    std::lock_guard<std::mutex> lock(lifecycleMutex);
+
     if (networkThread.joinable()) networkThread.join();
-    for (std::thread &t: workerThreads) { if (t.joinable()) t.join(); }
+    for (std::thread &t: workerThreads) {
+        if (t.joinable()) t.join();
+    }
     workerThreads.clear();
 
     if (globalClient != nullptr) globalClient.reset();
     if (globalEngine != nullptr) globalEngine.reset();
-
-    // FIX: Clean up both cached global references seamlessly on teardown
-    if (cachedServiceRef != nullptr) {
-        env->DeleteGlobalRef(cachedServiceRef);
-        cachedServiceRef = nullptr;
-    }
-    if (cachedServiceClass != nullptr) {
-        env->DeleteGlobalRef(cachedServiceClass);
-        cachedServiceClass = nullptr;
-    }
-    logMethodID = nullptr;
 }
 
 // Memory Accessors for startUIReportingLoop()
@@ -594,7 +544,27 @@ Java_org_vslabs_wam_1miner_MinerNativeActivity_destroyNativeMinerEngine(JNIEnv *
 } // extern "C"
 
 // Thread-safe pipeline forwarding strings straight to your service class
+//void pipeMessageToAndroidUI(const std::string &message) {
+//    if (cachedJVM == nullptr || cachedServiceRef == nullptr || logMethodID == nullptr) return;
+//
+//    JNIEnv *env = nullptr;
+//    bool needsDetach = false;
+//    jint getEnvStat = cachedJVM->GetEnv((void **) &env, JNI_VERSION_1_6);
+//
+//    if (getEnvStat == JNI_EDETACHED) {
+//        if (cachedJVM->AttachCurrentThread(&env, nullptr) != 0) return;
+//        needsDetach = true;
+//    }
+//
+//    jstring jmsg = env->NewStringUTF(message.c_str());
+//    env->CallVoidMethod(cachedServiceRef, logMethodID, jmsg);
+//    env->DeleteLocalRef(jmsg);
+//
+//    if (needsDetach) {
+//        cachedJVM->DetachCurrentThread();
+//    }
 void pipeMessageToAndroidUI(const std::string &message) {
+    std::lock_guard<std::mutex> lock(jniCallbackMutex);
     if (cachedJVM == nullptr || cachedServiceRef == nullptr || logMethodID == nullptr) return;
 
     JNIEnv *env = nullptr;

@@ -1,0 +1,7 @@
+{
+  "address": "W123456789ABCDEFGHJKLMNPQRSTUVWXYZ",
+  "stratum": "pool.wamcoin.org",
+  "port": 3333,
+  "name": "prod_test_worker",
+  "cores": 2
+}
