@@ -49,7 +49,7 @@ public class WamMinerSanityTest {
             options.setApp(apkPath);
         }
 
-        driver = new AndroidDriver(URI.create("http://127.0.0.1:4723/wd/hub").toURL(), options);
+        driver = new AndroidDriver(URI.create("http://127.0.0.1:4723/").toURL(), options);
         wait = new WebDriverWait(driver, Duration.ofSeconds(20));
     }
 
