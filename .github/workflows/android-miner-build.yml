@@ -22,10 +22,6 @@ jobs:
         working-directory: contrib/wam-miner-android
 
     steps:
-      - name: Clean Workspace
-        working-directory: ${{ github.workspace }}
-        run: rm -rf "${GITHUB_WORKSPACE:?}"/* "${GITHUB_WORKSPACE:?}"/.[!.]*
-
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
