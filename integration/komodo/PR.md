@@ -40,7 +40,7 @@ because that reaches him fastest, and the email as the fallback when it is
 quiet.
 
 Source:   https://gitlab.com/WAMCoin/wam-coin
-          https://github.com/wamcoin-Project/wam-coin
+          https://github.com/wam-coin/wamcore
           https://gitea.com/WAMCoin/wam-coin
 Explorer: https://explorer.wamcoin.org
 Site:     https://wamcoin.org  https://wamcoin.net

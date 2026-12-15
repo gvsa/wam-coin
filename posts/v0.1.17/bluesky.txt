@@ -1,0 +1,18 @@
+BLUESKY — 278 of 300. Bluesky counts the characters it is given, with no link
+shortening, so the same text costs more here than the number X reports. It
+still fits, and it is deliberately the same text: two wordings of one
+announcement is how one of them gets posted and the other forgotten.
+
+DO NOT POST THIS UNTIL THE THREE-PLATFORM BUILD IS GREEN -- the reason is in
+posts/v0.1.17/x.txt and it is the word macOS.
+=================================================
+
+WAM Coin v0.1.17 — the miner speaks TLS, and verifies the pool it dials. No published binary ever did, on any platform.
+
+Linux, Windows, macOS. Signed.
+
+wamcoin.org/downloads/v0.1.17/
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.net

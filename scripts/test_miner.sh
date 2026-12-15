@@ -94,9 +94,35 @@ mkdir -p "$OUT"
 #
 # scripts/test/test_miner_suite_complete.sh now refuses a .cpp in miner/test
 # that this array does not name, so the list cannot fall behind again.
+#
+# Three added on 8-9 December 2026. seed_future_epoch_test and
+# stratum_bounds_test hold down the two findings that arrived that week --
+# a key announced for an epoch that had not come yet, and a job id with no
+# ceiling on it. webui_test is the first listener this miner has ever had,
+# and asks whether the page that sets the payout address answers this
+# machine only.
+#
+# And seed_anchor_test on 10 December, which is the first of these to be
+# reported against a FIX rather than against the original code: the
+# future-epoch guard was asking a height the pool itself writes. Both tests
+# stay. seed_future_epoch_test proves the capture is refused; this one proves
+# the refusal cannot be bought with a job height -- and the day they disagree
+# is the day somebody has traded one for the other.
+#
+# And seed_no_veto_test on 11 December, after the third report in three days
+# on the same block of code. The first two were answered by making a refusal
+# cleverer; the third showed that the refusals themselves were the way in,
+# because each one weighed two things the SAME PEER wrote and an attacker
+# could choose which to poison. They are gone, and this file holds the bound
+# that replaced them -- an injected job is hashed once and the next honest
+# job takes it back -- including the half that costs us. The bound the third
+# report broke was stated in a commit message and asserted nowhere, which is
+# exactly how it stayed false.
 TESTS=(address_test fuzz_solo_template plaintext_test rpc_limits_test
-       seed_flap_test solo_jobs_test solo_template_test stratum_hostile_test
-       stratum_state_test tls_test)
+       seed_anchor_test seed_flap_test seed_future_epoch_test
+       seed_no_veto_test solo_jobs_test
+       solo_template_test stratum_bounds_test stratum_hostile_test
+       stratum_state_test tls_test webui_test)
 
 # TLS IS OPTIONAL IN THE BINARY, SO IT IS OPTIONAL HERE -- AND SAID EITHER WAY.
 #

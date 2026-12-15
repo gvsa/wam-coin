@@ -87,6 +87,114 @@ def _flat(line):
     """
     return re.sub(r"[|*_`>]+", " ", re.sub(r"<[^>]+>", " ", line))
 
+
+# ---------------------------------------------------------------------------
+#  READING BY THE SENTENCE, BECAUSE A CLAIM DOES NOT STOP AT A LINE BREAK
+# ---------------------------------------------------------------------------
+#
+#  Sections 1 to 5 read one line at a time, and that is right for a number
+#  standing next to its label. It is wrong for a sentence, because prose in
+#  this repository wraps at about ninety-five characters and a claim lands on
+#  whichever side of the wrap it happens to land on.
+#
+#  Measured, 2026-12-09. The false sentence in the whitepaper reads:
+#
+#      ... across the five vesting tranches          <- line 457
+#      described in 3.5 -- one liquid, four time-locked.   <- line 458
+#
+#  The subject is on one line and the claim about it is on the next, so a
+#  line-at-a-time check that asks "does this line mention tranches, and does
+#  it also state a count" answers no twice and passes. The same paragraph in
+#  the generated page is a single <p> on one line, so the identical falsehood
+#  would have been caught there and missed in the source a developer edits --
+#  which is the worse of the two places to be blind.
+#
+#  _paragraphs is the coarser unit, and section 7 needs it: a claim can open
+#  with its subject and finish with a pronoun, in two sentences.
+
+
+def _blocks(text):
+    """Paragraphs, with the line each one starts on.
+
+    A blank line ends a paragraph. So does a table row, a list item, a heading
+    or an HTML tag at the start of a line: a markdown table has no blank lines
+    inside it, and without this the whole table reads as one block in which
+    every word stands beside every other. That is not a theory -- it put
+    "treasury" next to "premine" across eleven unrelated rows of PROGRESS.md
+    and reported a claim nobody had made.
+    """
+    out, buf = [], []            # buf: [(line number, that line's text), ...]
+
+    def close():
+        if buf:
+            out.append(buf[:])
+        buf.clear()
+
+    for i, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or re.match(r"\s*(?:[|#]|[-*+]\s|<)", line):
+            close()
+            if not line.strip():
+                continue
+        buf.append((i, _flat(line).strip()))
+    close()
+    return out
+
+
+def _rows(text):
+    """(line, text) -- a generated page read the way its source reads.
+
+    Sections 1 to 5 ask whether two things stand on the same line. In a
+    markdown table every row IS a line, so "Launch date | 2026-09-15" and the
+    tranche rows are separate and nothing pairs them. build_pages.py renders
+    that whole table into a single <table>...</table> on one line, so every
+    cell in it stands beside every other, and section 1 read the launch date
+    out of one row and the word "unlock" out of another and reported that a
+    tranche unlocks on launch day. Nothing in the whitepaper says that.
+
+    Found on 2026-12-09, the hour site/**/*.html first entered the glob above.
+    So a block element ends a row here, exactly as a newline does in the
+    source. The line number is the real one: the pieces all came from it.
+    """
+    for i, line in enumerate(text.splitlines(), 1):
+        if "<" in line:
+            for piece in re.split(r"</(?:tr|p|li|h[1-6]|div|td|th)>|<br\s*/?>",
+                                  line):
+                if piece.strip():
+                    yield i, piece
+        else:
+            yield i, line
+
+
+def _joined(block):
+    """A block as one string, and the line every character of it came from."""
+    text, where = "", []
+    for ln, piece in block:
+        if text:
+            text, where = text + " ", where + [ln]
+        text, where = text + piece, where + [ln] * len(piece)
+    return text, where
+
+
+def _paragraphs(text):
+    """(line, paragraph) -- the line is where the paragraph starts."""
+    return [(b[0][0], _joined(b)[0]) for b in _blocks(text)]
+
+
+def _sentences(text):
+    """(line, sentence) -- the line is where that SENTENCE starts, not where
+    its paragraph did. A check that reports a line a reader then cannot find
+    the finding on teaches them to stop trusting the line number."""
+    out = []
+    for block in _blocks(text):
+        joined, where = _joined(block)
+        pos = 0
+        for part in re.split(r"(?<=[.!?])\s+", joined):
+            if part.strip():
+                out.append((where[min(pos, len(where) - 1)], part))
+            pos += len(part) + 1
+    return out
+
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HDR = ROOT / "src" / "wam" / "wam-params.h"
 
@@ -104,7 +212,18 @@ PUBLISHED = [
     "CONTRIBUTING.md",
     "README.md", "WHITEPAPER.md", "SECURITY.md", "PROGRESS.md",
     "docs/*.md", "posts/*.txt", "integration/*/PR.md",
-    "site/*.html", "explorer/web/index.html", "out/*.html",
+    # "site/*.html" was the entry here, and it reaches exactly one file --
+    # site/index.html. Every page a reader actually opens is a directory below
+    # it: site/whitepaper/, site/start/, site/mine/, site/security/, site/pool/,
+    # site/build/, site/rehearsals/, site/start-ar/. Eight published pages,
+    # including the whitepaper this check exists to read, were never scanned.
+    #
+    # The proof that nobody knew is in this file: SETTINGS_EXEMPT below names
+    # "site/pool/index.html" so that the pool's own page may state its fee.
+    # That exemption has never excused anything, because the glob never reached
+    # the file it names. An exemption for a file you do not read is a note
+    # about what its author believed, not about what ran.
+    "site/**/*.html", "explorer/web/index.html", "out/*.html",
 ]
 
 EXCLUDE_DIRS = ("build/", "node_modules/", ".git/", "depends/", "src/")
@@ -200,7 +319,7 @@ def main() -> int:
 
     for rel in files():
         text = _read(ROOT / rel)
-        for i, line in enumerate(text.splitlines(), 1):
+        for i, line in _rows(text):
             # A line that talks about a tranche, an unlock or 400,000 coins and
             # also carries a date.
             if not re.search(r"400[,']?000|tranche|unlock|شريحة|يفتح", line, re.I):
@@ -234,7 +353,7 @@ def main() -> int:
     # wam:quote-end
     for rel in files():
         text = _read(ROOT / rel)
-        for i, line in enumerate(text.splitlines(), 1):
+        for i, line in _rows(text):
             for pat, truth in FORBIDDEN:
                 if re.search(pat, line, re.I):
                     bad(f"{rel}:{i} claims something consensus denies -- {truth}")
@@ -288,7 +407,7 @@ def main() -> int:
     ]
     for rel in files():
         text = _read(ROOT / rel)
-        for i, line in enumerate(text.splitlines(), 1):
+        for i, line in _rows(text):
             for pat, want, label in CLAIMS:
                 if want is None:
                     continue
@@ -350,7 +469,7 @@ def main() -> int:
         if rel in SETTINGS_EXEMPT:
             continue
         text = _read(ROOT / rel)
-        for i, line in enumerate(text.splitlines(), 1):
+        for i, line in _rows(text):
             line = _flat(line)
             for pat, label in SETTINGS:
                 m = re.search(pat, line, re.I)
@@ -419,7 +538,36 @@ def main() -> int:
     # which way to resolve it; I had been told twice already and asked a
     # third time. The answer was never a judgement call -- it was this
     # distinction, which nothing had been taught to make.
-    PROJECT_AUTHOR = "wamcoin.core@gmail.com"
+    # ONE ADDRESS WAS NEVER ENOUGH, AND ON 2026-12-07 IT STOPPED BEING TRUE.
+    #
+    # This was a single address, and the question it answers is "did we write
+    # this line, or did an operator write it about himself". Getting that
+    # backwards is silent in the dangerous direction: a line of OURS whose
+    # author is not recognised is read as somebody else's statement and
+    # LEFT ALONE, so the rule simply stops being applied to our own text.
+    #
+    # The project has had four author identities, not one, because three
+    # GitHub accounts have been BANNED and each ban moved the address commits
+    # were authored with. None of the three was lost or abandoned: the
+    # addresses are all still ours and still read. It is the accounts that
+    # were taken, which is why the addresses cannot simply be reused -- a
+    # banned account still holds its verified email, so GitHub will not let a
+    # live account claim it back.
+    #
+    # 561 commits in this history are wam.coin.official@proton.me and 297 are
+    # wamcoin.core@gmail.com, so this constant was already wrong about the
+    # majority of the repository before it was changed again: every line last
+    # written under an older identity was escaping the rule.
+    #
+    # It is a set now, it keeps every identity this project has ever used,
+    # and nothing is ever removed from it -- a retired address still authored
+    # the lines it authored, and git blame will keep naming it for ever.
+    PROJECT_AUTHORS = {
+        "wamcoin@proton.me",            # wamcore-dev, live, from 7 Dec 2026
+        "wamcoin.core@gmail.com",       # wamcoin-core-dev, banned 29 Oct 2026
+        "wam.coin.official@proton.me",  # wam-coin-official, banned
+        "wamcoin.core@proton.me",       # wamcoin-core, banned
+    }
 
     # A GENERATED PAGE HAS NO AUTHOR OF ITS OWN.
     #
@@ -487,10 +635,10 @@ def main() -> int:
                         whence = f"{who} wrote it in {source}" if who else None
                     else:
                         who = author_of(rel, first + j)
-                        if who and who != PROJECT_AUTHOR:
+                        if who and who not in PROJECT_AUTHORS:
                             operator_stated[key] = who
                         whence = f"{who} wrote that line" if who else None
-                    if who and who != PROJECT_AUTHOR:
+                    if who and who not in PROJECT_AUTHORS:
                         warn(f"{rel}:{first + j} states {what} "
                              f"({hit.group(0).strip()}) beside "
                              f"\"{beside.group(0)}\", and {whence}. It is the "
@@ -510,6 +658,170 @@ def main() -> int:
                         f"operator's to state on their own page -- the page "
                         f"that changes when they change it.")
                     break
+
+    # ---- 6. the split, read by its arithmetic rather than its spelling -----
+    #
+    # Section 2 is a list of sentences that were true once. It is a blocklist,
+    # and a blocklist answers the question "has anyone written it THIS WAY
+    # before". On 2026-12-09 a reviewer found this in the whitepaper:
+    #
+    #     ... across the five vesting tranches described in 3.5
+    #     -- one liquid, four time-locked.
+    #
+    # Four patterns in section 2 exist to stop exactly that claim, in two
+    # languages, and all four said no. "four of which are locked" is not
+    # "four time-locked". The falsehood was identical and the spelling was
+    # not, and the spelling is all a blocklist can see.
+    #
+    # So ask the question the header can actually answer. The reserve is
+    # WAM_PREMINE_TRANCHES tranches and every unlock time is in the future, so
+    # the split is known: liquid 0, locked 5. Any sentence about the reserve
+    # that puts a count against "liquid", "spendable", "unlocked" or "locked"
+    # is stating that split, however it spells it, and the count either
+    # matches or it does not.
+    #
+    # WHY IT IS NARROW, AND WHY IT HAS TO BE
+    #
+    # The header of this file says a regular expression that tried to
+    # understand prose would give false comfort, and that is still true. This
+    # does not understand prose: it reads one construction, "<count> <at most
+    # one word> <adjective>", and refuses everything that makes that reading
+    # unsafe -- a unit after the number ("locked 5 YEARS" is a duration), a
+    # conjunction or a nearer number inside the gap ("five tranches, 0
+    # unlocked" is about the 0), and a quantifier in front of it that reverses
+    # the sense ("EVERY one of which is locked", "NOT one of them unlocked").
+    #
+    # Each of those refusals is a false alarm it raised against correct prose
+    # in this repository before the refusal was added. Run over every
+    # published document, it now reports three sentences and nothing else, and
+    # all three are wrong.
+    LIQUID_WORD = r"liquid|spendable|unlocked|available|سائل(?:ة)?|مفتوح(?:ة)?"
+    LOCKED_WORD = r"time-?locked|locked|مقفول(?:ة)?"
+    RESERVE_WORD = r"tranche|premine|founder reserve|vesting|شريحة|شرائح|احتياط"
+    UNIT_WORD = r"years?|months?|days?|weeks?|blocks?|%|WAM|سنوات|سنة"
+    # Arabic is here because a check written in English sees only English, and
+    # this project has published the same allocation in both for months.
+    COUNT_WORD = {
+        "none": 0, "nothing": 0, "no": 0, "zero": 0, "neither": 0,
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9,
+        "لا": 0, "واحدة": 1, "واحد": 1, "ثلاث": 3,
+        "أربع": 4, "أربعة": 4, "خمس": 5, "خمسة": 5,
+        # Arabic writes its conjunction attached, so "and four locked" is one
+        # word, "وأربع", with no word boundary inside it for \b to find. Fired
+        # on a synthetic pair before this line existed: "واحدة سائلة" was read
+        # and "وأربع مقفولة" in the same sentence was not, which is half a
+        # check and reads as a passing one.
+        "ولا": 0, "وواحدة": 1, "وواحد": 1, "وثلاث": 3,
+        "وأربع": 4, "وأربعة": 4, "وخمس": 5, "وخمسة": 5,
+    }
+    NUM = r"\b(?:" + "|".join(COUNT_WORD) + r"|[0-9])\b"
+    BRIDGE = (r"(?:\s+of\s+(?:which|them|it|that))?"
+              r"(?:\s+(?:is|are|was|were))?(?:\s+\w+)?")
+    # "not one of them unlocked" is a correct sentence and the opposite of
+    # what the words "one ... unlocked" say on their own, so a negation in
+    # front of the count reverses it and this stands down.
+    NEGATED = r"(?:not|neither|nor|ليس|ليست|لم)\s+$"
+    # "EVERY one of which is locked" is also correct, and there the trap is
+    # different: "one" is not a count there at all, it is part of "every one".
+    # It is only ever that word -- "all FIVE are time-locked" is a real count
+    # and must stay checkable, or the corrected sentence goes unread.
+    NOT_A_COUNT = r"(?:every|each|all|almost|nearly)\s+$"
+
+    def counted(sentence, adjective):
+        """Every count this sentence puts against `adjective`."""
+        found = []
+        for m in re.finditer(rf"({NUM})({BRIDGE})\s+(?:{adjective})\b",
+                             sentence, re.I):
+            raw, gap = m.group(1).lower(), m.group(2)
+            before = sentence[:m.start()]
+            if re.search(NEGATED, before, re.I):
+                continue
+            if raw == "one" and re.search(NOT_A_COUNT, before, re.I):
+                continue
+            if re.search(rf"\b(?:{UNIT_WORD}|and|or)\b|[0-9]", gap, re.I):
+                continue
+            if re.match(rf"\s*(?:{UNIT_WORD})\b", sentence[m.end():m.end() + 14],
+                        re.I):
+                continue
+            found.append((COUNT_WORD[raw] if raw in COUNT_WORD else int(raw),
+                          m.group(0).strip()))
+        return found
+
+    tranches = a["tranches"]
+    # wam:quote-begin
+    # If a tranche were ever unlocked at genesis this check would be lying.
+    # wam:quote-end
+    # So it asks rather than assumes. launch_day is defined in section 1.
+    launch_ts = int(datetime.datetime.strptime(launch_day, "%Y-%m-%d")
+                    .replace(tzinfo=datetime.timezone.utc).timestamp())
+    liquid_now = sum(1 for t in a["unlocks"] if t <= launch_ts)
+
+    if tranches and a["unlocks"]:
+        for rel in files():
+            for ln, s in _sentences(_read(ROOT / rel)):
+                if not re.search(RESERVE_WORD, s, re.I):
+                    continue
+                for n, frag in counted(s, LIQUID_WORD):
+                    if n != liquid_now:
+                        bad(f"{rel}:{ln} says {n} of the founder tranches "
+                            f"{'is' if n == 1 else 'are'} spendable "
+                            f"(\"{frag}\"); consensus unlocks "
+                            f"{liquid_now} of {tranches} at launch")
+                for n, frag in counted(s, LOCKED_WORD):
+                    if n != tranches:
+                        bad(f"{rel}:{ln} says {n} of the founder tranches "
+                            f"are locked (\"{frag}\"); consensus locks all "
+                            f"{tranches}")
+
+    # ---- 7. the premine is not at the treasury address ---------------------
+    #
+    # Reported the same day, same root cause, different change: the founder
+    # address and the treasury address were one address once, and a paragraph
+    # in section 8 of the whitepaper still says losing the treasury key makes
+    # the premine unspendable. It does not. The founder address holds the
+    # entire genesis premine; the treasury address receives 5% of the subsidy
+    # and nothing else. Losing the treasury key loses future fee income.
+    #
+    # This one needs the paragraph and not the sentence, and that is the whole
+    # difficulty of it. The claim is made across two sentences joined by a
+    # pronoun -- "The treasury address is a single point of failure. If ITS
+    # private key is lost, the premine ... unspendable" -- so neither sentence
+    # on its own contains both halves, and a sentence-at-a-time check passes
+    # a paragraph that is false when read the way a reader reads it.
+    #
+    # The test is: a paragraph that attributes losing the premine to the
+    # treasury, and never names the founder address to tell them apart.
+    # Naming the founder address is what a corrected paragraph does, so it is
+    # what stands this check down.
+    chain = ROOT / "src" / "wam" / "chainparams.cpp"
+    if chain.is_file():
+        ctext = _read(chain)
+        founder_a = re.search(r"WAM_FOUNDER_ADDRESS_MAINNET\s*=\s*\"([^\"]+)", ctext)
+        treas_a = re.search(r"WAM_TREASURY_ADDRESS_MAINNET\s*=\s*\"([^\"]+)", ctext)
+        # If the project ever puts them back on one address, this check is the
+        # false one, and it must stand down rather than accuse a true sentence.
+        separate = bool(founder_a and treas_a
+                        and founder_a.group(1) != treas_a.group(1))
+        TREASURY_WORD = r"\btreasury\b|خزينة"
+        PREMINE_WORD = (r"\bpremine\b|founder reserve|vesting tranche"
+                        r"|time-locked tranche|احتياطي المؤسّس")
+        FOUNDER_WORD = (r"founder address|founder key|founder[’']s key"
+                        r"|عنوان المؤسّس|مفتاح المؤسّس")
+        LOSS_WORD = (r"\blost\b|\bstolen\b|unspendable|irrecoverable|\bgone\b"
+                     r"|single point of failure|ضاع|سُرق")
+        if separate:
+            for rel in files():
+                for ln, p in _paragraphs(_read(ROOT / rel)):
+                    if (re.search(TREASURY_WORD, p, re.I)
+                            and re.search(PREMINE_WORD, p, re.I)
+                            and re.search(LOSS_WORD, p, re.I)
+                            and not re.search(FOUNDER_WORD, p, re.I)):
+                        bad(f"{rel}:{ln} ties the premine to the treasury key. "
+                            f"They are two addresses: the premine is at "
+                            f"{founder_a.group(1)}, the fee income at "
+                            f"{treas_a.group(1)}. Losing the treasury key "
+                            f"loses the fee income and nothing else.")
 
     # ---- report ------------------------------------------------------------
     scanned = files()

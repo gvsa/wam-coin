@@ -55,6 +55,34 @@ command -v node >/dev/null 2>&1 || {
     printf '\n  %s!!%s    node is not installed, so nothing was checked\n\n' \
            "$YLW" "$OFF"; exit 2; }
 
+# PYTHON IS PROBED, NOT NAMED -- AND ITS ABSENCE IS NOT A FINDING.
+#
+# The config each script is started against is derived here by a short python
+# program, and this file called `python3` by name. On this project's Windows
+# laptop `python3` resolves to the Microsoft Store stub in WindowsApps, which
+# is on PATH, answers `command -v`, and runs nothing. So the derivation
+# produced no file and this test printed
+#
+#     FAIL  could not derive a config from pool/config.example.json
+#
+# three times, for all three configs, in the sweep of 2026-12-04 -- about a
+# repository where nothing was wrong. A check that reports a finding when it
+# could not run is the fault this project has paid for twice in the channels:
+# the release DOES NOT VERIFY alarms of 3 October, and two panel rows reading
+# FAILING over a slow ssh on 4 November.
+#
+# The probe is the one in scripts/wam-facts.sh, and it is a probe rather than
+# a name for exactly this reason: it asks each candidate to import sys, which
+# the stub cannot do.
+PY=""
+for _c in python3 python py; do
+    if command -v "$_c" >/dev/null 2>&1 \
+       && "$_c" -c 'import sys' >/dev/null 2>&1; then PY="$_c"; break; fi
+done
+[ -n "$PY" ] || {
+    printf '\n  %s!!%s    no working python was found, so nothing was checked\n\n' \
+           "$YLW" "$OFF"; exit 2; }
+
 # EVERY SCRIPT IN THE DIRECTORY, AND EVERY CONFIG THE PROJECT SHIPS.
 #
 # Neither is a list kept in this file. A list here is a list that falls
@@ -119,7 +147,7 @@ for s in "${SCRIPTS[@]}"; do
         log="$WORK/$tag.log"
         cfg="$WORK/$tag.json"
 
-        CFG_IN="$c" CFG_OUT="$cfg" JOURNAL="$WORK/journal.log" python3 - <<'PY'
+        CFG_IN="$c" CFG_OUT="$cfg" JOURNAL="$WORK/journal.log" "$PY" - <<'PY'
 import json, os
 blob = json.load(open(os.environ["CFG_IN"], encoding="utf-8"))
 blob["paymentJournal"] = os.environ["JOURNAL"]

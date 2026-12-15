@@ -28,7 +28,7 @@
 >
 > **The link is fixed.** The live entry's `links.github` pointed at
 > `wam-coin-official`, which is locked. It now reads
-> `wamcoin-Project/wam-coin`, checked against the raw file on 2026-10-01.
+> `wam-coin/wamcore`, checked against the raw file on 2026-10-01.
 >
 > **One thing is outstanding as of 2026-11-02:** the live `electrums/WAM` holds
 > our two servers only. A third, run by an operator who is not us, has been

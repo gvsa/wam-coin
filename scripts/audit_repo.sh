@@ -370,7 +370,16 @@ if [ -d integration ]; then
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         f="${line%%:*}"; rest="${line#*:}"
-        h="$(printf '%s' "$rest" | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
+        # CASE-INSENSITIVE, BECAUSE A HASH IN CAPITALS IS STILL A HASH.
+        #
+        # Until 2026-12-10 this read lower case only, and the line below it in
+        # docs/MINE.md -- the same checker's hash, printed by Get-FileHash,
+        # which prints capitals -- was never examined at all. A stale hash
+        # written the way Windows writes it would have sailed through an audit
+        # that reported itself green. Folded here so the genesis comparison
+        # still matches the lower-case hashes chainparams.cpp declares.
+        h="$(printf '%s' "$rest" | grep -oEi '\b[0-9a-f]{64}\b' | head -1 \
+             | tr 'A-F' 'a-f')"
         printf '%s\n' "$GEN_ALL" | grep -qx "$h" && continue
         # Not a genesis hash. It may still be legitimate -- the listing package
         # quotes the genesis merkle root -- but it has to say so where it sits,
@@ -384,7 +393,17 @@ if [ -d integration ]; then
         # The discipline is unchanged and is the whole point -- the word has
         # to sit on the SAME LINE as the hash, so a hash that loses its
         # meaning, or a stale one pasted in later, still fails.
-        printf '%s' "$rest" | grep -qiE 'merkle|txid|transaction id' && continue
+        # A THIRD KIND ARRIVED ON 2026-12-10: A PUBLISHED FILE CHECKSUM.
+        #
+        # docs/MINE.md tells a miner to compare verify_release.sh against the
+        # sha256 we publish, which is the whole point of
+        # scripts/check_checker_hash.py -- a checker fetched from the host it
+        # is checking proves nothing. So the document has to carry a 64-hex
+        # string that is not a chain hash, exactly as the treasury ledger does.
+        #
+        # The discipline does not move: the word still has to be on the line,
+        # so a stale hash can never pass as a labelled one.
+        printf '%s' "$rest" | grep -qiE 'merkle|txid|transaction id|sha256|checksum' && continue
         fail "$f carries ${h:0:16}..., which is neither a genesis hash nor labelled"
         INTEG=$((INTEG+1))
     # Tracked files only, not the working tree. integration/komodo/ can hold
@@ -393,7 +412,7 @@ if [ -d integration ]; then
     # as ours being wrong -- which is a check crying wolf about a file that
     # is not ours and is not committed. Anything gitignored is by definition
     # not something this repository claims.
-    done <<< "$(git ls-files -z integration/ docs/ 2>/dev/null | xargs -0 grep -EnH '\b[0-9a-f]{64}\b' 2>/dev/null)"
+    done <<< "$(git ls-files -z integration/ docs/ 2>/dev/null | xargs -0 grep -EnHi '\b[0-9a-f]{64}\b' 2>/dev/null)"
 
     # Address prefixes, in every file that repeats them. A named file that has
     # gone missing is reported as missing rather than as wrong.

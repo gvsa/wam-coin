@@ -1,7 +1,7 @@
 # WAM Coin
 
-[![release](https://img.shields.io/github/v/release/wamcoin-Project/wam-coin?include_prereleases&label=release&color=0a7)](https://github.com/wamcoin-Project/wam-coin/releases)
-[![downloads](https://img.shields.io/github/downloads/wamcoin-Project/wam-coin/total?label=downloads&color=0a7)](https://wamcoin.org/downloads/)
+[![release](https://img.shields.io/github/v/release/wam-coin/wamcore?include_prereleases&label=release&color=0a7)](https://github.com/wam-coin/wamcore/releases)
+[![downloads](https://img.shields.io/github/downloads/wam-coin/wamcore/total?label=downloads&color=0a7)](https://wamcoin.org/downloads/)
 [![licence MIT](https://img.shields.io/badge/licence-MIT-blue)](COPYING)
 
 **A CPU-mineable proof-of-work currency with a hard 22,000,000 cap.**
@@ -92,9 +92,10 @@ curl -fs localhost:8081/api/health || echo "WAM node is down"
 | Mainnet genesis | mined and committed — `d8d3debe…` |
 | Founder key | generated offline, on paper, never on a networked machine |
 | Founder reserve | fully time-locked; nothing spendable at launch |
-| Release | [v0.1.16](https://wamcoin.org/downloads/), built and published by CI from a tag |
+| Release | [v0.1.17](https://wamcoin.org/downloads/), built and published by CI from a tag |
 | Independent review | two developers outside the project, both still reading — every finding that produced a change is in [SECURITY.md](SECURITY.md) |
 | Registry | [SLIP-0044](https://github.com/satoshilabs/slips/blob/master/slip-0044.md) coin type **5718349** and [SLIP-0173](https://github.com/satoshilabs/slips/blob/master/slip-0173.md) prefix **`wam`** — merged into SatoshiLabs' registry, 2026-08-26 |
+| Library | [NBitcoin](https://github.com/MetacoSA/NBitcoin) — the C# library BTCPay Server and the .NET wallets build on — merged WAM's network definition as `d081293`, 2026-12-04 |
 | Paid security audit | **none** |
 
 Two developers outside the project have read this code. The first found two

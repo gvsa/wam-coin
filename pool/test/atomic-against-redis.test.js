@@ -3,7 +3,7 @@
 // Distributed under the MIT software license, see COPYING.
 //
 // ===========================================================================
-//  atomic-against-redis.test.js -- the five scripts, run by redis itself
+//  atomic-against-redis.test.js -- the scripts, run by redis itself
 // ===========================================================================
 //
 //  WHY THIS EXISTS, WHEN THERE IS ALREADY A DOUBLE
@@ -21,7 +21,7 @@
 //  block credited with nobody paid. A double can only disagree with the
 //  thing it doubles if something runs both.
 //
-//  This runs the real text of all five scripts, read from pool/lib/atomic.js
+//  This runs the real text of every script, read from pool/lib/atomic.js
 //  at the top of this file, inside a throwaway redis-server of its own.
 //  Nothing here touches a configured instance: it starts one on a free port
 //  with persistence off, uses a key prefix of its own, and shuts it down.
@@ -268,7 +268,7 @@ function isError(v, what) {
 }
 
 (async () => {
-    console.log(`\n${BLD}  the five scripts, run by redis itself${OFF}\n`);
+    console.log(`\n${BLD}  the ${SCRIPTS.length} scripts, run by redis itself${OFF}\n`);
 
     const up = await startRedis();
     if (!up) {
@@ -330,6 +330,62 @@ function isError(v, what) {
         const kept = await r.cmd('LRANGE', k.maturing, 0, -1);
         assert.deepStrictEqual(kept, [RECORD],
             'the evidence was written twice, or not at all');
+    });
+
+    // ---- the immature write-back ------------------------------------------
+    //
+    // The sweep refreshes an immature block's record in blocks:pending. That
+    // write is a resurrection if another sweep has claimed the block in the
+    // meantime, because the claim's HDEL is the exactly-once token and the
+    // write puts it back. Unconditional until 26 November 2026; guarded after
+    // it by HEXISTS and then HSET, which is two round trips with the window
+    // between them -- reported by Gufir on 9 December 2026.
+    //
+    // Only a real server can answer this. The double in fakeAtomic.js
+    // reimplements the script in JavaScript, where there is nothing to
+    // interleave; the property under test is that redis runs the question and
+    // the write without letting anything in between, and redis is the only
+    // thing that can be asked.
+
+    await test('a write-back restores nothing once the claim has been taken',
+               async () => {
+        const k = keyset();
+        await r.cmd('HSET', k.pending, HASH, RECORD);
+
+        // The other sweep gets there first. Its HDEL is the claim.
+        const claimed = await r.script('wamClaimAndRecord',
+                                       [k.pending, k.maturing], [HASH, RECORD]);
+        assert.strictEqual(claimed, 1, 'the other sweep did not claim');
+
+        const said = await r.script('wamRewriteIfPending', [k.pending],
+                                    [HASH, RECORD]);
+        assert.strictEqual(said, 0,
+            'the write-back reported that it wrote a record for a block that '
+            + 'had already left blocks:pending');
+        assert.strictEqual(await r.cmd('HEXISTS', k.pending, HASH), 0,
+            'the field a claim had consumed was put back, so the next sweep '
+            + 'wins the exactly-once claim a second time -- the double fee '
+            + 'reversal measured on 26 November 2026, reached through the '
+            + 'window between a guard and the write it guards');
+    });
+
+    await test('and an immature block still pending is brought up to date',
+               async () => {
+        // Both directions. A write-back that refuses everything passes the
+        // case above and leaves an operator watching a confirmation count
+        // frozen at whatever it was when the block was found -- which is what
+        // the always-true guard did for a fortnight.
+        const k = keyset();
+        const fresher = JSON.stringify({ hash: HASH, height: 41000,
+                                         reward: 4750000000, confirmations: 50 });
+        await r.cmd('HSET', k.pending, HASH, RECORD);
+
+        const said = await r.script('wamRewriteIfPending', [k.pending],
+                                    [HASH, fresher]);
+        assert.strictEqual(said, 1, 'the write-back refused a block that is '
+            + 'still sitting in blocks:pending');
+        assert.strictEqual(await r.cmd('HGET', k.pending, HASH), fresher,
+            'the record was not refreshed');
     });
 
     // ---- the maturation credit -------------------------------------------
@@ -455,7 +511,7 @@ function isError(v, what) {
 
     await test('every script checks what can refuse before it writes', async () => {
         // The rule itself, read off the scripts rather than demonstrated one
-        // fault at a time -- so a sixth script added later is covered on the
+        // fault at a time -- so a script added later is covered on the
         // day it is added. wamRecordBlock is the documented exception above.
         for (const s of SCRIPTS) {
             if (s.name === 'wamRecordBlock') continue;

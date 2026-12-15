@@ -12,7 +12,7 @@
    website        https://wamcoin.org
    reserve name   https://wamcoin.net       (empty on purpose -- see below)
    source         https://gitlab.com/WAMCoin/wam-coin
-   source         https://github.com/wamcoin-Project/wam-coin
+   source         https://github.com/wam-coin/wamcore
    source         https://gitea.com/WAMCoin/wam-coin
    downloads      https://wamcoin.org/downloads/
    announcements  https://t.me/wam_coin_updates
@@ -107,7 +107,7 @@
  github.com/wamcoin-core-dev was this project's GitHub source from
  2026-09-25, when revision 4 listed three copies, until 2026-10-29, when
  GitHub suspended it. Nothing appearing under that name is this project's.
- The source line above now reads github.com/wamcoin-Project/wam-coin, and
+ The source line above now reads github.com/wam-coin/wamcore, and
  neither suspension touched the GitLab or the Gitea copy -- which is the
  whole reason there are three.
 

@@ -53,7 +53,7 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$SCRIPTS_DIR/lib/python.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO="wamcoin-Project/wam-coin"
+REPO="wam-coin/wamcore"
 QUIET=0
 [ "${1:-}" = "--quiet" ] && QUIET=1
 

@@ -140,9 +140,35 @@ for h in "${HOSTS[@]}"; do
         # Scripts that run from outside the checkout have to be copied out of
         # it, or the machine runs the new code everywhere except where it
         # matters most -- wam-facts is the forced command on the reporting key.
+        #
+        # AND IT COPIED THE WRONG TWO FOR SIX DAYS.
+        #
+        # check_installed_helpers.sh watches the files systemd runs from
+        # /usr/local/bin rather than from the checkout, and names two:
+        # wam-backup.sh, nightly on every host, and wam-concentration-log.sh,
+        # hourly on the explorer. Neither was in the list below, so no number
+        # of deploys could ever update them -- the check would go on reporting
+        # STALE and the cause was two lines away from it.
+        #
+        # Measured on 2026-12-04: all three hosts were running a wam-backup.sh
+        # from before 1e41633 (29 November), which is the commit that took a
+        # password off that script's command line. A security fix, committed,
+        # pushed, deployed to every machine and running nowhere, for six days,
+        # with the timer green the whole time.
+        #
+        # REFRESHED WHERE INSTALLED, NEVER INTRODUCED. The helpers are per
+        # role: there is nothing for the concentration logger to read on a
+        # host with no explorer, and the check reports absent as a note for
+        # exactly that reason. Installing it everywhere would answer the check
+        # by putting a file where no timer calls it, which is tidying, not
+        # deploying.
         ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes "root@$h" '
             install -m 755 /opt/wam/scripts/wam-facts.sh /usr/local/bin/wam-facts
             install -m 755 /opt/wam/scripts/wam-maint.sh /usr/local/bin/wam-maint
+            for f in wam-backup.sh wam-concentration-log.sh; do
+                [ -f "/usr/local/bin/$f" ] || continue
+                install -m 755 "/opt/wam/deploy/$f" "/usr/local/bin/$f"
+            done
         ' >/dev/null 2>&1
         if [ "$before" = "$SHORT" ]; then
             printf '  %sok%s    %-16s already on %s\n' "$GRN" "$OFF" "$h" "$SHORT"

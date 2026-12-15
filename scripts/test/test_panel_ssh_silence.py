@@ -161,11 +161,27 @@ def test_hung_ssh_degrades():
         # The whole check, with the network stubbed out: the row must stay
         # green, name what it could not verify, and still measure the servers.
         real_resolve, real_probe = check_electrum.resolve, check_electrum.probe
+        real_probe_ws = check_electrum.probe_ws
         check_electrum.resolve = lambda name: (["203.0.113.9"], None)
         check_electrum.probe = lambda ip, port, tls, sni, timeout=15: (
             {"version": ["ElectrumX 2.0.0", "1.4"], "height": 34728,
              "genesis": "d8d3debea987b62a0934c3980d62bffbb6e16aa797d19891d4fcc9b9fb11d7e9"},
             None)
+        # AND THE WEBSOCKET PORT, WHICH IS NOT probe().
+        #
+        # 50004 is dialled by probe_ws, and this stubbed only probe. So every
+        # run opened a real socket to 203.0.113.9 -- a TEST-NET-3
+        # documentation address, which answers nothing by design -- waited out
+        # the timeout, and then failed the row it was asserting must stay
+        # green. Two of the three reds this file reported were that, and they
+        # were reported against check_electrum.py, which was right all along:
+        # an endpoint that does not answer IS a failure, and saying so is its
+        # job.
+        #
+        # A half-stubbed test of "what happens when the network cannot be
+        # reached" tells you about the network. probe_ws returns an error
+        # STRING or None, not a tuple like probe -- None is the door opening.
+        check_electrum.probe_ws = lambda ip, port, sni, timeout=15: None
         argv = sys.argv
         sys.argv = ["check_electrum.py", "--node", "198.51.100.1",
                     "--network", "mainnet", "electrum.example"]
@@ -177,6 +193,7 @@ def test_hung_ssh_degrades():
         finally:
             sys.argv = argv
             check_electrum.resolve, check_electrum.probe = real_resolve, real_probe
+            check_electrum.probe_ws = real_probe_ws
         out = buf.getvalue()
 
         if code == 0:

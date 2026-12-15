@@ -199,6 +199,51 @@ return 1
 const CLAIM_FROM_LIST_AND_RECORD_NAME = 'wamClaimFromListAndRecord';
 
 /**
+ * Put an immature block's record back -- only if it is still there to put.
+ *
+ * WHY A SCRIPT FOR ONE HSET
+ *
+ * The maturation sweep reads blocks:pending at the top of a tick, asks the
+ * node how deep each block is, and writes the refreshed record back for the
+ * ones that are still immature. That write-back is a resurrection the moment
+ * another sweep has claimed the same block in between: the claim is an HDEL
+ * and the field it consumed is the exactly-once token, so putting the field
+ * back hands the block to the next sweep, which wins the claim a second time.
+ *
+ * Reported unconditional by Radenlingga on 26 November 2026 and measured:
+ * one block orphaned twice, poolfees 500 -> 0 -> -500. The guard added for it
+ * tested an object rather than a field and was therefore always true, which
+ * mpit reported the same day. What both fixes left is the gap between the
+ * surviving guard and the write: HEXISTS and HSET are two round trips, and a
+ * second process can claim the block between them. Reported by Gufir on
+ * 9 December 2026, against the fixed code, which is the only place it could
+ * still be seen.
+ *
+ * The question is not whether the field is free -- hsetnx was tried and is
+ * wrong, because the hazard is restoring a field that was deliberately
+ * REMOVED, and hsetnx is delighted to do exactly that. The question is
+ * whether the block is still pending, and the only way to ask it and act on
+ * the answer with nothing in between is to ask inside the script.
+ *
+ * Returns 1 if the record was written back, 0 if the block had already left
+ * blocks:pending and nothing was touched.
+ */
+const REWRITE_IF_PENDING = `
+if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('TYPE', KEYS[1])['ok'] ~= 'hash' then
+  return redis.error_reply('wamRewriteIfPending refused: blocks:pending is not a hash')
+end
+
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) ~= 1 then
+  return 0
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+return 1
+`;
+
+/** The name the pool calls it by, on the client and on any test double. */
+const REWRITE_IF_PENDING_NAME = 'wamRewriteIfPending';
+
+/**
  * Record a found block, and close the round it was found in, or do neither.
  *
  * KEYS[1]  the hash of payout tables          (blocks:pending)
@@ -529,6 +574,7 @@ const SCRIPTS = [
     { name: CLAIM_AND_RECORD_NAME, numberOfKeys: 2, lua: CLAIM_AND_RECORD },
     { name: CLAIM_FROM_LIST_AND_RECORD_NAME, numberOfKeys: 2,
       lua: CLAIM_FROM_LIST_AND_RECORD },
+    { name: REWRITE_IF_PENDING_NAME, numberOfKeys: 1, lua: REWRITE_IF_PENDING },
     { name: RECORD_BLOCK_NAME, numberOfKeys: 4, lua: RECORD_BLOCK },
     { name: CREDIT_MATURED_NAME, numberOfKeys: 6, lua: CREDIT_MATURED },
     { name: CREDIT_SHARE_NAME, numberOfKeys: 4, lua: CREDIT_SHARE },
@@ -571,6 +617,8 @@ module.exports = {
     CLAIM_AND_RECORD_NAME,
     CLAIM_FROM_LIST_AND_RECORD,
     CLAIM_FROM_LIST_AND_RECORD_NAME,
+    REWRITE_IF_PENDING,
+    REWRITE_IF_PENDING_NAME,
     RECORD_BLOCK,
     RECORD_BLOCK_NAME,
     CREDIT_MATURED,

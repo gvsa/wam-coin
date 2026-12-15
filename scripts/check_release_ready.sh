@@ -74,6 +74,36 @@ fetch() {  # $1 = url, $2 = destination; prints the HTTP status
     curl -fsS --max-time 60 --retry 2 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
 }
 
+# ASK WHETHER A FILE IS THERE. DO NOT DOWNLOAD IT TO FIND OUT.
+#
+# The loop below used a plain GET with -o /dev/null, which pulls the whole
+# archive before it learns the status code. On 2026-12-09 that reported four
+# published v0.1.16 files as "answers HTTP none" from a laptop whose link
+# delivers about 285 KB/s: 8.5 MB of a 13 MB archive had arrived when
+# --max-time 60 expired. The files were there, and a HEAD answered 200 for
+# every one of them in under a second.
+#
+# A slow link of ours reading as a missing file of theirs is the same fault
+# as a hung ssh reported as a failing service, and it is worse here than
+# anywhere else: this check is the last thing between a reader and a
+# published page that points at nothing, so it must be believed when it
+# fails. A check that cries wolf on a bad evening is one somebody skips on
+# the evening it is right.
+#
+# The range request is the fallback for a host that will not answer HEAD. It
+# is a real GET, it proves the body is being served and not merely declared,
+# and it costs one byte. It answers 206, not 200, so both are accepted.
+exists() {  # $1 = url; prints 200, 206, or whatever went wrong
+    status="$(curl -fsS --head --max-time 30 --retry 2 -o /dev/null \
+              -w '%{http_code}' "$1" 2>/dev/null || true)"
+    if [ "$status" = "200" ]; then
+        printf '%s' "$status"
+        return
+    fi
+    curl -fsS --max-time 30 --retry 2 -r 0-0 -o /dev/null \
+         -w '%{http_code}' "$1" 2>/dev/null || true
+}
+
 # ---- SHA256SUMS, from the host and not from here --------------------------
 code="$(fetch "$DIR/SHA256SUMS" "$TMP/SHA256SUMS" || true)"
 if [ ! -s "$TMP/SHA256SUMS" ]; then
@@ -100,9 +130,8 @@ while read -r _hash name; do
     [ -n "${name:-}" ] || continue
     name="${name#\*}"
     named=$((named + 1))
-    status="$(curl -fsS --max-time 60 --retry 2 -o /dev/null -w '%{http_code}' \
-              "$DIR/$name" 2>/dev/null || true)"
-    if [ "$status" = "200" ]; then
+    status="$(exists "$DIR/$name")"
+    if [ "$status" = "200" ] || [ "$status" = "206" ]; then
         ok "$name"
     else
         bad "$name is named in SHA256SUMS and answers HTTP ${status:-none}"

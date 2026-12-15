@@ -35,7 +35,7 @@ Discussion, questions, and the people running it: https://discord.gg/Gxvmrjy9Qb
 Source, in three places at three companies:
 
 * https://gitlab.com/WAMCoin/wam-coin
-* https://github.com/wamcoin-Project/wam-coin
+* https://github.com/wam-coin/wamcore
 * https://gitea.com/WAMCoin/wam-coin
 
 Verify before you run it. `verify_release.sh` checks the signature over SHA256SUMS and then every file against SHA256SUMS, and a signature covers the files and never the place they are hosted.

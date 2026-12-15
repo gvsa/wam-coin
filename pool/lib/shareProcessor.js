@@ -40,7 +40,7 @@ const { computeBlockRewards, estimateHashrate, pplnsWindowDifficulty } = require
 const { PaymentJournal, reconcile, DEFAULT_JOURNAL } = require('./journal');
 const { COIN, COINBASE_MATURITY } = require('./constants');
 const { defineAtomicCommands, CLAIM_AND_RECORD_NAME,
-        CLAIM_FROM_LIST_AND_RECORD_NAME,
+        CLAIM_FROM_LIST_AND_RECORD_NAME, REWRITE_IF_PENDING_NAME,
         RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
         CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME } = require('./atomic');
 
@@ -1126,18 +1126,34 @@ class ShareProcessor extends EventEmitter {
                 // the double fee reversal measured on 26 November 2026.
                 //
                 // Reported by mpit the same day: the guard was always true.
-                const settled = await this.whereAccountedFor(hash);
-                if (!settled.pending) {
+                //
+                // AND THE GUARD AND THE WRITE ARE ONE COMMAND, NOT TWO.
+                //
+                // The fix for that was HEXISTS, then HSET -- two round trips,
+                // and a second process claiming this block between them gets
+                // its claim restored by the first one's write. The comment
+                // above said "A block that is accounted for is never written
+                // back", and that holds for one sweeping process and not for
+                // two, which is the only arrangement that could ever have
+                // reached any of this. Reported by Gufir on 9 December 2026
+                // against the already-fixed code.
+                //
+                // So the question is asked where it can be acted on: inside
+                // the script, where nothing runs between the answer and the
+                // write.
+                const wrote = Number(await this.redis[REWRITE_IF_PENDING_NAME](
+                    this.k('blocks:pending'), hash, JSON.stringify(record)));
+                if (!wrote) {
+                    // Read AFTER the decision, and only to say where it went.
+                    // It cannot affect what was written, because nothing was.
+                    const settled = await this.whereAccountedFor(hash);
                     const where = Object.keys(settled)
                         .filter((k) => settled[k]).join(', ') || 'nowhere';
                     this.log.info(
                         `[blocks] ${hash.slice(0, 12)} left blocks:pending ` +
                         `while this sweep ran (now: ${where}); its snapshot ` +
                         'was not written back');
-                    continue;
                 }
-                await this.redis.hset(this.k('blocks:pending'), hash,
-                                      JSON.stringify(record));
                 continue;
             }
 

@@ -65,9 +65,40 @@
 #  of the three nodes -- and never on somebody else's. What CI is allowed to
 #  run is --check, which builds a block and asks the node to validate it while
 #  hashing nothing at all: scripts/test/test_platform_check.sh.
+#
+#  AND UNTIL 2026-12-03 ALL OF THAT WAS PROSE.
+#
+#  Every line above was written on the day the first account was suspended,
+#  and not one of them stopped anything: the file had no refusal, only a
+#  capitalised sentence. A second account was then suspended on 2026-11-30
+#  by a different file in the same class -- the chain gate, which also said
+#  what it must not do and also did not refuse. The guard below is the
+#  sentence made executable, and
+#  scripts/test/test_ci_never_reaches_the_network.py fails the sweep if it
+#  is ever removed again.
 # ===========================================================================
 
 set -uo pipefail
+
+# ---------------------------------------------------------------------------
+# IT MINES. SO IT NEVER RUNS ON SOMEBODY ELSE'S MACHINE.
+#
+# WAM_ALLOW_CI_MINING exists only so that this refusal is testable, the same
+# arrangement as in isolated_network.sh. It is not an escape hatch and there
+# is no reason to set it on a runner.
+if [ -z "${WAM_ALLOW_CI_MINING:-}" ] \
+   && { [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] \
+        || [ -n "${GITLAB_CI:-}" ] || [ -n "${BUILDKITE:-}" ]; }; then
+    printf '\n  this harness MINES, and it is running on a CI runner.\n'
+    printf '  Refused.\n\n'
+    printf '  A miner on a hosted runner suspended this project'"'"'s GitHub\n'
+    printf '  account on 2026-09-24 and took wamcoin.org and every download\n'
+    printf '  link with it, on release day. A node that only SPOKE to the\n'
+    printf '  network did the same to the second account on 2026-11-30.\n\n'
+    printf '  It belongs on hardware this project owns. What CI may run is\n'
+    printf '  scripts/test/test_platform_check.sh, which hashes nothing.\n\n'
+    exit 2
+fi
 
 BIN="${1:-}"
 [ -n "$BIN" ] || { echo "usage: $0 <dir with wamd, wam-cli and wam-miner>"; exit 2; }

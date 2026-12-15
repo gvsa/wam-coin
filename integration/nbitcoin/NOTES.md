@@ -50,9 +50,25 @@ own repository what it was given.**
 
 ## Where it stands
 
-Reopened as [`#1369`](https://github.com/MetacoSA/NBitcoin/pull/1369) on
-30 October 2026, from `wamcoin-Project/NBitcoin`, branch `add-wam-coin`,
-commit `81fff83` unchanged.
+**Merged.** NicolasDorier merged it into `master` as `d081293` on
+4 December 2026, from [`#1392`](https://github.com/MetacoSA/NBitcoin/pull/1392)
+— 110 lines, two files, no review comments and nothing changed from what was
+sent. WAM is in NBitcoin, which is what BTCPay Server and the .NET wallets
+build on.
+
+It took three pull requests to get there, and only one of them was about the
+code:
+
+| | opened | what ended it |
+|---|---|---|
+| [`#1362`](https://github.com/MetacoSA/NBitcoin/pull/1362) | 19 Oct 2026 | the account it was pushed from was suspended on 29 October |
+| [`#1369`](https://github.com/MetacoSA/NBitcoin/pull/1369) | 30 Oct 2026 | the account it was pushed from was suspended on 30 November |
+| [`#1392`](https://github.com/MetacoSA/NBitcoin/pull/1392) | 4 Dec 2026 | merged |
+
+The same commit, `81fff83`, carried all three. It was recovered the same way
+both times — `refs/pull/<n>/head` in MetacoSA's own repository, which outlives
+the fork and its owner — and merged as `d081293` once it reached a host
+account that was still standing.
 
 This venue stays manual. `scripts/prepare_listing_pr.sh` stages a venue by
 copying whole files into place, and two of these lines are a patch into the

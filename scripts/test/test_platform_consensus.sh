@@ -28,9 +28,52 @@
 #  was validated the same way -- a node that accepted something different
 #  would be on a different chain by now, and a node that rejected something
 #  valid would have stopped.
+#
+#  AND IT RUNS ON HARDWARE THIS PROJECT OWNS. NEVER ON A HOSTED RUNNER.
+#
+#  This file starts a node and connects it to WAM's own seeds. To an abuse
+#  detector that is a cryptocurrency speaking peer-to-peer from a borrowed
+#  machine, and it does not matter that no hash is computed and that the
+#  chain is a test network:
+#
+#      2026-09-24  wam-coin-official suspended -- two regtest blocks mined
+#                  in CI. The repository, every download and wamcoin.org
+#                  went 404 on a release day.
+#      2026-11-30  wamcoin-core suspended -- NO mining at all. This step,
+#                  reached from platform-build while packaging v0.1.16:
+#                  wamd -testnet -addnode=<two WAM seeds> on a Windows
+#                  runner and a macOS runner. The repository went 404 and
+#                  took the release page with it.
+#
+#  Two accounts, one cause. So the refusal below is not advice: nothing in
+#  .github/workflows may reach this file, and if a future edit sends it
+#  there anyway, it stops here rather than on GitHub's side.
+#
+#  scripts/test/test_ci_never_reaches_the_network.py is the other half -- it
+#  reads the workflows and refuses the edit before it is ever pushed.
 # ===========================================================================
 
 set -uo pipefail
+
+# ---------------------------------------------------------------------------
+# IT TALKS TO THE LIVE NETWORK, SO IT NEVER RUNS ON SOMEBODY ELSE'S MACHINE.
+#
+# WAM_ALLOW_CI_NETWORK exists only so that this refusal is testable, the same
+# arrangement as WAM_ALLOW_CI_MINING in isolated_network.sh. It is not an
+# escape hatch and there is no reason to set it on a runner.
+if [ -z "${WAM_ALLOW_CI_NETWORK:-}" ] \
+   && { [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] \
+        || [ -n "${GITLAB_CI:-}" ] || [ -n "${BUILDKITE:-}" ]; }; then
+    printf '\n  this gate CONNECTS A NODE TO THE WAM NETWORK, and it is\n'
+    printf '  running on a CI runner. Refused.\n\n'
+    printf '  A node speaking peer-to-peer from a borrowed machine is what\n'
+    printf '  suspended this project'"'"'s GitHub account on 2026-11-30, with\n'
+    printf '  no mining involved at all, and a miner did the same on\n'
+    printf '  2026-09-24. Two accounts, one cause.\n\n'
+    printf '  It belongs on hardware this project owns. Nothing in\n'
+    printf '  .github/workflows calls it, and nothing may.\n\n'
+    exit 2
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)"
 KNOWN="$HERE/scripts/test/known_testnet_blocks.txt"

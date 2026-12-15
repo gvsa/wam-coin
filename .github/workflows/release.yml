@@ -486,19 +486,46 @@ jobs:
           # the two things meant to catch this were measuring a body this
           # step never produced. Reported by Radenlingga on 2026-11-26.
           #
-          # One construction now, and it is theirs: everything below the
-          # first rule of dashes. If the file has no such rule the old
-          # behaviour stands, so a tag message written without a preamble is
-          # published whole.
-          body="$(printf '%s\n' "$tagmsg" | tail -n +2)"
-          if printf '%s\n' "$body" | grep -qE '^-{20,}[[:space:]]*$'; then
-            body="$(printf '%s\n' "$body" \
-                    | awk '!d && /^-{20,}[[:space:]]*$/ { d = 1; next } d')"
-          fi
-          if [ -n "$mandatory" ]; then
-            body="$(printf '%s\n' "$body" \
-                    | awk -v m="$mandatory" '!d && $0 == m { d = 1; next } { print }')"
-          fi
+          # AND IT IS ONE CONSTRUCTION NOW, IN ONE FILE, CALLED FROM HERE.
+          #
+          # The fix above was awk, and it left five implementations of one
+          # sentence standing: this step, announce.js, the coverage test, the
+          # preamble test and the render command in docs/RELEASING.md. Two of
+          # them stripped unconditionally, so run one after the other they
+          # stripped TWICE -- this step cut at the rule under the preamble and
+          # the bot then cut at the next rule, which is the one under the two
+          # paragraphs the tag file exists to protect.
+          #
+          # Measured on 2026-12-04 by running this step's own bash over
+          # posts/v0.1.16/TAG_MESSAGE.txt and handing the result to the bot:
+          # the announcement began "WHAT WAS MISSING, AND WHAT IT MEANT HERE",
+          # with no mention of the remote crash and nothing telling anybody to
+          # update. It never reached a channel only because this workflow has
+          # never run on this account -- the Actions API reports zero runs --
+          # so v0.1.16 was uploaded by hand, and its published page opens with
+          # "THIS IS THE FILE THE ANNOUNCEMENT BOT READS" instead. One path
+          # published the preamble and the other deleted the release.
+          #
+          # bots/lib/release_body.js is now the only place that says what a
+          # release note is, it cuts at the rule ONLY when the text above it
+          # is the preamble, and it is therefore idempotent -- which is the
+          # property that makes five callers safe in any order.
+          command -v node >/dev/null 2>&1 || {
+            echo "::error::node is not on this runner, and the release note is built with it."
+            echo "bots/lib/release_body.js is the only definition of a release note in"
+            echo "this project. Building one here again by hand is how the last two"
+            echo "faults happened. Install node in this job rather than reimplementing it."
+            exit 1
+          }
+          body="$(printf '%s\n' "$tagmsg" | node -e '
+            const { releaseBody } = require("./bots/lib/release_body.js");
+            let s = "";
+            process.stdin.setEncoding("utf8");
+            process.stdin.on("data", (d) => { s += d; });
+            process.stdin.on("end", () => {
+              process.stdout.write(releaseBody(s, { mandatory: process.argv[1] || "" }));
+            });
+          ' "$mandatory")"
 
           # THE ACCOUNT IN THESE TWO LINES WAS SUSPENDED ON 24 SEPTEMBER.
           #
@@ -520,8 +547,8 @@ jobs:
           #
           # scripts/check_channels.py now reads every workflow and fails if a
           # name CHANNELS.txt disowns appears in one at all.
-          BASE="https://github.com/wamcoin-Project/wam-coin/releases"
-          RAW="https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main"
+          BASE="https://github.com/wam-coin/wamcore/releases"
+          RAW="https://raw.githubusercontent.com/wam-coin/wamcore/main"
           notes="$(mktemp)"
           {
             if [ -n "$mandatory" ]; then

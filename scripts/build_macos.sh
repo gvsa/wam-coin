@@ -287,7 +287,8 @@ case "$MACH" in
     *)      MINER_CXXFLAGS="-O3" ;;
 esac
 
-# WAM_MINER_TLS_STATIC=1, AND NOT WAM_MINER_TLS=1.
+# THE MAC IS THE PLATFORM WE OWN NO HARDWARE FOR, SO IT IS THE ONE THAT HID
+# THIS LONGEST.
 #
 # Homebrew's openssl@3 is keg-only: it is not on clang's default include or
 # library path, so the probe in miner/build.sh found nothing and every macOS
@@ -297,18 +298,41 @@ esac
 #     !!    this binary was built without TLS, so the verification
 #           cases were not checked at all.
 #
-# pkg-config finds it once PKG_CONFIG_PATH names the keg, which
-# platform-build.yml now exports. _STATIC=1 then insists the archives go
-# INTO the binary, because a release linked against /opt/homebrew would not
-# start on a stranger's Mac, which has no Homebrew at all.
+# PKG_CONFIG_PATH pointing at the keg fixed the probe and left a worse
+# problem standing: the release would then carry whatever OpenSSL Homebrew
+# had that morning, on a machine nobody here can inspect, while Linux carried
+# Ubuntu's and Windows carried none. Three platforms, three different
+# answers, and the published archives measured 0.17, 0.18 and 0.50 MB on
+# 2026-12-04 -- not one of them with TLS in it.
 #
-# Not WAM_MINER_TLS=1: that would make a Mac without openssl@3 fail the whole
-# build rather than produce the honest smaller binary. The static flag alone
-# refuses only the dangerous case -- OpenSSL present, linked dynamically.
+# scripts/build_openssl.sh ends that: one pinned tarball, hash-checked, built
+# static and no-asm, the same source for all three. Homebrew is no longer
+# consulted, so what a runner we do not own happened to have installed stops
+# deciding what this project ships.
+#
+# WAM_MINER_TLS=1, not auto -- a Mac build that cannot link OpenSSL must fail
+# here rather than hand back the honest smaller binary that nobody notices.
+MAC_SSL_TARGET="macos-arm64"
+[ "$MACH" = "x86_64" ] && MAC_SSL_TARGET="macos-x86_64"
+log "OpenSSL for $MAC_SSL_TARGET (cached after the first run)"
+MAC_SSL_PREFIX="$(BUILD_DIR="$BUILD_DIR" JOBS="$JOBS" \
+    bash "$HERE/scripts/build_openssl.sh" --target "$MAC_SSL_TARGET" \
+    2> "$BUILD_DIR/make-openssl-macos.log" | tail -1)"
+if [ -z "$MAC_SSL_PREFIX" ] || [ ! -f "$MAC_SSL_PREFIX/lib/libssl.a" ]; then
+    die "OpenSSL for $MAC_SSL_TARGET did not build, so this macOS miner would
+     ship without TLS -- which is what every macOS release before this one
+     did. The last 25 lines:
+$(tail -25 "$BUILD_DIR/make-openssl-macos.log" 2>/dev/null | sed 's/^/          /')
+          Full log: $BUILD_DIR/make-openssl-macos.log"
+fi
+ok "OpenSSL    $(basename "$MAC_SSL_PREFIX"), static, no-asm"
+
 if CXX="${CXX:-clang++}" \
    CXXFLAGS="$MINER_CXXFLAGS" \
    RANDOMX_INCLUDE="$RANDOMX_DIR/src" \
    RANDOMX_LIB="$RX_BUILD/librandomx.a" \
+   OPENSSL_PREFIX="$MAC_SSL_PREFIX" \
+   WAM_MINER_TLS=1 \
    WAM_MINER_TLS_STATIC=1 \
    OUT="$MINER_OUT" \
    bash "$HERE/miner/build.sh" > "$BUILD_DIR/make-miner-macos.log" 2>&1

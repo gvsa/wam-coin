@@ -31,6 +31,33 @@
 //  the fault this file is shaped against: it starts from the tag file and
 //  the workflow's own construction, and asserts on what comes out the far
 //  end.
+//
+//  AND THIS FILE WAS THE FOURTH CONSTRUCTION.
+//
+//  The function below used to say, in its own comment, that release.yml
+//  hands the bot "the tag message without its first line. The preamble is
+//  still in it; dropping that is the bot's job" -- and that stopped being
+//  true in the same commit that wrote it, 822d88a, which taught release.yml
+//  to drop the preamble itself. So this guard measured a body the workflow
+//  no longer built, and could not see that the two strips now compose:
+//  the workflow cuts at the rule under the preamble and the bot cuts at the
+//  next rule, which is the one under the two paragraphs that exist to stand
+//  alone. Measured on 2026-12-04 over posts/v0.1.16/TAG_MESSAGE.txt: the
+//  announcement began "WHAT WAS MISSING, AND WHAT IT MEANT HERE".
+//
+//  So both paths are asserted here now, from one definition --
+//  bots/lib/release_body.js -- which is the only place in the project that
+//  says what a release note is:
+//
+//    CI    the workflow builds the body, the bot is handed it, and the bot
+//          must not cut it again
+//    HAND  nothing built it: the whole tag message minus its title reaches
+//          the bot, which must cut the preamble itself. v0.1.16's published
+//          page is exactly this, because Actions has never run on this
+//          account.
+//
+//  They must produce the same announcement. If they ever differ, one of the
+//  five callers has grown an opinion of its own again.
 // ===========================================================================
 
 const assert = require('assert');
@@ -40,6 +67,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..', '..');
 const A = require(path.join(ROOT, 'bots', 'announce.js'));
 const { toPlain } = require(path.join(ROOT, 'bots', 'lib', 'markup.js'));
+const RB = require(path.join(ROOT, 'bots', 'lib', 'release_body.js'));
 
 let pass = 0;
 const fail = [];
@@ -49,19 +77,28 @@ function test(name, fn) {
     catch (e) { fail.push(name); console.log(`  \x1b[31mFAIL\x1b[0m  ${name}\n        ${e.message}`); }
 }
 
-/** What .github/workflows/release.yml hands the bot: the tag message
- *  without its first line. The preamble is still in it; dropping that is
- *  the bot's job, and this is the point of the test. */
-function workflowBody(file) {
+/** What reaches the bot when the workflow built the notes: the release body
+ *  as .github/workflows/release.yml constructs it, which is this call. */
+function ciBody(file) {
+    return RB.releaseBody(fs.readFileSync(file, 'utf8'));
+}
+
+/** What reaches the bot when a person uploaded the notes: the tag message
+ *  minus its title, preamble and all. v0.1.16's published page is this. */
+function handBody(file) {
     return fs.readFileSync(file, 'utf8').split('\n').slice(1).join('\n');
 }
 
-function sent(file, tag) {
+function sentFrom(body, tag) {
     return toPlain(A.releaseMessage({
         tag, name: `WAM Coin ${tag}`,
         url: `https://wamcoin.org/releases/${tag}`,
-        body: workflowBody(file), prerelease: true
+        body, prerelease: true
     }));
+}
+
+function sent(file, tag) {
+    return sentFrom(handBody(file), tag);
 }
 
 const posts = path.join(ROOT, 'posts');
@@ -78,14 +115,57 @@ for (const tag of tags) {
     const file = path.join(posts, tag, 'TAG_MESSAGE.txt');
     const out = sent(file, tag);
 
+    // THE PREAMBLE HAS TO BE RECOGNISABLE, OR NOTHING BELOW MATTERS.
+    //
+    // withoutPreamble cuts at the rule of dashes only when what is above it
+    // is the preamble -- that check is what makes it idempotent and the five
+    // callers safe. The cost of the check is that a tag file written in a
+    // shape it cannot see would be published whole, preamble and all, with
+    // nothing failing. So the recognition itself is asserted, per file,
+    // before any question about the output.
+    test(`${tag}: its preamble is recognised as one`, () => {
+        const raw = fs.readFileSync(file, 'utf8');
+        const lines = raw.split('\n');
+        const i = lines.findIndex((l) => RB.RULE.test(l));
+        assert.ok(i >= 0, 'the tag file has no rule of dashes under its preamble');
+        assert.ok(RB.isPreamble(lines.slice(0, i).join('\n')),
+            'nothing above this file\'s first rule of dashes matches any '
+            + 'marker in bots/lib/release_body.js, so the preamble would be '
+            + 'published as part of the release. Either the file was written '
+            + 'in a new shape, or a marker needs to be added there.');
+    });
+
+    // THE TWO WAYS A RELEASE CAN BE PUBLISHED MUST ANNOUNCE THE SAME THING.
+    //
+    // The workflow builds the body and the bot is handed it; or a person
+    // uploads the tag message and the bot gets the preamble too. Both happen
+    // in this project -- v0.1.16 was the second, because GitHub Actions has
+    // never run on this account. If the two disagree, whichever path the
+    // release happens to take decides what the channels hear.
+    // CUTTING TWICE IS CUTTING ONCE, OR THE CALLERS CANNOT COMPOSE.
+    //
+    // This is the property the old code lacked, stated as a property rather
+    // than as an example: five callers, two of which cut, in an order nobody
+    // controls. The day an unconditional cut comes back this line fails,
+    // whatever the tag files happen to look like that day.
+    test(`${tag}: dropping the preamble twice drops no more than once`, () => {
+        const raw = fs.readFileSync(file, 'utf8');
+        const once = RB.withoutPreamble(raw);
+        assert.strictEqual(RB.withoutPreamble(once), once,
+            'the second call cut again. A body that no longer has a preamble '
+            + 'lost something anyway -- which is how the release prose under '
+            + 'the second rule of dashes became the announcement.');
+    });
+
+    test(`${tag}: the workflow's body and a hand-made one announce alike`, () => {
+        assert.strictEqual(sentFrom(ciBody(file), tag), out,
+            'the announcement differs depending on who built the release '
+            + 'notes. The body construction has grown a second opinion '
+            + 'again -- bots/lib/release_body.js is meant to be the only one.');
+    });
+
     test(`${tag}: no editing instruction reaches the channel`, () => {
-        for (const giveaway of [
-            'THIS IS THE FILE THE ANNOUNCEMENT BOT READS',
-            'Read the warning before editing',
-            'git tag -a',
-            'Nobody reviews',
-            'Everything after them is for the release page'
-        ]) {
+        for (const giveaway of RB.EDITING_GIVEAWAYS) {
             assert.ok(!out.includes(giveaway),
                 `the announcement contains "${giveaway}" -- that paragraph is `
                 + 'addressed to whoever edits the tag file, not to the channel');

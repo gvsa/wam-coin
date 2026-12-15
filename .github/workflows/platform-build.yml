@@ -307,23 +307,24 @@ jobs:
             build/configure-windows.log
             build/make-windows.log
             build/make-miner-windows.log
+            build/make-openssl-windows.log
           retention-days: 14
           if-no-files-found: ignore
 
   # -------------------------------------------------------------------------
   windows-consensus:
-    name: Windows binary agrees with the chain
+    name: Windows binaries run, and build a block their own node accepts
     needs: windows-cross
     runs-on: windows-latest
-    # 180, and SYNC_TIMEOUT to match below.
+    # The job keeps its id because other jobs name it, and lost its old title
+    # on 2026-12-03 with the step that earned it. It no longer agrees with
+    # any chain: the sync gate that did moved to hardware this project owns,
+    # for the reason written where that step used to stand.
     #
-    # The first run of this failed after 30 minutes and 40 seconds -- which is
-    # the gate's own default of 1800 seconds, not a disagreement with the
-    # chain. A hosted runner has four slow vCPUs and RandomX verification is
-    # the whole cost of a sync: the same binary reached height 6029 in about
-    # ten minutes on a real desktop. Reported as it stood, "Windows binary
-    # agrees with the chain: failed" is a verdict on consensus delivered about
-    # a clock.
+    # 180 minutes is now far more than this needs -- it was sized for a sync
+    # whose whole cost was RandomX verification on four slow vCPUs. It stays
+    # because a ceiling nobody reaches costs nothing, and the day the macOS
+    # queue is slow is not the day to discover a tight one.
     timeout-minutes: 180
     defaults:
       run:
@@ -364,6 +365,24 @@ jobs:
           set -euo pipefail
           ls -l bin/wam-miner.exe
           ./bin/wam-miner.exe --self-test --no-colour
+
+      # AND THAT IT SPEAKS TLS, WHICH NO WINDOWS MINER OF OURS EVER DID.
+      #
+      # Until 2026-12-04 there was no OpenSSL for the mingw cross-toolchain,
+      # so this binary refused stratum+ssl:// and said so -- on the platform
+      # most of the people who mine this coin are using. It now carries the
+      # same pinned OpenSSL as Linux and macOS.
+      #
+      # This runner is also the only machine in the project that can exercise
+      # the Windows certificate store. There is no /etc/ssl here for OpenSSL
+      # to find; the anchors come out of the system store through crypt32,
+      # and a build that loaded none of them would report connections as
+      # encrypted while verifying nothing. Nothing is connected to: the
+      # miner builds a context and asks whether this machine can produce
+      # trust anchors at all.
+      - name: The Windows miner speaks TLS, and this machine can verify a pool
+        shell: bash
+        run: bash scripts/check_miner_tls.sh bin/wam-miner.exe
 
       # What Microsoft's own scanner thinks of what we are about to publish.
       #
@@ -458,19 +477,36 @@ jobs:
         if: failure()
         run: bash scripts/ci_annotate_failure.sh check.log "the Windows miner building a valid block"
 
-      - name: Sync the test chain from genesis, on Windows
-        run: |
-          set -o pipefail
-          chmod +x bin/*.exe 2>/dev/null || true
-          SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin 2>&1 | tee gate.log
-
-      # The annotator was put on the build steps and not on this one, so the
-      # job whose failure most needs reading said "Process completed with exit
-      # code 1" and nothing else -- the exact silence the annotator exists to
-      # end, left standing by only half-applying it.
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh gate.log "the Windows binary agreeing with the chain"
+      # THE CHAIN GATE USED TO RUN HERE, AND IT COST THE SECOND ACCOUNT.
+      #
+      # `SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin`
+      # stood on this line until 2026-12-03. It starts wamd -testnet with
+      # -addnode pointing at two WAM seeds and downloads the chain from
+      # genesis -- a cryptocurrency speaking peer-to-peer from a borrowed
+      # machine. It ran here on 2026-11-30 while packaging v0.1.16, on a
+      # Windows runner and a macOS runner, and GitHub suspended
+      # wamcoin-core within the hour: the repository, the draft release and
+      # every link to it went 404.
+      #
+      # No hash was computed. --check hashes nothing and --solo was removed
+      # from this file on 2026-10-29, after a miner cost the FIRST account
+      # on 2026-09-24. Two suspensions, one cause, and only the second one
+      # taught the right lesson: the rule is not "do not mine on their
+      # machines", it is NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN --
+      # no miner, no node, no peer-to-peer, no chain.
+      #
+      # So the gate moved to hardware this project owns, the way --solo did
+      # in October, and it is now refused three ways: this step is gone, the
+      # script refuses to start under CI, and
+      # scripts/test/test_ci_never_reaches_the_network.py reads these
+      # workflows in the sweep and fails the build if anything reachable
+      # from them can open a socket to the network again.
+      #
+      # What this job still proves is what a runner may prove: that the
+      # binaries unpack, that the miner verifies its own RandomX, what
+      # Defender says about them, and that the miner builds a block this
+      # platform's own node accepts -- all of it on regtest, in a temporary
+      # directory, connected to nothing.
 
   # -------------------------------------------------------------------------
   macos:
@@ -524,27 +560,29 @@ jobs:
           set -euo pipefail
           brew install automake libtool boost pkg-config libevent cmake sqlite || true
 
-          # openssl@3, FOR THE MINER'S TLS, AND WHY IT NEEDS A PATH.
+          # THE MINER'S TLS DOES NOT COME FROM HOMEBREW, AND THAT IS THE FIX.
           #
           # Every macOS miner this project published was built without TLS.
-          # Not by decision: Homebrew's openssl@3 is keg-only, so it is not on
-          # clang's default include or library path, miner/build.sh probed for
-          # the headers, found none, and said so in a log nobody read. The
-          # v0.1.15 run of 2026-11-21 printed it plainly:
+          # Homebrew's openssl@3 is keg-only, so it is not on clang's default
+          # paths, miner/build.sh probed for the headers, found none, and said
+          # so in a log nobody read. The answer on 2026-11-21 was to point
+          # PKG_CONFIG_PATH at the keg, and it left a worse thing standing:
+          # the release would carry whatever OpenSSL this runner had that
+          # morning, while Linux carried Ubuntu's and Windows carried none.
           #
-          #     !!  this binary was built without TLS, so the verification
-          #         cases were not checked at all.
+          # scripts/build_macos.sh now builds the pinned OpenSSL from
+          # scripts/build_openssl.sh -- the same tarball, the same hash and
+          # the same options as the other two platforms -- and passes it as
+          # OPENSSL_PREFIX, which overrides every probe. So nothing here needs
+          # to arrange for the miner to find a library, and PKG_CONFIG_PATH is
+          # deliberately NOT exported: a Homebrew OpenSSL silently winning
+          # over the pinned one is exactly the class of fault this release
+          # exists to close.
           #
           # macOS is the platform this project owns no hardware for, so a
           # runner is the only place its wallet and its miner are ever
-          # exercised. A feature that is silently absent here is silently
-          # absent in the release.
-          brew install openssl@3 || true
-          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
-              >> "$GITHUB_ENV"
+          # exercised. A feature silently absent here is absent in the release.
           echo "arch: $(uname -m)"
-          pkg-config --modversion openssl 2>/dev/null \
-              || echo "::warning::pkg-config cannot see openssl yet; set in GITHUB_ENV for later steps"
 
       - name: Fetch and patch Bitcoin Core
         run: bash scripts/fetch-upstream.sh
@@ -598,6 +636,33 @@ jobs:
             echo "listen=0"
           } > "$D/wam.conf"
 
+          # WHY THIS IS ALLOWED TO START, WHEN SO LITTLE ELSE IS
+          #
+          # On 2026-12-09 this block was deleted, on the belief that any node
+          # on a hosted runner was what cost this project its accounts. It was
+          # restored the same day after reading what GitHub actually forbids
+          # rather than what we remembered. The Terms for Additional Products
+          # and Features say Actions may not be used for cryptomining, for
+          # activity placing a burden on their servers disproportionate to its
+          # benefit, or -- on hosted runners -- for
+          #
+          #     any other activity unrelated to the production, testing,
+          #     deployment, or publication of the software project associated
+          #     with the repository where GitHub Actions are used.
+          #
+          # Testing is named. A regtest node in a temp directory with
+          # listen=0, started to find out whether the wallet we just built
+          # opens, is the testing of this repository's own software, which is
+          # the thing hosted runners are for.
+          #
+          # The three accounts were lost to the three things that clause
+          # forbids, one each: mining; rebuilding the same job over and over
+          # until it went green; and a node that synced the live test network
+          # from genesis, which is running our network rather than testing our
+          # binary. THAT is the line, and it is the one to hold:
+          #
+          #     does this process TEST OUR FILE, or RUN OUR NETWORK?
+          #
           # Its own output is kept, not just the node's log. When this failed
           # on 2026-09-27 the only thing that reached anyone without a GitHub
           # token was the sentence "the wallet did not finish starting" --
@@ -717,6 +782,16 @@ jobs:
           ls -l bin/wam-miner
           ./bin/wam-miner --self-test --no-colour
 
+      # AND THAT IT SPEAKS TLS -- ON THE PACKAGED, STRIPPED COPY.
+      #
+      # Every macOS miner this project ever published was built without TLS,
+      # and the only way anyone could tell was that the archive was 484 KB
+      # instead of 5.54 MB. That is a measurement that happens to work, not a
+      # record. The identical check runs on the Linux and Windows binaries,
+      # so the three platforms answer one question instead of three.
+      - name: The macOS miner speaks TLS, and this machine can verify a pool
+        run: bash scripts/check_miner_tls.sh bin/wam-miner
+
       # --check, which hashes NOTHING, and never --solo. See the Windows job
       # for what mining on a hosted runner cost this project on 2026-09-24.
       - name: The miner builds a block macOS' own node accepts
@@ -728,14 +803,11 @@ jobs:
         if: failure()
         run: bash scripts/ci_annotate_failure.sh check.log "the macOS miner building a valid block"
 
-      - name: Sync the test chain from genesis, on macOS
-        run: |
-          set -o pipefail
-          SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin 2>&1 | tee gate.log
-
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh gate.log "the macOS binary agreeing with the chain"
+      # The chain gate stood here too, and was removed on 2026-12-03 for the
+      # reason written out in the Windows job: a node connected to WAM's own
+      # seeds from a hosted runner suspended this project's second GitHub
+      # account on 2026-11-30, with no mining anywhere in it. It runs on
+      # hardware this project owns now.
 
       - uses: actions/upload-artifact@v7
         with:
@@ -754,6 +826,7 @@ jobs:
             build/make-macos.log
             build/tests-macos.log
             build/make-miner-macos.log
+            build/make-openssl-macos.log
           retention-days: 14
           if-no-files-found: ignore
           # make-miner-macos.log was not on this list, and the one question

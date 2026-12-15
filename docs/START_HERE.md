@@ -138,16 +138,17 @@ The rest of this page is the terminal. Everything in it still applies.
 ### Download it
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.16/wam-coin-v0.1.16-x86_64-linux-gnu.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.17/wam-coin-v0.1.17-x86_64-linux-gnu.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
 ```
 
 ### Check that it is really our file
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS.asc
-curl -LO https://wamcoin.org/verify_release.sh
-curl -LO https://wamcoin.org/SIGNING-KEY.asc
+curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+# the checker and the key come from the repository, not from the host they check
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .
 ```
 
@@ -158,8 +159,8 @@ it is the only thing standing between you and a file somebody else swapped in.
 ### Unpack and run
 
 ```bash
-tar -xzf wam-coin-v0.1.16-x86_64-linux-gnu.tar.gz
-cd wam-coin-v0.1.16/bin
+tar -xzf wam-coin-v0.1.17-x86_64-linux-gnu.tar.gz
+cd wam-coin-v0.1.17/bin
 ./wamd -printtoconsole
 ```
 
@@ -406,14 +407,14 @@ end.
 
 | archive | what is in it |
 |---|---|
-| `wam-coin-v0.1.16-…` | `wamd`, `wam-cli` — the node |
-| `wam-miner-v0.1.16-…` | `wam-miner` — the miner, and nothing else |
+| `wam-coin-v0.1.17-…` | `wamd`, `wam-cli` — the node |
+| `wam-miner-v0.1.17-…` | `wam-miner` — the miner, and nothing else |
 | `wam-qt-v0.1.11-…` | `wam-qt` — the wallet, with a window |
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.16/wam-miner-v0.1.16-x86_64-linux-gnu.tar.gz
-tar -xzf wam-miner-v0.1.16-x86_64-linux-gnu.tar.gz
-cd wam-miner-v0.1.16
+curl -LO https://wamcoin.org/downloads/v0.1.17/wam-miner-v0.1.17-x86_64-linux-gnu.tar.gz
+tar -xzf wam-miner-v0.1.17-x86_64-linux-gnu.tar.gz
+cd wam-miner-v0.1.17
 chmod +x wam-miner
 ```
 
@@ -428,7 +429,7 @@ The address comes from step 4, and `wam-cli` lives in the *node* folder, not
 this one — so run the two from their own directories.
 
 ```bash
-./wam-miner -o stratum+tcp://pool.wamcoin.org:3333 -u YOUR_ADDRESS.rig1 -t 4
+./wam-miner -o stratum+ssl://pool.wamcoin.org:3336 -u YOUR_ADDRESS.rig1 -t 4
 ```
 
 Replace `YOUR_ADDRESS` with the address from step 4. Keep the `.rig1` — it is

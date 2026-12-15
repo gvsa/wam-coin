@@ -198,6 +198,31 @@ want_static="${WAM_MINER_TLS_STATIC:-0}"
 OSSL_CFLAGS="$(pkg-config --cflags openssl 2>/dev/null || true)"
 OSSL_LIBDIR="$(pkg-config --variable=libdir openssl 2>/dev/null || true)"
 
+# AN EXPLICIT PREFIX IS A DECISION, AND IT BEATS EVERY PROBE.
+#
+# scripts/build_openssl.sh builds one pinned OpenSSL, static and no-asm, and
+# prints its prefix. Every published binary is linked against that and against
+# nothing else -- which is what makes the three platforms carry the SAME TLS
+# rather than whatever each build machine happened to have installed. That
+# difference is the whole reason no published miner has ever spoken TLS: the
+# Linux runner had OpenSSL with AVX-512 in it, the Windows toolchain had none
+# at all, and the Mac had one keg-only and invisible to the probe.
+#
+# It is checked rather than trusted: a prefix that was asked for and is not
+# there is a failure, not a quiet fall back to the machine's own OpenSSL.
+# Falling back is exactly how a release binary ends up linked to a library
+# nobody chose.
+if [ -n "${OPENSSL_PREFIX:-}" ]; then
+    [ -f "$OPENSSL_PREFIX/include/openssl/ssl.h" ] \
+        || fail "OPENSSL_PREFIX=$OPENSSL_PREFIX has no include/openssl/ssl.h.
+     Build it first:  bash scripts/build_openssl.sh --target <platform>"
+    [ -f "$OPENSSL_PREFIX/lib/libssl.a" ] && [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] \
+        || fail "OPENSSL_PREFIX=$OPENSSL_PREFIX has no lib/libssl.a and lib/libcrypto.a.
+     Build it first:  bash scripts/build_openssl.sh --target <platform>"
+    OSSL_CFLAGS="-I$OPENSSL_PREFIX/include"
+    OSSL_LIBDIR="$OPENSSL_PREFIX/lib"
+fi
+
 if [ "$want_tls" != "0" ]; then
     tls_probe="$(mktemp -t wamtlsXXXXXX.cpp 2>/dev/null || echo /tmp/wamtls.cpp)"
     {
@@ -208,15 +233,31 @@ if [ "$want_tls" != "0" ]; then
     tls_bin="${tls_probe%.cpp}.bin"
 
     if [ "$want_static" = "1" ]; then
-        CANDS="-l:libssl.a -l:libcrypto.a -lpthread -ldl
--l:libssl.a -l:libcrypto.a -lpthread -ldl -lz
--l:libssl.a -l:libcrypto.a -lpthread"
+        # THE ARCHIVES WE NAMED COME FIRST.
+        #
+        # `-l:libssl.a` is whatever the linker finds on its own search path,
+        # which on a build machine is the distribution's. When a prefix was
+        # named, its archives are tried BEFORE that -- otherwise a release
+        # could link the system's OpenSSL while the log says it used ours,
+        # and the two differ in the one way that matters here: AVX-512.
+        #
+        # The -lcrypt32 forms are Windows. OpenSSL on mingw does not link
+        # without crypt32 and ws2_32, and miner/src/tls.h reads the Windows
+        # certificate store through crypt32 as well -- there is no
+        # /etc/ssl/certs on Windows for the Unix candidates to find.
+        CANDS=""
         if [ -n "$OSSL_LIBDIR" ] && [ -f "$OSSL_LIBDIR/libssl.a" ]; then
-            CANDS="$CANDS
-$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lpthread -ldl
+            CANDS="$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lpthread -ldl
 $OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lpthread
-$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lpthread -lz"
+$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lpthread -lz
+$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lcrypt32 -lws2_32 -lbcrypt
+$OSSL_LIBDIR/libssl.a $OSSL_LIBDIR/libcrypto.a -lcrypt32 -lws2_32"
         fi
+        CANDS="$CANDS
+-l:libssl.a -l:libcrypto.a -lpthread -ldl
+-l:libssl.a -l:libcrypto.a -lpthread -ldl -lz
+-l:libssl.a -l:libcrypto.a -lpthread
+-l:libssl.a -l:libcrypto.a -lcrypt32 -lws2_32 -lbcrypt"
     else
         CANDS="-lssl -lcrypto"
     fi

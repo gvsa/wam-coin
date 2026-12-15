@@ -45,7 +45,7 @@ GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m
 # $0 is whatever the caller typed, and the caller is not standing in the repo:
 # the command published in the announcement is
 #
-#     git clone https://github.com/wamcoin-Project/wam-coin
+#     git clone https://github.com/wam-coin/wamcore
 #     bash wam-coin/scripts/verify_release.sh ~/Downloads
 #
 # so $0 is the relative path `wam-coin/scripts/verify_release.sh`. Resolving it
@@ -97,7 +97,7 @@ if [ ! -f SHA256SUMS ]; then
     bad "SHA256SUMS is not in $(pwd) -- nothing has been downloaded yet"
     V="$(sed -n 's/^WAM_CLIENT_VERSION *= *"\([0-9.]*\)".*/\1/p' \
          "${SELF_DIR:-.}/patch_upstream.py" 2>/dev/null | head -1)"
-    B="https://github.com/wamcoin-Project/wam-coin/releases"
+    B="https://github.com/wam-coin/wamcore/releases"
     say ""
     say "Fetch the release into this directory first:"
     say ""
@@ -308,6 +308,8 @@ echo
 echo "  What that does and does not tell you:"
 echo "    it does    -- these bytes are the bytes the holder of that key signed"
 echo "    it does not -- say the key belongs to anyone you should trust."
-echo "                   Check the fingerprint at wamcoin.org/security/, over"
-echo "                   HTTPS. Do not take it from an email or a forum post."
+echo "                   Check the fingerprint in two places that are not the"
+echo "                   same host: wamcoin.org/security/ and SECURITY.md in"
+echo "                   the repository. Do not take it from an email or a"
+echo "                   forum post."
 echo

@@ -1,0 +1,28 @@
+HOLD -- DO NOT PUBLISH.
+Decided 4 December 2026. Nothing goes to the channels that the community
+cannot use from end to end. A library merge on its own is not something
+anybody can use: the chain is NBitcoin -> NBXplorer -> BTCPay Server, and it
+is blocked at step two by a published package -- posts/listings/README.md has
+the pins and the dates. These texts go out when a person can actually use WAM
+through them, as one announcement, or they do not go out at all.
+=================================================
+
+X -- 265 of 280. X counts every link as 23 characters whatever its length, so
+the five homes cost 115 and the words live in what is left. Do not type
+https:// -- X links a bare domain itself and the scheme costs characters for
+nothing.
+
+The NBitcoin pull request is deliberately NOT linked: a sixth link costs 23
+more characters than this sentence can spare, and the three homes and both
+domains are not optional.
+=================================================
+
+WAM is in NBitcoin — the C# library BTCPay Server and the .NET wallets build on. Merged by its maintainer, unchanged.
+
+Not a listing. A library.
+
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.org
+wamcoin.net

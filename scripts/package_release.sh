@@ -174,62 +174,93 @@ ok "librandomx.a  ARCH=x86-64, not native"
 # ---------------------------------------------------------------------------
 step "3. the miner, rebuilt for the baseline"
 
-# WAM_MINER_TLS=0, AND THE REASON IS TWO GATES THAT BOTH TOLD THE TRUTH.
+# THIS IS WHERE TLS LEFT THE PUBLISHED BINARY, AND WHERE IT COMES BACK.
 #
-# TLS arrived in the miner in v0.1.15. Left to itself, miner/build.sh finds
-# the runner's OpenSSL headers and links -lssl -lcrypto -- right for a person
-# building on their own machine, wrong for a published binary. The gate below
-# said so on 2026-11-21, on the first release that could reach it:
+# TLS arrived in the miner's SOURCE in v0.1.15 and reached no published
+# binary at all. Two gates refused it, and both of them were right.
+#
+# The first: left to itself, miner/build.sh finds the runner's OpenSSL
+# headers and links -lssl -lcrypto -- correct for a person building on their
+# own machine, wrong for a published one.
 #
 #     FAIL  wam-miner    asks for: libcrypto.so.3 libssl.so.3
 #
-# Linking it statically answered that -- 5.54 MB instead of 507 KB, no libssl
-# in ldd, still PIE, self-test green -- and was refused by the OTHER gate:
+# Linking Ubuntu's archives statically answered that and was refused by the
+# second gate:
 #
 #     wam-miner    922 above    WILL CRASH on a CPU without AVX-512
 #                  kmovb %k1,%r14d
 #
-# Ubuntu's libcrypto.a carries AVX-512 assembly behind OpenSSL's own CPUID
-# dispatch, so the binary does NOT crash: measured with every capability
-# masked off (OPENSSL_ia32cap=":0", which is what a 2012 laptop presents to
-# that dispatch), the miner completed TLS handshakes and connected. So the
-# verdict is a false positive -- but check_isa_baseline.sh reads instructions
-# in the file and cannot see a jump that asks the CPU first, and that is
-# precisely why it is trusted. It is not being taught an exception under
-# release pressure.
+# Ubuntu's libcrypto.a carries AVX-512 behind OpenSSL's own CPUID dispatch,
+# so the binary would not actually have crashed -- measured with every
+# capability masked off. But check_isa_baseline.sh reads instructions in the
+# file and cannot see a jump that asks the CPU first, which is exactly why it
+# is trusted, and it was not taught an exception under release pressure.
 #
-# The honest answer for a PUBLISHED binary is the one Windows already gives,
-# so Linux now gives it too, deliberately rather than by accident of what the
-# runner had installed: no TLS in the archive, stratum+ssl:// refused with the
-# stunnel recipe rather than downgraded. Nothing is lost that was ever
-# promised to work: TLS is in the source and one `bash miner/build.sh` away
-# for anyone with libssl-dev.
+# So this file set WAM_MINER_TLS=0 and said what it would take to do it
+# properly: "an OpenSSL built from pinned, signature-verified source with
+# no-asm, which has no AVX-512 to find."
 #
-# What it would take to publish it, when it is done properly rather than
-# quickly: an OpenSSL built from pinned, signature-verified source with
-# no-asm, which has no AVX-512 to find. That is a new upstream to establish
-# trust in, and a release is the wrong place to do that.
+# That is scripts/build_openssl.sh, and it is what runs now. One pinned
+# tarball, hash-checked before it is unpacked, built static and no-asm for
+# all three platforms from the same source. Measured on 2026-12-04:
+#
+#     check_isa_baseline.sh    0 above, "runs on any x86-64"
+#     ldd                      no libssl, no libcrypto, base system only
+#     tls_test                 5 passed, self-signed and wrong-name refused
+#
+# Both gates pass on the truth rather than on an exception, and the Windows
+# and macOS builds link the same library from the same tarball -- which is
+# the whole point. A platform that silently shipped without TLS is how this
+# started.
+OSSL_PREFIX="$(BUILD_DIR="$WORK" JOBS="$JOBS" \
+    bash "$REPO/scripts/build_openssl.sh" --target linux \
+    2> /tmp/wam_openssl_release.log | tail -1)"
+[ -n "$OSSL_PREFIX" ] && [ -f "$OSSL_PREFIX/lib/libssl.a" ] \
+    || { tail -25 /tmp/wam_openssl_release.log
+         fail "the pinned OpenSSL did not build -- see /tmp/wam_openssl_release.log"; }
+ok "OpenSSL       $(basename "$OSSL_PREFIX"), static, no-asm"
+
 MINER_OUT="$WORK/wam-miner"
 RANDOMX_INCLUDE="$RX_SRC/src" \
 RANDOMX_LIB="$RX_BUILD/librandomx.a" \
 CXXFLAGS="$PORTABLE_FLAGS" \
-WAM_MINER_TLS=0 \
+OPENSSL_PREFIX="$OSSL_PREFIX" \
+WAM_MINER_TLS=1 \
+WAM_MINER_TLS_STATIC=1 \
 OUT="$MINER_OUT" \
     bash "$REPO/miner/build.sh" > /tmp/wam_miner_release.log 2>&1 \
     || { tail -25 /tmp/wam_miner_release.log; fail "the portable miner build failed"; }
 ok "wam-miner     built with $PORTABLE_FLAGS"
 
-# Asserted, not assumed. If a future edit drops the flag the binary links the
-# builder's OpenSSL again and both gates below fire again, three steps later
-# and thirty minutes in.
-grep -q "disabled by WAM_MINER_TLS=0" /tmp/wam_miner_release.log \
+# ASSERTED, NOT ASSUMED, AND NOW IN THE OPPOSITE DIRECTION.
+#
+# This check used to prove TLS was ABSENT. It proves it is present and static,
+# because the failure this release exists to end is a platform shipping
+# without it while every page says the miner speaks it. A build that quietly
+# fell back to no-TLS must stop the packaging here, not be discovered by
+# somebody measuring an archive a fortnight later.
+grep -q "OpenSSL linked statically" /tmp/wam_miner_release.log \
     || { tail -25 /tmp/wam_miner_release.log
-         fail "the release miner was built with TLS; it would carry or ask for OpenSSL"; }
-ok "TLS           out of the published binary, by decision"
+         fail "the release miner did not link OpenSSL statically. It would ship
+     without TLS, or asking a downloader for a library it does not carry."; }
+ok "TLS           in the published binary, statically linked"
 
 "$MINER_OUT" --self-test --no-colour > /tmp/wam_miner_selftest.log 2>&1 \
     || { tail -20 /tmp/wam_miner_selftest.log; fail "the release miner fails its own self-test"; }
 ok "self-test     passed on the release binary"
+
+# AND THE SAME QUESTION THE OTHER TWO PLATFORMS ARE ASKED.
+#
+# The grep above proves the BUILD LOG said OpenSSL was linked statically.
+# This asks the BINARY, in the words it uses about itself, and it is the
+# identical check the Windows and macOS runners make on theirs. Three
+# platforms answering one question is the thing that was missing when all
+# three shipped without TLS for different reasons and nothing compared them.
+bash "$REPO/scripts/check_miner_tls.sh" "$MINER_OUT" > /tmp/wam_miner_tls.log 2>&1 \
+    || { cat /tmp/wam_miner_tls.log
+         fail "the release miner does not speak TLS, or found no trust store"; }
+ok "TLS           proven on the binary, not inferred from its size"
 
 # ---------------------------------------------------------------------------
 step "4. assembling"
@@ -382,8 +413,8 @@ run both against one data directory at the same time.
 Nothing else is needed. If you already run wamd, stop it first.
 
 Verify what you downloaded before running it:
-  curl -LO https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main/scripts/verify_release.sh
-  curl -LO https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main/SIGNING-KEY.asc
+  curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+  curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
   bash verify_release.sh .
 
 That one command does three things these two did not. It compares the
@@ -405,8 +436,8 @@ RUN A NODE IN FOUR COMMANDS
 
   1.  Check what you downloaded is what we built, and that we signed it:
 
-          curl -LO https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main/scripts/verify_release.sh
-          curl -LO https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main/SIGNING-KEY.asc
+          curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+          curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
           bash verify_release.sh .
 
       This file used to print `sha256sum --ignore-missing -c SHA256SUMS`

@@ -73,14 +73,22 @@ imagining it:
 ```
 node -e "
 const A = require('./bots/announce.js');
+const { releaseBody } = require('./bots/lib/release_body.js');
 const { toDiscord } = require('./bots/lib/markup.js');
 const txt = require('fs').readFileSync('posts/v0.1.10/TAG_MESSAGE.txt','utf8');
-const body = txt.split('-'.repeat(78))[1].replace(/^\n+/, '');
 console.log(toDiscord(A.releaseMessage({ tag:'v0.1.10', name:'WAM Coin v0.1.10',
   url:'https://wamcoin.org/downloads/',
-  body, prerelease:true })));
+  body: releaseBody(txt), prerelease:true })));
 "
 ```
+
+This command used to build the body itself, with `txt.split('-'.repeat(78))[1]`
+— the slice *between* the first two rules of dashes, which is neither what the
+workflow publishes nor what the bot receives. It was one of five places that
+each had their own opinion of what a release note is, and the render that was
+meant to catch a wrong announcement was itself rendering a body nothing sends.
+`bots/lib/release_body.js` is the only definition now; this calls it, so does
+`release.yml`, and so do both checks.
 
 Until v0.1.10 the bot cut the notes at line twelve wherever that fell, and
 every release this project published was announced mid-sentence — twice
@@ -279,10 +287,11 @@ Then check it as a stranger would — clean directory, empty keyring, nothing
 but what the announcement says to fetch:
 
 ```
-curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS.asc
-curl -LO https://wamcoin.org/verify_release.sh
-curl -LO https://wamcoin.org/SIGNING-KEY.asc
+curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+# the checker and the key come from the repository, not from the host they check
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .
 ```
 

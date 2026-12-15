@@ -454,8 +454,8 @@ Because the phrase is inside the coinbase, it is inside the merkle root, and the
 inside the genesis hash. It is unforgeable proof that the chain was not created before the
 phrase existed.
 
-The outputs pay 2,000,000 WAM to the founder address across the five vesting tranches
-described in §3.5 — one liquid, four time-locked.
+The outputs pay 2,000,000 WAM to the founder address as the five vesting tranches described
+in §3.5 — five time-locked, nothing liquid, the earliest spendable on 2027-09-15.
 
 **One consensus change is required for this to work.** Stock Bitcoin Core never adds the
 genesis coinbase to the UTXO set — this is why Satoshi's original 50 BTC are unspendable.
@@ -519,10 +519,13 @@ before their dates, and that is enforced by script rather than promised. But the
 fee accrues unlocked from block 1, and nothing prevents borrowing against locked coins
 off-chain, or selling a claim on them. Vesting is a real constraint, not a complete one.
 
-**The treasury address is a single point of failure.** If its private key is lost, the
-premine and all future fee income are permanently unspendable — and the time-locked
-tranches would be lost with it. If it is stolen, they are gone. Multi-signature custody is
-strongly advisable before any significant value accrues.
+**Two keys, and each one is a single point of failure.** The reserve is at the founder
+address and the fee income at the treasury address; they are different keys, and losing one
+does not reach what the other holds. If the treasury key is lost, every future fee payment
+is unspendable. If the founder key is lost, the reserve is — including the time-locked
+tranches, which cannot be moved to a new key before their dates even by the person who owns
+them. If either is stolen, what it holds is gone. Multi-signature custody is strongly
+advisable for both before any significant value accrues.
 
 **Inherited risk.** WAM is a fork of Bitcoin Core v28. It inherits that codebase's security
 properties and any vulnerabilities discovered in it. Upstream security releases must be

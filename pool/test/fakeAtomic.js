@@ -33,8 +33,8 @@
 // ===========================================================================
 
 const { CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
-        RECORD_BLOCK_NAME, CREDIT_MATURED_NAME, CREDIT_SHARE_NAME,
-        COMMIT_PAYMENT_NAME } = require('../lib/atomic');
+        REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
+        CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME } = require('../lib/atomic');
 
 /**
  * Give a double the real commands, over the maps it already uses.
@@ -87,6 +87,18 @@ function attachAtomic(fake, hash, list, store) {
             if (at === -1) return 0;
             src.splice(at, 1);
             list(listKey).unshift(evidence);
+            return 1;
+        };
+
+    // The write-back, with the question and the write in the same breath.
+    // A block whose field has gone -- claimed by another sweep -- gets 0 and
+    // nothing is written, which is the property the whole script exists for.
+    // Modelled here rather than as a plain hset so that a test which lets two
+    // sweeps interleave cannot pass on a double that would always write.
+    fake[REWRITE_IF_PENDING_NAME] =
+        async (pendingKey, field, record) => {
+            if (!hash(pendingKey).has(field)) return 0;
+            hash(pendingKey).set(field, record);
             return 1;
         };
 
@@ -308,7 +320,7 @@ function attachSet(fake, strings, before) {
 function attachUnsupported(fake, why, which) {
     for (const name of which ||
          [CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
-          RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
+          REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
           CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME]) {
         fake[name] = async () => {
             throw new Error(
@@ -324,6 +336,6 @@ function attachUnsupported(fake, why, which) {
 module.exports = {
     attachAtomic, attachSet, attachUnsupported,
     CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
-    RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
+    REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
     CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME
 };

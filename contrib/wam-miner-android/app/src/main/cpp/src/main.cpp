@@ -52,6 +52,7 @@
 #include "solo.h"
 #include "stratum.h"
 #include "util.h"
+#include "webui.h"
 
 namespace wam {
 
@@ -84,6 +85,14 @@ const char* C(const char* code) { return g_colour ? code : ""; }
 
 std::mutex g_printMutex;
 
+// The last few lines, kept so that --ui can show them. A person who opened a
+// page rather than a terminal still has to be able to see the pool refuse an
+// address, and that sentence is only ever printed. Bounded and overwritten:
+// this is a tail, not a log file, and the terminal already has the whole of
+// it. Guarded by g_printMutex, which every writer already holds.
+constexpr size_t kLogTail = 40;
+std::deque<std::string> g_logTail;
+
 void LogLine(const char* colour, const char* tag, const std::string& msg)
 {
     const std::time_t now = std::time(nullptr);
@@ -97,6 +106,16 @@ void LogLine(const char* colour, const char* tag, const std::string& msg)
     std::printf("%s%s%s %s%-8s%s %s\n",
                 CLR_DIM, stamp, CLR_RESET, colour, tag, CLR_RESET, msg.c_str());
     std::fflush(stdout);
+
+    g_logTail.push_back(std::string(stamp) + "  " + msg);
+    while (g_logTail.size() > kLogTail) g_logTail.pop_front();
+}
+
+/** A copy of the tail, for the page. */
+std::vector<std::string> LogTail()
+{
+    std::lock_guard<std::mutex> lock(g_printMutex);
+    return std::vector<std::string>(g_logTail.begin(), g_logTail.end());
 }
 
 void Info(const std::string& m)  { LogLine(CLR_CYAN,   "miner",  m); }
@@ -776,6 +795,40 @@ bool SelfTest()
              SubmitOutcome::Refused);
     }
 
+    // CAN THIS MACHINE VERIFY ANYBODY?
+    //
+    // The half of TLS that depends on the machine rather than on this code.
+    // Measured on 2026-12-04: of the three published v0.1.16 miners, none
+    // carried TLS at all, each for a different reason, and nothing in the
+    // build or the tests said so -- the answer had to be inferred from the
+    // SIZE of an archive. So the binary now answers it about itself.
+    //
+    // On Windows it is the only exercise the certificate-store path gets:
+    // there is no /etc/ssl for OpenSSL to find, the anchors come out of the
+    // system store through crypt32, and a miner that loaded none of them
+    // would verify nothing while reporting a connection as encrypted.
+    //
+    // Nothing is connected to and nothing is sent. It costs a millisecond,
+    // and it answers before somebody's first pool connection does.
+    std::printf("\n%sTLS%s\n", CLR_BOLD, CLR_RESET);
+    {
+        if (!wam::Transport::Available()) {
+            std::printf("  %s..%s    built without TLS -- stratum+ssl:// is "
+                        "refused, not downgraded\n", CLR_YELLOW, CLR_RESET);
+        } else {
+            std::string why;
+            if (wam::Transport::TrustStoreUsable(why)) {
+                std::printf("  %sok%s    %s\n", CLR_GREEN, CLR_RESET,
+                            wam::Transport::Describe().c_str());
+                std::printf("  %sok%s    this machine has a certificate store "
+                            "to verify a pool against\n", CLR_GREEN, CLR_RESET);
+            } else {
+                std::printf("  %sFAIL%s  %s\n", CLR_RED, CLR_RESET, why.c_str());
+                ok = false;
+            }
+        }
+    }
+
     std::printf("\n%s\n", ok ? "All self-tests passed." : "SELF-TEST FAILED.");
     return ok;
 }
@@ -873,6 +926,21 @@ struct Options {
     bool        selfTest = false;
     bool        help = false;
 
+    // ---- the window, which is a page on this machine ---------------------
+    //
+    // --ui serves miner/src/webui.h on 127.0.0.1 and nowhere else. With no
+    // address on the command line it waits there with nothing running until
+    // somebody fills the form in and presses the button, which is what a
+    // person who double-clicked an icon expects; with an address it starts
+    // mining at once and the page is a window onto a run already going.
+    bool        ui = false;
+    uint16_t    uiPort = 8088;
+    // Shown on the page and appended to the stratum user as address.worker,
+    // which is the convention every pool this miner has met uses. Kept apart
+    // from `user` so the page can show the two fields it asked for rather
+    // than one field with a dot in it.
+    std::string workerName;
+
     // ---- mining alone, against your own node ----------------------------
     bool        solo = false;
     bool        check = false;   // build one block, ask the node, exit
@@ -918,6 +986,11 @@ void PrintHelp()
 "                            followed by .<worker> to label this machine\n"
 "    -p, --pass <password>   pool password (most pools ignore it; default 'x')\n"
 "    -t, --threads <n>       mining threads (default: every core but one)\n"
+"    --ui[=port]             open the miner's page on 127.0.0.1:8088 and set\n"
+"                            everything there instead of on this line. With no\n"
+"                            -o and no -u it waits until you press the button.\n"
+"                            Loopback only; for a rig elsewhere, forward it:\n"
+"                            ssh -N -L 8088:127.0.0.1:8088 you@rig\n"
 "        --light             use the 256 MiB cache instead of the 2 GiB\n"
 "                            dataset. Roughly four times slower; for machines\n"
 "                            with under 4 GiB of RAM.\n"
@@ -1115,6 +1188,22 @@ bool ParseOptions(int argc, char** argv, Options& opt, std::string& err)
             opt.threads = std::atoi(v);
             if (opt.threads < 1) { err = "--threads must be at least 1"; return false; }
         }
+        // --ui, or --ui=PORT. The port is optional because almost nobody
+        // wants to choose one, and attached with '=' rather than taken as the
+        // next argument so that `--ui -o pool:3333` does not silently eat the
+        // flag after it and then fail on a port that is not a number.
+        else if (a == "--ui" || a.rfind("--ui=", 0) == 0) {
+            opt.ui = true;
+            if (a.size() > 5) {
+                const long p = std::strtol(a.c_str() + 5, nullptr, 10);
+                if (p < 1 || p > 65535) {
+                    err = "--ui wants a port between 1 and 65535, or nothing at "
+                          "all for " + std::to_string(opt.uiPort);
+                    return false;
+                }
+                opt.uiPort = uint16_t(p);
+            }
+        }
         else {
             err = "unknown option '" + a + "' (try --help)";
             return false;
@@ -1142,8 +1231,16 @@ bool ParseOptions(int argc, char** argv, Options& opt, std::string& err)
 
 std::atomic<bool>* g_running = nullptr;
 
+// Ctrl-C has to mean two different things once --ui exists. It still stops
+// the session, as it always did -- but under --ui so does the page's Stop
+// button, and after that the process stays up serving the page. The two are
+// indistinguishable from inside the session: both end with running false. So
+// the signal sets this as well, and only this means leave the program.
+std::atomic<bool> g_quit{false};
+
 void OnSignal(int)
 {
+    g_quit.store(true);
     if (g_running) g_running->store(false);
 }
 
@@ -1467,6 +1564,11 @@ int RunSolo(const Options& opt, RandomXEngine& engine, SharedState& state, int c
     return 0;
 }
 
+// Defined below Run, because a reader meets the command line before the
+// mining; declared here, because C++ reads in the other order.
+int RunSession(Options opt, int cores, std::string err, WebUi* ui);
+int RunWithUi(Options opt, int cores, std::string err);
+
 int Run(int argc, char** argv)
 {
     // Before the first line is printed, and before --no-colour is read, so
@@ -1499,11 +1601,16 @@ int Run(int argc, char** argv)
         return Benchmark(opt.threads, opt.fullMem, opt.largePages, opt.benchmarkSeconds);
     }
 
-    if (opt.user.empty()) {
+    // --ui is the one case where having no address is not an error: it is
+    // the reason the page exists. The check still happens -- in
+    // ApplyUiConfig, when the button is pressed -- and the answer goes to
+    // the page rather than to a terminal the person may not be looking at.
+    if (opt.user.empty() && !opt.ui) {
         std::fprintf(stderr,
             "error: no payout address.\n"
-            "       Pass -u <your WAM address>. Without it the pool has no way\n"
-            "       to pay you, and will refuse the connection.\n");
+            "       Pass -u <your WAM address>, or --ui to type it into the\n"
+            "       miner's own page. Without it the pool has no way to pay\n"
+            "       you, and will refuse the connection.\n");
         return 2;
     }
 
@@ -1541,7 +1648,9 @@ int Run(int argc, char** argv)
             std::fprintf(stderr,
                 "error: --rpcuser/--rpcpassword would be sent to %s in the "
                 "clear.\n"
-                "       This miner has no TLS, so the Authorization header is "
+                "       The node's RPC offers no TLS at all -- Bitcoin Core "
+                "removed it and\n"
+                "       WAM did not add it -- so the Authorization header is "
                 "base64\n"
                 "       of user:password -- readable by anyone on the path, and "
                 "it opens\n"
@@ -1583,17 +1692,52 @@ int Run(int argc, char** argv)
                  "replace the");
             Warn("  block template, and then your hashrate pays their address "
                  "while every");
-            Warn("  share still reports as accepted. The pool offers TLS on "
-                 "3336; terminate");
-            Warn("  it beside the miner (stunnel or socat) and point -o at "
-                 "127.0.0.1.");
-            Warn("  miner/README.md has the two commands. Native TLS in the "
-                 "miner is open work.");
+            Warn("  share still reports as accepted.");
+            // THE ADVICE HAS TO MATCH THE BINARY GIVING IT.
+            //
+            // This line told every miner to go and install stunnel, and
+            // ended "native TLS in the miner is open work" -- which was true
+            // of the published binaries right up to the release that carries
+            // this. A build that speaks TLS and still prints the stunnel
+            // recipe is telling somebody to work around a feature they
+            // already have.
+            if (wam::Transport::Available()) {
+                Warn("  This build speaks TLS: the pool offers it on 3336, so "
+                     "use");
+                Warn("    -o stratum+ssl://" + opt.host + ":3336");
+            } else {
+                Warn("  This build has no TLS. The pool offers it on 3336; "
+                     "terminate it");
+                Warn("  beside the miner (stunnel or socat) and point -o at "
+                     "127.0.0.1.");
+                Warn("  miner/README.md has the two commands.");
+            }
         }
     }
 
     // -----------------------------------------------------------------------
 
+    if (opt.ui) return RunWithUi(opt, cores, err);
+    return RunSession(opt, cores, err, nullptr);
+}
+
+// ===========================================================================
+//  One mining session: the engine, the workers, and the I/O loop.
+// ===========================================================================
+//
+//  Split out of Run on 9 December 2026 so that there can be more than one of
+//  them in a process. Everything above this line happens once -- the command
+//  line is read once -- and everything below it happens per run, which is
+//  what the page's Stop and Start needed: Stop is this function returning,
+//  Start is it being called again with different settings, and the page goes
+//  on being served across both because the server outlives the session.
+//
+//  opt is taken BY VALUE. The page writes into it between sessions, and
+//  --check mutates fullMem a few lines down; neither may reach back into the
+//  caller's copy, or a run started from the page would quietly inherit the
+//  last one's settings.
+int RunSession(Options opt, int cores, std::string err, WebUi* ui)
+{
     SharedState state;
     state.SetDifficulty(1.0);
     g_running = &state.running;
@@ -1628,6 +1772,63 @@ int Run(int argc, char** argv)
     Info("randomx  " + engine.Describe());
 
     StratumClient client(opt.host, opt.port, opt.user, opt.pass, opt.tls);
+
+    // ---- the page, if there is one ---------------------------------------
+    //
+    // Attached here rather than where it was opened, because only now do the
+    // numbers it reports exist. The rate is the one the stats line uses --
+    // hashes over the interval since it was last asked -- so the figure on
+    // the page and the figure in the terminal are the same measurement and
+    // cannot disagree. Asked every two seconds by the page, which is a short
+    // enough window to move when the miner does.
+    uint64_t uiLastHashes = 0;
+    int64_t  uiLastAt     = NowMs();
+    double   uiRate       = 0.0;
+    if (ui) {
+        ui->onStatus = [&] {
+            UiStatus s;
+            const int64_t  at  = NowMs();
+            const uint64_t now = state.hashes.load();
+            const double   win = (at - uiLastAt) / 1000.0;
+            if (win >= 0.5) {
+                uiRate = double(now - uiLastHashes) / win;
+                uiLastHashes = now;
+                uiLastAt = at;
+            }
+            s.running    = state.running.load();
+            s.hashrate   = s.running ? uiRate : 0.0;
+            s.accepted   = state.accepted.load();
+            s.rejected   = state.rejected.load();
+            s.connected  = state.connected.load();
+            s.tls        = opt.tls;
+            s.threads    = opt.threads;
+            s.maxThreads = cores;
+            // The stratum user is address.worker; the page asked for two
+            // fields and must get two back, or every refresh would paste the
+            // worker name onto the end of the address box.
+            s.address    = opt.workerName.empty()
+                           ? opt.user
+                           : opt.user.substr(0, opt.user.size() - opt.workerName.size() - 1);
+            s.poolUrl    = std::string(opt.tls ? "stratum+ssl://" : "stratum+tcp://")
+                           + opt.host + ":" + std::to_string(opt.port);
+            s.worker     = opt.workerName;
+            s.log        = LogTail();
+            return s;
+        };
+        // Stop is this function returning. The workers see running go false
+        // on their next check, the I/O loop leaves, and RunWithUi is waiting
+        // to serve the page again -- so the window does not close when the
+        // mining does, which is the whole difference between a page and a
+        // process that exits.
+        ui->onStop = [&] { state.running.store(false); };
+        // And no onStart while a session is running: the page's button says
+        // Stop, and a start that arrived anyway would be answered by the
+        // sentence below rather than silently starting a second miner.
+        ui->onStart = [](const UiConfig&, std::string& why) {
+            why = "this miner is already running; stop it first";
+            return false;
+        };
+    }
 
     // The pool path: a solution is a share, named by the job it belongs to.
     state.onSolution = [&client](const StratumJob& job, const Bytes&,
@@ -1695,9 +1896,14 @@ int Run(int argc, char** argv)
                     lastRefusals = client.AuthRefusals();
                     Info("the pool refused the address; retrying in "
                          + std::to_string(retryDelay / 1000) + "s");
+                    // The page is served through the wait as well. A miner
+                    // retrying a refused address is exactly when somebody
+                    // reaches for Stop, and a button that does nothing for
+                    // the next minute is a button that is pressed again.
                     for (int64_t slept = 0;
                          slept < retryDelay && state.running.load(); slept += 200) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                        if (ui) ui->Poll();
                     }
                     retryDelay = std::min<int64_t>(retryDelay * 2, 60000);
                     continue;
@@ -1709,6 +1915,7 @@ int Run(int argc, char** argv)
                 Info("retrying in " + std::to_string(retryDelay / 1000) + "s");
                 for (int64_t slept = 0; slept < retryDelay && state.running.load(); slept += 200) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                    if (ui) ui->Poll();
                 }
                 retryDelay = std::min<int64_t>(retryDelay * 2, 60000);
                 continue;
@@ -1716,6 +1923,7 @@ int Run(int argc, char** argv)
         }
 
         client.Poll();
+        if (ui) ui->Poll();
 
         if (NowMs() >= nextStats) {
             const uint64_t now = state.hashes.load();
@@ -1742,9 +1950,227 @@ int Run(int argc, char** argv)
     for (std::thread& t : workers) if (t.joinable()) t.join();
     client.Close();
 
+    // EVERY callback above captured this function's locals by reference, and
+    // the WebUi outlives this function by design -- it goes on serving the
+    // page between sessions. Leaving them attached would mean the next
+    // request read `state` and `opt` through a dangling reference: a page
+    // refresh one second after Stop, which is the single most likely thing a
+    // person does. Detached here, before any of it goes out of scope, and
+    // RunWithUi re-attaches its own before it serves again.
+    if (ui) { ui->onStatus = nullptr; ui->onStart = nullptr; ui->onStop = nullptr; }
+
     Info("accepted " + std::to_string(state.accepted.load()) +
          ", rejected " + std::to_string(state.rejected.load()) +
          ", blocks " + std::to_string(state.blocksFound.load()));
+    return 0;
+}
+
+// ===========================================================================
+//  What the page sent, checked before it becomes a mining run
+// ===========================================================================
+//
+//  Everything here arrives from a browser, so everything here is checked --
+//  and the refusal is a sentence, because the only person who will ever read
+//  it is the one who typed the thing. "invalid input" tells them nothing
+//  about which of the four fields to look at.
+//
+//  THE CONTROL-CHARACTER CHECK IS NOT COSMETIC. The address and the worker
+//  name are sent to the pool inside a JSON-RPC line, and stratum frames are
+//  newline-delimited: a value carrying \n would end the frame early and the
+//  rest would be read as a second request. stratum.h escapes what it sends,
+//  so this is the second lock on that door rather than the first, and it is
+//  here because this is where untrusted text enters the program.
+bool ApplyUiConfig(const UiConfig& c, int cores, Options& out, std::string& why)
+{
+    auto clean = [](const std::string& s) {
+        for (unsigned char ch : s) if (ch < 0x20 || ch == 0x7f) return false;
+        return true;
+    };
+
+    // ---- the address ----------------------------------------------------
+    if (c.address.empty()) {
+        why = "fill in the wallet address first: it is where this machine's "
+              "share of what the pool finds is paid";
+        return false;
+    }
+    if (!clean(c.address) || c.address.find(' ') != std::string::npos) {
+        why = "that address has a space or a stray character in it; a pasted "
+              "address sometimes brings one along";
+        return false;
+    }
+    if (c.address.size() < 26 || c.address.size() > 90) {
+        why = "that is " + std::to_string(c.address.size()) + " characters; a "
+              "WAM address is between 26 and 90. The miner does not check any "
+              "further than that -- the pool decides whether it can pay it";
+        return false;
+    }
+
+    // ---- the pool -------------------------------------------------------
+    std::string url = c.poolUrl;
+    if (url.empty()) { why = "fill in the pool address"; return false; }
+    if (!clean(url)) { why = "that pool address has a stray character in it"; return false; }
+
+    bool tls = false;
+    const size_t scheme = url.find("://");
+    if (scheme != std::string::npos) {
+        const std::string s = url.substr(0, scheme);
+        if (s == "stratum+ssl" || s == "stratum+tls" || s == "ssl") tls = true;
+        else if (s == "stratum+tcp" || s == "stratum" || s == "tcp") tls = false;
+        else {
+            why = "'" + s + "' is not a kind of pool address this miner knows. "
+                  "Use stratum+ssl:// for an encrypted connection, or "
+                  "stratum+tcp:// for one in the clear";
+            return false;
+        }
+        url = url.substr(scheme + 3);
+    }
+    while (!url.empty() && url.back() == '/') url.pop_back();
+
+    const size_t colon = url.rfind(':');
+    if (colon == std::string::npos || colon == 0 || colon + 1 >= url.size()) {
+        why = "the pool address needs a port on the end, like "
+              "pool.wamcoin.org:3334";
+        return false;
+    }
+    const std::string host = url.substr(0, colon);
+    const long port = std::strtol(url.c_str() + colon + 1, nullptr, 10);
+    if (port < 1 || port > 65535) {
+        why = "'" + url.substr(colon + 1) + "' is not a port number";
+        return false;
+    }
+    for (char ch : host) {
+        if (!std::isalnum((unsigned char)ch) && ch != '.' && ch != '-' && ch != '_') {
+            why = "'" + host + "' is not a host name or an address";
+            return false;
+        }
+    }
+
+#ifndef WAM_MINER_TLS
+    if (tls) {
+        why = "this build has no TLS, so it cannot speak stratum+ssl. Use "
+              "stratum+tcp:// and the pool's plaintext port, or run the build "
+              "that has TLS in it";
+        return false;
+    }
+#endif
+
+    // ---- the worker name, which the pool will echo back in its reports ---
+    if (!clean(c.worker)) { why = "that worker name has a stray character in it"; return false; }
+    for (char ch : c.worker) {
+        if (!std::isalnum((unsigned char)ch) && ch != '-' && ch != '_' && ch != '.') {
+            why = "a worker name can have letters, numbers, '-', '_' and '.' "
+                  "in it, and nothing else";
+            return false;
+        }
+    }
+
+    // ---- threads ---------------------------------------------------------
+    //
+    // The page offers 1..cores and will not go past either end, so a value
+    // outside that did not come from the page. Clamped rather than refused:
+    // a number is not an attack, and refusing one is a dead end for somebody
+    // driving this with curl.
+    int threads = c.threads;
+    if (threads < 1) threads = 1;
+    if (threads > cores) threads = cores;
+
+    out.user       = c.address;
+    out.workerName = c.worker;
+    if (!c.worker.empty()) out.user += "." + c.worker;
+    out.host    = host;
+    out.port    = uint16_t(port);
+    out.tls     = tls;
+    out.threads = threads;
+    out.solo    = false;
+    out.check   = false;
+    return true;
+}
+
+// ===========================================================================
+//  --ui: the page, and as many sessions as the person starts from it
+// ===========================================================================
+//
+//  The server is opened ONCE and outlives every session, which is what makes
+//  Stop mean stop rather than quit. Between sessions this function owns the
+//  callbacks; during one, RunSession owns them and detaches them on its way
+//  out. Nothing is shared between the two sets, so there is never a moment
+//  when a request could read a session that has ended.
+int RunWithUi(Options opt, int cores, std::string err)
+{
+    WebUi ui;
+    if (!ui.Start(opt.uiPort, err)) {
+        Fail(err);
+        // The commonest cause by far, and the one worth naming: a second
+        // miner is already there. Saying the port is busy is not the same
+        // as saying what is on it.
+        Info("if another wam-miner is already open, its page is the one at "
+             "http://127.0.0.1:" + std::to_string(opt.uiPort));
+        return 1;
+    }
+
+    std::signal(SIGINT,  OnSignal);
+    std::signal(SIGTERM, OnSignal);
+
+    Info("page     http://127.0.0.1:" + std::to_string(ui.Port()));
+    Info("         loopback only. For a rig elsewhere: "
+         "ssh -N -L " + std::to_string(ui.Port()) + ":127.0.0.1:" +
+         std::to_string(ui.Port()) + " you@rig");
+
+    // What the page offers before anything is mining. Filled from the
+    // command line when it was given, so --ui beside -o -u opens on a form
+    // already completed rather than an empty one.
+    const Options blank = opt;
+
+    while (!g_quit.load()) {
+        // ---- waiting, with nothing running ------------------------------
+        std::atomic<bool> waiting{true};
+        Options pending = opt;
+
+        ui.onStatus = [&] {
+            UiStatus s;
+            s.running    = false;
+            s.threads    = pending.threads > 0 ? pending.threads : cores;
+            s.maxThreads = cores;
+            s.address    = pending.user;
+            s.poolUrl    = pending.host.empty() ? std::string()
+                           : std::string(pending.tls ? "stratum+ssl://" : "stratum+tcp://")
+                             + pending.host + ":" + std::to_string(pending.port);
+            s.worker     = pending.workerName;
+            s.log        = LogTail();
+            return s;
+        };
+        ui.onStop = [] {};          // already stopped; the page may ask anyway
+        ui.onStart = [&](const UiConfig& c, std::string& why) {
+            Options want = blank;
+            if (!ApplyUiConfig(c, cores, want, why)) return false;
+            pending = want;
+            waiting.store(false);
+            return true;
+        };
+
+        while (waiting.load() && !g_quit.load()) {
+            ui.Poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        // Detached before `pending` and `waiting` go out of scope, for the
+        // same reason RunSession detaches its own.
+        ui.onStatus = nullptr; ui.onStart = nullptr; ui.onStop = nullptr;
+        if (g_quit.load()) break;
+
+        // ---- and then it mines ------------------------------------------
+        opt = pending;
+        const int rc = RunSession(opt, cores, err, &ui);
+        if (rc != 0) {
+            // A session that could not even start -- no engine, no memory --
+            // is not something pressing the button again will fix.
+            return rc;
+        }
+        if (g_quit.load()) break;
+        Info("stopped. The page is still at http://127.0.0.1:" +
+             std::to_string(ui.Port()));
+    }
+
+    ui.Close();
     return 0;
 }
 

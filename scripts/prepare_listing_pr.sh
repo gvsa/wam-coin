@@ -44,7 +44,7 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 
-OWNER="wamcoin-Project"
+OWNER="wam-coin"
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 ok()   { printf '  %sok%s     %s\n' "$GRN" "$OFF" "$*"; }
@@ -81,15 +81,33 @@ step() { printf '\n%s%s%s\n' "$BLD" "$*" "$OFF"; }
 # wamcoin-Project/coins:add-third-electrum before anything is pushed there. A
 # corrected file reaches the review by running this script again, which is the
 # whole reason it exists.
+# 2026-12-03: EVERY PULL REQUEST NUMBER IN THIS TABLE WAS 404 ON THE SAME DAY.
+#
+# All seven were opened by wamcoin-core, and GitHub hides what a suspended
+# account wrote. The account was suspended on 2026-11-30 -- a node of ours
+# syncing the chain from a hosted runner -- so every submission this project
+# has ever made to a venue stopped resolving at once, measured one by one.
+#
+# What survived is what was MERGED: the SLIP-0044 and SLIP-0173 entries are
+# in satoshilabs/slips, and the third electrum server is in GLEECBTC/coins
+# as cipig's own merge commit cd237ef. A merge is a commit in their history
+# and does not care who opened the door. An open pull request is a page the
+# author owns, and it went with him.
+#
+# So the numbers are cleared rather than kept: a column pointing at a 404 is
+# worse than an empty one, which verify_target already reads as "there is no
+# pull request yet" and continues. They fill again as each is re-opened from
+# wam-coin, and the fork column now names forks under that organisation --
+# the old ones are under the suspended org and are gone too.
 venues() {
     cat <<'V'
-slips          satoshilabs/slips                          slips                           add-wam-coin  2051
-bisq           bisq-network/bisq                          bisq                            add-wam-coin  8030
-haveno         haveno-dex/haveno                          haveno                          add-wam-coin  2528
-blockdx        blocknetdx/blockchain-configuration-files   blockchain-configuration-files  add-wam-coin  200
-basicswap      basicswap/basicswap                        basicswap                       add-wam-coin  701
-komodo         GLEECBTC/coins                             coins                           add-third-electrum  2085
-komodo-mirror  KomodoPlatform/coins                       coins                           add-wam-coin  23
+slips          satoshilabs/slips                          slips                           add-wam-coin
+bisq           bisq-network/bisq                          bisq                            add-wam-coin
+haveno         haveno-dex/haveno                          haveno                          add-wam-coin
+blockdx        blocknetdx/blockchain-configuration-files   blockchain-configuration-files  add-wam-coin
+basicswap      basicswap/basicswap                        basicswap                       add-wam-coin
+komodo         GLEECBTC/coins                             coins                           add-third-electrum
+komodo-mirror  KomodoPlatform/coins                       coins                           add-wam-coin
 V
 }
 

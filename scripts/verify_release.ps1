@@ -168,7 +168,7 @@ if (-not (Test-Path -LiteralPath $sums)) {
              Select-Object -First 1
         if ($m) { $ver = $m.Matches[0].Groups[1].Value }
     }
-    $base = "https://github.com/wamcoin-Project/wam-coin/releases"
+    $base = "https://github.com/wam-coin/wamcore/releases"
     Write-Say ""
     Write-Say "Fetch the release into this directory first:"
     Write-Say ""
@@ -393,7 +393,7 @@ try {
     } else {
         Write-Warn "SIGNING-KEY.asc is not here, so the key could not be imported"
         Write-Say "Download it beside the release:"
-        Write-Say "    curl.exe -LO https://wamcoin.org/SIGNING-KEY.asc"
+        Write-Say "    curl.exe -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc"
         Write-Host ""
         exit 2
     }
@@ -447,8 +447,10 @@ Write-Host ""
 Write-Host "  What that does and does not tell you:"
 Write-Host "    it does     -- these bytes are the bytes the holder of that key signed"
 Write-Host "    it does not -- say the key belongs to anyone you should trust."
-Write-Host "                   Check the fingerprint at wamcoin.org/security/, over"
-Write-Host "                   HTTPS. Do not take it from an email or a forum post."
+Write-Host "                   Check the fingerprint in two places that are not the"
+Write-Host "                   same host: wamcoin.org/security/ and SECURITY.md in"
+Write-Host "                   the repository. Do not take it from an email or a"
+Write-Host "                   forum post."
 Write-Host ""
 Write-Host "    $EXPECT_PRETTY"
 Write-Host ""

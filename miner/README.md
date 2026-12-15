@@ -87,21 +87,35 @@ wam-miner -o stratum+tcp://veinpool.fr:3310 -u <your WAM address>.livingroom
 
 (use port `3311` for servers: higher starting difficulty)
 
-### Plain stratum is not only unencrypted
+### Encryption, and what it is actually for
 
-**This miner has no TLS.** Every connection above is cleartext, and the risk is
-not somebody reading your shares — it is somebody **replacing the block
-template**. Then your whole hashrate mines to their address and every share
-still comes back accepted, from your miner's point of view and from yours. It
-needs a position on the path: a shared network, a hotel or café, an ISP, a
-router somebody else administers.
+Use `stratum+ssl://`:
 
-The miner says so on every start-up against a non-local pool, and
-`stratum+ssl://` is **refused** rather than quietly downgraded, because a
-cleartext socket to a TLS port is the worst of both.
+```bash
+wam-miner -o stratum+ssl://pool.wamcoin.org:3336 -u <your WAM address>
+```
 
-`pool.wamcoin.org` offers TLS on **3336**. Terminate it beside the miner and
-point the miner at the local end:
+The risk on a plaintext stratum socket is not somebody reading your shares —
+it is somebody **replacing the block template**. Then your whole hashrate
+mines to their address and every share still comes back accepted, from your
+miner's point of view and from yours. It needs a position on the path: a
+shared network, a hotel or café, an ISP, a router somebody else administers.
+
+The pool's certificate is checked against your machine's trust store and
+against the name you dialled, and the handshake fails if either is wrong. A
+connection that verified nothing is never reported as encrypted.
+
+**Every published binary carries this — Linux, Windows and macOS**, the same
+pinned OpenSSL built from verified source and linked in, so there is nothing
+to install beside it. That is new. TLS was in this miner's source from
+v0.1.15 and reached no published archive on any platform, for three different
+reasons, and the only way to tell from outside was to measure the size of the
+download.
+
+If you build the miner yourself on a machine with no OpenSSL you get a binary
+without TLS. It says so on start-up, and it **refuses** `stratum+ssl://`
+rather than quietly downgrading it, because a cleartext socket to a TLS port
+is the worst of both. Terminate TLS beside it instead:
 
 ```bash
 # one of these, then leave it running
@@ -111,15 +125,20 @@ socat TCP-LISTEN:3333,fork,bind=127.0.0.1 OPENSSL:pool.wamcoin.org:3336
 wam-miner -o stratum+tcp://127.0.0.1:3333 -u <your WAM address>
 ```
 
-Native TLS in the miner is open work. It means linking libssl into a binary
-that is deliberately one translation unit, one `g++` call and one static
-library, and it has to keep building for Linux, Windows through mingw, macOS
-and Android — so it gets a release of its own with all four builds behind it
-rather than riding along with something else. Reported 13 November 2026.
+To see which one you have, and whether your machine can verify anybody:
+
+```bash
+wam-miner --self-test
+```
+
+The `TLS` section at the end names the OpenSSL it was built with and says
+whether a certificate store could be loaded. On Windows those anchors come
+out of the system store rather than from a file, and that line is the only
+place it is exercised before your first pool connection.
 
 | Option | Meaning |
 | --- | --- |
-| `-o, --url` | pool host and port; `stratum+tcp://` is optional. `stratum+ssl://` is refused — see above |
+| `-o, --url` | pool host and port. `stratum+ssl://` is encrypted and verified; `stratum+tcp://` is not, and is the default when no scheme is given |
 | `-u, --user` | the WAM address you want to be paid at, optionally `.worker` |
 | `-p, --pass` | pool password; most pools ignore it |
 | `-t, --threads` | mining threads (default: every core but one) |
@@ -168,7 +187,8 @@ this before a single hash was computed.
 | `--blocks <n>` | exit after n accepted blocks. For testing; a miner does not want it |
 
 If the node is on another machine, **forward the port rather than sending the
-password across the network.** This miner has no TLS, so `--rpcuser` and
+password across the network.** The node's RPC offers no TLS at all — Bitcoin
+Core removed it and WAM did not add it — so `--rpcuser` and
 `--rpcpassword` travel as base64 of `user:password` in a plain HTTP header —
 readable by anyone on the path, and that one credential opens the node's whole
 RPC surface, every wallet call included.

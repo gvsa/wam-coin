@@ -79,12 +79,26 @@ def bot_text(tag_message: pathlib.Path) -> str:
     tag message minus its title, exactly as the workflow does, and the
     preamble is dropped by announce.js itself -- so what this measures is
     what the bot does, including the dropping.
+
+    AND "EXACTLY AS THE WORKFLOW DOES" WAS A FIFTH CONSTRUCTION.
+
+    The same commit that fixed release.yml taught it to drop the preamble as
+    well, so from that day this built a body one step short of production's.
+    Both this and the bot cut unconditionally, and run in sequence they cut
+    twice: measured on 2026-12-04, the v0.1.16 announcement built the
+    production way began "WHAT WAS MISSING, AND WHAT IT MEANT HERE" -- while
+    this check, one cut behind, saw the right paragraphs and passed.
+
+    bots/lib/release_body.js is the single definition now, and it is called
+    here, by release.yml, and by bots/test/announce-preamble.test.js. Four
+    callers, one sentence.
     """
     script = """
     const A = require('./bots/announce.js');
+    const { releaseBody } = require('./bots/lib/release_body.js');
     const { toDiscord } = require('./bots/lib/markup.js');
     const txt = require('fs').readFileSync(process.argv[1], 'utf8');
-    const body = txt.split('\\n').slice(1).join('\\n');
+    const body = releaseBody(txt);
     console.log(toDiscord(A.releaseMessage({ tag: 'v0.0.0', name: 'render',
       url: 'https://wamcoin.org/downloads/', body, prerelease: true })));
     """

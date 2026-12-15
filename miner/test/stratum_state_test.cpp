@@ -308,24 +308,34 @@ int main()
     }
 
     // ---- mpit #2b: and the pool can still correct it ----------------------
+    //
+    // ASKED OF THE JOB, NOT OF THE EVENT
+    //
+    // Rewritten 9 December 2026 with the fix for the future-epoch capture
+    // (miner/test/seed_future_epoch_test.cpp). Notify() here builds a
+    // coinbase with no height, so 43008 is above every job height this case
+    // shows the miner, and an announcement for a height no job has reached is
+    // now HELD rather than adopted -- which is the fix. A held announcement
+    // fires no onSeed, so reading seedEvents would now ask the wrong
+    // question: it asks what the miner was TOLD.
+    //
+    // What the pool correcting itself has to mean is that the miner mines
+    // with the pool's key, so the job is what this case reads. That is a
+    // stronger claim than the event was, and it holds whether the correction
+    // lands through set_seedhash or through the job that follows it. onSeed
+    // has never had a consumer in miner/src/main.cpp and the notify channel
+    // has never fired it, so nothing in production reads what this case used
+    // to read.
     {
         Adopted a;
         Play({ Notify("j1", SEED_B),
                SetSeed(SEED_A, nullptr),
-               SetSeed(SEED_B, "43008") },      // the pool re-announces
+               SetSeed(SEED_B, "43008"),        // the pool re-announces
+               Notify("j2", SEED_B) },          // and sends the job for it
              a);
-        bool recovered = false;
-        {
-            std::lock_guard<std::mutex> lk(a.mu);
-            for (const auto& s : a.seedEvents) {
-                if (s == std::string(SEED_B)) recovered = true;
-            }
-            // The LAST thing it was told to use must be the pool's key.
-            recovered = recovered && Last(a.seedEvents) == std::string(SEED_B);
-        }
         Check("and the pool's own re-announcement is still accepted after it",
-              a.survived && recovered,
-              "last key the miner was given: " + Last(a.seedEvents));
+              a.survived && Last(a.jobSeeds) == std::string(SEED_B),
+              "the miner ended up mining on " + Last(a.jobSeeds));
     }
 
     // ---- mpit #4: a difficulty that makes every hash a share --------------

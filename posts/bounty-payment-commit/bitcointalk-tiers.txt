@@ -83,7 +83,7 @@ https://wamcoin.org/security/
 
 Source, in three places:
 https://gitlab.com/WAMCoin/wam-coin
-https://github.com/wamcoin-Project/wam-coin
+https://github.com/wam-coin/wamcore
 https://gitea.com/WAMCoin/wam-coin
 
 https://wamcoin.org

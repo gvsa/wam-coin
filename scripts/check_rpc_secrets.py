@@ -48,6 +48,13 @@
  THE GENERAL QUESTION
 
    2026-11-21   `-rpcpassword "$P"`, the separated spelling, was invisible.
+                Found by this project's own pre-release review of v0.1.15,
+                not reported from outside -- 0cc916e says of that review
+                that none of its ten defects was reported by anyone, and
+                this was one of the two in e8b75c6. It is named here with
+                the others because the SPELLING belongs in this list; it is
+                not a report and no bounty attaches to it. Writing it in a
+                list headed "reports" is how it was once read as one.
    2026-11-22   `["-rpcpassword", p]`, the argv-list spelling, was invisible.
                 Reported by Warung Bunda Kanse Bunda.
    2026-11-26   `python3 - "$RPC_PASS"`, a secret as a bare positional with
@@ -56,8 +63,10 @@
    2026-11-26   this script's own argv -- a parent that offers --rpcpassword
                 as its own option. Reported by mpit.
 
- Four reports, four patches, each adding one more SPELLING of one flag. On
- 2026-11-27 a reporter sent `redis-cli -a "$P"` in scripts/sweep_pool_fee.py
+ Three reports and one review of our own, four patches, each adding one more
+ SPELLING of one flag. On 2026-11-27 mpit sent `redis-cli -a "$P"` in
+ scripts/sweep_pool_fee.py -- his second round, and the remediation he asked
+ for was this file learning the OTHER tools rather than one more spelling --
  and this file passed the tree while it stood, because the string
  "rpcpassword" was not in it.
 

@@ -383,21 +383,48 @@ MINER_EXE="$OUT_DIR/wam-miner.exe"
 #   -mtune=generic, never -march=native
 #     Same rule as everywhere else in this project: a published binary must
 #     run on a 2012 laptop. check_isa_baseline.sh enforces it afterwards.
-# WAM_MINER_TLS_STATIC=1 is a guard here, not a request.
+#   -lcrypt32
+#     The Windows certificate store. See below.
 #
-# There is no OpenSSL for mingw on a Debian runner and no depends package
-# builds one, so the probe finds nothing and this Windows miner refuses
-# stratum+ssl:// with the stunnel recipe -- which is the designed answer, not
-# a defect. The flag costs nothing today and refuses exactly one future: an
-# OpenSSL appearing on the cross-toolchain and being linked dynamically into
-# a .exe that a stranger's Windows then cannot start. Everything else in this
-# link line is already -static for the same reason.
+# OPENSSL FOR THE CROSS-TOOLCHAIN, BECAUSE NOBODY SHIPS ONE.
+#
+# Until 2026-12-04 this block said Windows keeps no TLS, and it was true:
+# Debian has no OpenSSL for mingw and no depends package builds one, so the
+# probe found nothing and this miner refused stratum+ssl:// with the stunnel
+# recipe. That was an honest answer to a missing library, and it still left
+# Windows users -- most of the people who mine this coin -- with a cleartext
+# stratum socket that anyone in the path can replace the template on.
+#
+# scripts/build_openssl.sh builds one pinned OpenSSL from verified source,
+# static and no-asm, for whichever of the three platforms asks. The same
+# tarball, the same hash, the same options on all three, so the Windows miner
+# gets exactly the TLS the Linux and macOS ones get rather than a second
+# implementation that would have to be reviewed separately.
+#
+# WAM_MINER_TLS=1, not auto. The whole reason this release exists is that a
+# platform quietly shipped without TLS and nobody saw until the archive was
+# measured. A build that cannot link OpenSSL must now FAIL here, loudly,
+# rather than hand back a .exe that silently refuses stratum+ssl://.
+log "OpenSSL for $HOST_TRIPLET (cached after the first run)"
+WIN_SSL_PREFIX="$(BUILD_DIR="$BUILD_DIR" JOBS="$JOBS" \
+    bash "$HERE/scripts/build_openssl.sh" --target mingw64 \
+    2> "$BUILD_DIR/make-openssl-windows.log" | tail -1)"
+if [ -z "$WIN_SSL_PREFIX" ] || [ ! -f "$WIN_SSL_PREFIX/lib/libssl.a" ]; then
+    die "OpenSSL for mingw did not build, so this Windows miner would ship
+     without TLS. The last 25 lines:
+$(tail -25 "$BUILD_DIR/make-openssl-windows.log" 2>/dev/null | sed 's/^/          /')
+          Full log: $BUILD_DIR/make-openssl-windows.log"
+fi
+ok "OpenSSL        $(basename "$WIN_SSL_PREFIX"), static, no-asm"
+
 if CXX="$HOST_TRIPLET-g++" \
    CXXFLAGS="-O3 -mtune=generic" \
    LDFLAGS="-static -static-libgcc -static-libstdc++" \
-   LDLIBS="-lws2_32 -lpthread" \
+   LDLIBS="-lws2_32 -lpthread -lcrypt32" \
    RANDOMX_INCLUDE="$RANDOMX_DIR/src" \
    RANDOMX_LIB="$WIN_RX_BUILD/librandomx.a" \
+   OPENSSL_PREFIX="$WIN_SSL_PREFIX" \
+   WAM_MINER_TLS=1 \
    WAM_MINER_TLS_STATIC=1 \
    OUT="$MINER_EXE" \
    RUN_SELF_TEST=0 \

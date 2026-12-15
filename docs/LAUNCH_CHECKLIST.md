@@ -37,9 +37,10 @@ Everything here is irreversible once the first block is mined. Work through it i
 - [ ] At least two geographically separate physical copies exist.
 - [ ] Recovery has been rehearsed: the address was re-derived from the written-down WIF on
       a clean machine and matched.
-- [ ] A migration plan to **multi-signature** custody exists and is dated. A single key
-      controlling 12.50% of the supply — including four time-locked tranches that cannot be
-      moved to a new key before their unlock dates — is a standing liability.
+- [ ] A migration plan to **multi-signature** custody exists and is dated. Two keys carry
+      the 12.50%, and each is a standing liability on its own: the founder key holds the
+      reserve as five time-locked tranches that cannot be moved to a new key before their
+      unlock dates, and the treasury key receives the operating fee.
 - [ ] The `--out` file, if used, has been securely erased (`shred -u`), and the terminal
       scrollback is cleared.
 

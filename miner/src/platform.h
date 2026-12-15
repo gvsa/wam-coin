@@ -69,6 +69,9 @@
 #  include <windows.h>
 #else
 #  include <arpa/inet.h>
+// fcntl, for the non-blocking listener below. Winsock spells the same thing
+// ioctlsocket, which needs no header of its own.
+#  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>
@@ -78,6 +81,7 @@
 #endif
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -299,6 +303,125 @@ inline long SendSome(sock_t s, const char* buf, size_t len)
     return ::send(s, buf, static_cast<int>(len), kSendFlags);
 #else
     return ::send(s, buf, len, kSendFlags);
+#endif
+}
+
+// ---------------------------------------------------------------------------
+//  Listening
+// ---------------------------------------------------------------------------
+//
+//  Everything above this point is a CLIENT. The miner dials the pool and it
+//  dials the node, and for six releases it never answered anything. The
+//  graphical interface is the first thing here that listens, so the listening
+//  side of the same abstraction lives here with the rest of it rather than
+//  growing a second socket layer somewhere else.
+
+#ifdef _WIN32
+using sock_len_t = int;
+#else
+using sock_len_t = socklen_t;
+#endif
+
+/**
+ * Listen on 127.0.0.1 only, and return the port actually bound.
+ *
+ * THE ADDRESS IS NOT A PARAMETER, AND THAT IS THE WHOLE POINT
+ *
+ * The page this serves sets the payout address. Anyone who can reach it can
+ * point this machine's earnings at their own wallet, with no password to
+ * guess and nothing to break -- they would just type over a text field. A
+ * bind address that could be configured would be configured, by somebody who
+ * wanted to watch a rig from the sofa, and that rig's income would belong to
+ * whoever else was on the cafe wifi that evening.
+ *
+ * So INADDR_LOOPBACK is written here and nowhere else, and there is no option
+ * to move it. To reach a miner on another machine, forward the port over ssh:
+ *
+ *     ssh -N -L 8088:127.0.0.1:8088 user@rig
+ *
+ * which authenticates, encrypts, and leaves nothing listening on the network.
+ *
+ * @param port  the port to bind, or 0 to let the OS choose a free one.
+ * @param bound set to the port actually bound, which matters when port is 0.
+ */
+inline sock_t ListenLoopback(uint16_t port, uint16_t& bound, std::string& err)
+{
+    bound = 0;
+    sock_t s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == kInvalidSock) {
+        err = "could not create a socket: " + SockErrStr(SockErr());
+        return kInvalidSock;
+    }
+
+    // NOT SO_REUSEADDR ON WINDOWS. On POSIX it lets a restart rebind a port
+    // still in TIME_WAIT, which is what we want here. On Windows the same
+    // name means something else entirely: a SECOND process may bind a port
+    // this one already holds, and the two then split the connections between
+    // them. That is a local attacker serving a page that looks like this one.
+    // SO_EXCLUSIVEADDRUSE is the Windows spelling of what POSIX gets for
+    // free, and it refuses exactly that.
+#ifdef _WIN32
+    SetSockFlag(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+#else
+    SetSockFlag(s, SOL_SOCKET, SO_REUSEADDR, 1);
+#endif
+
+    sockaddr_in a{};
+    a.sin_family      = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port        = htons(port);
+
+    if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+        const int e = SockErr();
+        CloseSock(s);
+        err = "could not bind 127.0.0.1:" + std::to_string(port) + " -- " +
+              SockErrStr(e) +
+              (port ? ". Another program is using that port; pass a different "
+                      "one, or 0 to let the system choose." : "");
+        return kInvalidSock;
+    }
+
+    if (::listen(s, 8) != 0) {
+        const int e = SockErr();
+        CloseSock(s);
+        err = "could not listen: " + SockErrStr(e);
+        return kInvalidSock;
+    }
+
+    sock_len_t len = sizeof(a);
+    if (::getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) == 0) {
+        bound = ntohs(a.sin_port);
+    } else {
+        bound = port;
+    }
+    return s;
+}
+
+/** accept(), with the platform's own idea of what a socket is. */
+inline sock_t AcceptOne(sock_t listener)
+{
+    return ::accept(listener, nullptr, nullptr);
+}
+
+/**
+ * Put a socket in non-blocking mode.
+ *
+ * The miner's single thread must poll the pool, the node and this listener
+ * without any one of them being able to stop the other two. accept() on a
+ * blocking socket with nobody connecting would hold the whole loop, so the
+ * listener is non-blocking and an empty accept is just an EWOULDBLOCK that
+ * the caller steps over.
+ */
+inline bool SetNonBlocking(sock_t s, bool on)
+{
+#ifdef _WIN32
+    u_long mode = on ? 1u : 0u;
+    return ::ioctlsocket(s, FIONBIO, &mode) == 0;
+#else
+    const int flags = ::fcntl(s, F_GETFL, 0);
+    if (flags < 0) return false;
+    const int want = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+    return ::fcntl(s, F_SETFL, want) == 0;
 #endif
 }
 
