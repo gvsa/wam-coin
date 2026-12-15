@@ -44,20 +44,12 @@ jobs:
         run: ./prepare-miner-code.sh
 
       - name: Decode Keystore
-        shell: python
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_PATH }}
         run: |
-          import os
-          import base64
-
-          keystore_bytes = base64.b64decode(os.environ["KEYSTORE_B64"])
-          target = os.path.join("app", os.environ["ANDROID_KEYSTORE_PATH"])
-          os.makedirs(os.path.dirname(target), exist_ok=True)
-
-          with open(target, "wb") as f:
-              f.write(keystore_bytes)
+          mkdir -p "$(dirname "app/$ANDROID_KEYSTORE_PATH")"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "app/$ANDROID_KEYSTORE_PATH"
 
       - name: Build Signed APK via Gradle
         env:
