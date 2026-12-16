@@ -149,7 +149,7 @@ jobs:
           # the binary. See scripts/lib/shared_deps.sh.
           apt-get install -y --no-install-recommends \
               build-essential cmake autoconf automake libtool pkg-config \
-              curl patch python3 xz-utils bison patchelf
+              curl patch python3 xz-utils bison patchelf bsdextrautils
 
       - name: Fetch and patch Bitcoin Core
         run: bash scripts/fetch-upstream.sh
