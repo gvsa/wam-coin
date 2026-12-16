@@ -21,13 +21,15 @@ jobs:
     timeout-minutes: 330
     env:
         PATH: /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+        OPENSSL_ROOT_DIR: /opt/homebrew/opt/openssl@3
+        CPPFLAGS: -I/opt/homebrew/opt/openssl@3/include
+        LDFLAGS: -L/opt/homebrew/opt/openssl@3/lib
 
     steps:
       - name: Check out the tag
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          clean: true
 
       - name: Work out the version
         id: v
