@@ -1,0 +1,190 @@
+name: Build macOS binaries (Self Hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to build (e.g. v0.1.17)'
+        required: true
+      publish:
+        description: 'Upload to draft GitHub Release? (Requires an existing annotated git tag)'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: [self-hosted, macOS, gvs]
+    timeout-minutes: 330
+    env:
+        PATH: /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          clean: true
+
+      - name: Work out the version
+        id: v
+        run: |
+          echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.publish }}" = "true" ]; then
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The tag must match the version the binary will report
+        run: |
+          set -euo pipefail
+          tag="${{ steps.v.outputs.version }}"
+          src="$(python3 -c "
+          import re, pathlib
+          t = pathlib.Path('scripts/patch_upstream.py').read_text(encoding='utf-8')
+          m = re.search(r'^WAM_CLIENT_VERSION\s*=\s*\"([^\"]+)\"', t, re.M)
+          print(m.group(1) if m else '')
+          ")"
+          echo "tag=$tag  source=$src"
+          [ -n "$src" ] || { echo "::error::WAM_CLIENT_VERSION not found in scripts/patch_upstream.py"; exit 1; }
+          if [ "${tag#v}" != "$src" ]; then
+            echo "::error::tag $tag does not match WAM_CLIENT_VERSION $src -- raise the version in the commit you tag"
+            exit 1
+          fi
+
+      - name: Verify macOS build tools
+        run: |
+          set -euo pipefail
+          for t in cmake autoconf automake libtool pkg-config python3 gh; do
+            command -v "$t" >/dev/null || { echo "::error::$t not found -- run: brew install cmake autoconf automake libtool pkg-config gh"; exit 1; }
+          done
+
+      - name: Fetch and patch Bitcoin Core
+        run: bash scripts/fetch-upstream.sh
+
+      - name: Build the node, wallet, and miner for macOS
+        run: WAM_WITH_GUI=1 bash scripts/build_macos.sh
+
+      - name: Package macOS release archives
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.v.outputs.version }}"
+          ARCH="${{ steps.v.outputs.arch }}"
+          PLATFORM="macos-${ARCH}"
+          SRC_DIR="out/${PLATFORM}"
+          OUT_DIR="out/release"
+          STAGE="build/release-macos/stage"
+
+          rm -rf "$STAGE" "$OUT_DIR"
+          mkdir -p "$STAGE/wam-coin-${VERSION}-${PLATFORM}" "$STAGE/wam-miner-${VERSION}-${PLATFORM}" "$OUT_DIR"
+
+          # Copy node, CLI tools, bundled dylibs, and docs from build_macos.sh output
+          cp -R "$SRC_DIR"/* "$STAGE/wam-coin-${VERSION}-${PLATFORM}/"
+          # Remove wam-miner from the node bundle so it ships in its own archive (matching Linux)
+          rm -f "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-miner"
+
+          # Package standalone miner archive
+          cp "$SRC_DIR/bin/wam-miner" "$STAGE/wam-miner-${VERSION}-${PLATFORM}/"
+          cp COPYING miner/README.md "$STAGE/wam-miner-${VERSION}-${PLATFORM}/" 2>/dev/null || true
+
+          # Separate GUI wallet if built
+          if [ -f "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-qt" ]; then
+            mkdir -p "$STAGE/wam-qt-${VERSION}-${PLATFORM}/bin"
+            mv "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-qt" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/bin/"
+            [ -d "$STAGE/wam-coin-${VERSION}-${PLATFORM}/lib" ] && cp -R "$STAGE/wam-coin-${VERSION}-${PLATFORM}/lib" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/"
+            cp COPYING "$STAGE/wam-qt-${VERSION}-${PLATFORM}/" 2>/dev/null || true
+          fi
+
+          tar -czf "$OUT_DIR/wam-coin-${VERSION}-${PLATFORM}.tar.gz" -C "$STAGE" "wam-coin-${VERSION}-${PLATFORM}"
+          tar -czf "$OUT_DIR/wam-miner-${VERSION}-${PLATFORM}.tar.gz" -C "$STAGE" "wam-miner-${VERSION}-${PLATFORM}"
+          if [ -d "$STAGE/wam-qt-${VERSION}-${PLATFORM}" ]; then
+            tar -czf "$OUT_DIR/wam-qt-${VERSION}-${PLATFORM}.tar.gz" -C "$STAGE" "wam-qt-${VERSION}-${PLATFORM}"
+          fi
+
+          ( cd "$OUT_DIR" && shasum -a 256 *.tar.gz > "SHA256SUMS-${PLATFORM}" )
+          cat "$OUT_DIR/SHA256SUMS-${PLATFORM}"
+
+      - name: Verify the macOS artifact
+        run: |
+          set -euo pipefail
+          ARCH="${{ steps.v.outputs.arch }}"
+          cd out/release
+          shasum -a 256 -c "SHA256SUMS-macos-${ARCH}"
+
+          work="$(mktemp -d)"
+          tar -xzf wam-coin-*.tar.gz -C "$work"
+          node_bin="$(find "$work" -name wamd -type f | head -1)"
+          [ -n "$node_bin" ] || { echo "::error::no wamd in the tarball"; exit 1; }
+          chmod +x "$node_bin"
+          "$node_bin" -version | head -3
+          otool -L "$node_bin"
+
+      - name: The packaged miner builds a block the packaged node accepts
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          for a in out/release/wam-coin-*.tar.gz out/release/wam-miner-*.tar.gz; do
+            tar -xzf "$a" -C "$work"
+          done
+          mkdir -p "$work/bin"
+          for n in wamd wam-cli wam-miner; do
+            f="$(find "$work" -name "$n" -type f | head -1)"
+            [ -n "$f" ] || { echo "::error::no $n in the release archives"; exit 1; }
+            cp "$f" "$work/bin/"
+          done
+          # Copy bundled dylibs beside bin/ so @executable_path/../lib resolves
+          for d in "$work"/wam-coin-*/lib; do
+            [ -d "$d" ] && cp -R "$d" "$work/lib"
+          done
+          chmod +x "$work/bin"/*
+          bash scripts/test/test_platform_check.sh "$work/bin"
+
+      - name: Upload or create the draft release
+        if: steps.v.outputs.publish == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          ARCH: ${{ steps.v.outputs.arch }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists -- uploading macOS assets to it"
+            gh release upload "$VERSION" \
+              out/release/*.tar.gz \
+              "out/release/SHA256SUMS-macos-${ARCH}" \
+              --clobber
+          else
+            prerelease=""
+            case "$VERSION" in v0.*) prerelease="--prerelease" ;; esac
+            gh release create "$VERSION" \
+              --title "WAM Coin $VERSION" \
+              --notes "Built by GitHub Actions from \`${GITHUB_SHA}\` on macOS (${ARCH})." \
+              --draft \
+              $prerelease \
+              out/release/*.tar.gz \
+              "out/release/SHA256SUMS-macos-${ARCH}"
+          fi
+
+      - name: Keep the build logs when it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-macos-${{ steps.v.outputs.arch }}-${{ steps.v.outputs.version }}
+          path: |
+            build/*.log
+            build/wam-core/config.log
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Keep the artifact even when this was only a test build
+        if: steps.v.outputs.publish != 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wam-coin-macos-${{ steps.v.outputs.arch }}-${{ steps.v.outputs.version }}
+          path: out/release/
+          retention-days: 14
