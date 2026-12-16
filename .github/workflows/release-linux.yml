@@ -581,11 +581,20 @@ jobs:
           RAW="https://raw.githubusercontent.com/gvsa/wam-coin/master"
           notes="$(mktemp)"
           {
+            cat << 'EOF'
+          <h1>WAM Coin builds</h1>
+          <h2>VenturaSecureLabs took the latest WAM-Miner code and built these files on Github Self-hosted runners to prevent account deactivation due to suspected mining activity that sometimes can get triggered as part of internal tests (they are necessary to ensure the builds work before they are published).</h2>
+          <h3>These are builds produced by WAM Coin code on our machines.</h3>
+          We used Docker to ensure virgin builds.
+          They were produced by Github Actions - publicly available to see.
+
+          ---
+
+          EOF
             if [ -n "$mandatory" ]; then
               echo "$mandatory"
               echo
-            fi
-            if [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+            fi            if [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
               printf '%s\n' "$body"
               echo
               echo "---"
