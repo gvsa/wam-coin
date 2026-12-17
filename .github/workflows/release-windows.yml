@@ -111,9 +111,10 @@ jobs:
           cp "$SRC_DIR/wam-qt.exe" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/"
           cp COPYING "$STAGE/wam-qt-${VERSION}-${PLATFORM}/" 2>/dev/null || true
 
-          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-coin-${VERSION}-${PLATFORM}.zip" "wam-coin-${VERSION}-${PLATFORM}" )
-          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-miner-${VERSION}-${PLATFORM}.zip" "wam-miner-${VERSION}-${PLATFORM}" )
-          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-qt-${VERSION}-${PLATFORM}.zip" "wam-qt-${VERSION}-${PLATFORM}" )
+            ABS_OUT="$(pwd)/out/release-windows"
+            ( cd "$STAGE" && zip -r "${ABS_OUT}/wam-coin-${VERSION}-${PLATFORM}.zip" "wam-coin-${VERSION}-${PLATFORM}" )
+            ( cd "$STAGE" && zip -r "${ABS_OUT}/wam-miner-${VERSION}-${PLATFORM}.zip" "wam-miner-${VERSION}-${PLATFORM}" )
+            ( cd "$STAGE" && zip -r "${ABS_OUT}/wam-qt-${VERSION}-${PLATFORM}.zip" "wam-qt-${VERSION}-${PLATFORM}" )
 
           ( cd "$OUT_DIR" && sha256sum *.zip > SHA256SUMS-windows )
           cat "$OUT_DIR/SHA256SUMS-windows"
