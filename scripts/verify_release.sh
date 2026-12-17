@@ -35,7 +35,7 @@ set -uo pipefail
 
 # The one in SECURITY.md, and nowhere else. Written here without spaces so it
 # can be compared; printed with them so it can be read.
-EXPECT="4BD4A8D3AFD43F5CBCB500E23798462FE00ADBA4"
+EXPECT="AA28623B0341DC69A4B2AC63F9C1D8B0BA7C5A61"
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 
