@@ -73,10 +73,10 @@ jobs:
           import pathlib
           p = pathlib.Path('miner/build.sh')
           t = p.read_text()
-          old = '\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread\n'
-          new = '\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread -framework CoreFoundation -framework Security\n'
-          assert old in t, 'Pattern not found in miner/build.sh'
-          p.write_text(t.replace(old, new, 1))
+          t = t.replace('mktemp -t wamtlsXXXXXX.cpp 2>/dev/null || echo /tmp/wamtls.cpp', 'echo /tmp/wamtls_\$\$.cpp')
+          t = t.replace('\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread\n', '\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread -framework CoreFoundation -framework Security\n')
+          t = t.replace('stat -c%s', 'stat -f%z')
+          p.write_text(t)
           "
           WAM_WITH_GUI=1 bash scripts/build_macos.sh
           git checkout -- miner/build.sh
