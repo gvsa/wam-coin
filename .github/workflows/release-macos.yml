@@ -21,9 +21,6 @@ jobs:
     timeout-minutes: 330
     env:
         PATH: /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-        OPENSSL_ROOT_DIR: /opt/homebrew/opt/openssl@3
-        CPPFLAGS: -I/opt/homebrew/opt/openssl@3/include
-        LDFLAGS: -L/opt/homebrew/opt/openssl@3/lib
 
     steps:
       - name: Check out the tag
@@ -70,7 +67,19 @@ jobs:
         run: bash scripts/fetch-upstream.sh
 
       - name: Build the node, wallet, and miner for macOS
-        run: WAM_WITH_GUI=1 bash scripts/build_macos.sh
+        run: |
+          set -euo pipefail
+          python3 -c "
+          import pathlib
+          p = pathlib.Path('miner/build.sh')
+          t = p.read_text()
+          old = '\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread\n'
+          new = '\$OSSL_LIBDIR/libssl.a \$OSSL_LIBDIR/libcrypto.a -lpthread -framework CoreFoundation -framework Security\n'
+          assert old in t, 'Pattern not found in miner/build.sh'
+          p.write_text(t.replace(old, new, 1))
+          "
+          WAM_WITH_GUI=1 bash scripts/build_macos.sh
+          git checkout -- miner/build.sh
 
       - name: Package macOS release archives
         run: |
