@@ -64,7 +64,11 @@ jobs:
           done
 
       - name: Fetch and patch Bitcoin Core
-        run: bash scripts/fetch-upstream.sh
+        run: |
+          bash scripts/fetch-upstream.sh
+          mkdir -p build/wam-core/depends/sources
+          cp -n ~/.wam-depends-sources/* build/wam-core/depends/sources/ 2>/dev/null || true
+
 
       - name: Build the node, wallet, and miner for macOS
         run: |
