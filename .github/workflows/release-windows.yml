@@ -150,7 +150,7 @@ jobs:
           path: release-windows
 
       - name: Verify SHA-256 and run native Windows self-tests
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
           Set-Location release-windows
@@ -185,7 +185,7 @@ jobs:
 
       - name: Upload Windows assets to draft GitHub Release
         if: inputs.publish == true
-        shell: pwsh
+        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
