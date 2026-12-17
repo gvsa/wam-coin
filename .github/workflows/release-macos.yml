@@ -101,10 +101,12 @@ jobs:
           # Copy node, CLI tools, bundled dylibs, and docs from build_macos.sh output
           cp -R "$SRC_DIR"/* "$STAGE/wam-coin-${VERSION}-${PLATFORM}/"
           # Remove wam-miner from the node bundle so it ships in its own archive (matching Linux)
-          rm -f "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-miner"
+          rm -f "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-miner" "$STAGE/wam-coin-${VERSION}-${PLATFORM}/wam-miner"
 
           # Package standalone miner archive
-          cp "$SRC_DIR/bin/wam-miner" "$STAGE/wam-miner-${VERSION}-${PLATFORM}/"
+          MINER_BIN="$(find "$SRC_DIR" -name wam-miner -type f | head -1)"
+          [ -n "$MINER_BIN" ] || { echo "::error::wam-miner not found in $SRC_DIR"; exit 1; }
+          cp "$MINER_BIN" "$STAGE/wam-miner-${VERSION}-${PLATFORM}/"
           cp COPYING miner/README.md "$STAGE/wam-miner-${VERSION}-${PLATFORM}/" 2>/dev/null || true
 
           # Separate GUI wallet if built
