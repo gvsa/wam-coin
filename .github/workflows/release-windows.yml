@@ -1,0 +1,201 @@
+name: Build Windows binaries (Self Hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to build (e.g. v0.1.17)'
+        required: true
+      publish:
+        description: 'Upload to draft GitHub Release? (Requires an existing annotated git tag)'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-windows:
+    runs-on: [self-hosted, Linux, gvs]
+    timeout-minutes: 330
+    container:
+      image: ubuntu:24.04
+      options: --user root
+
+    steps:
+      - name: Bootstrap container tools
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git gnupg
+
+      - name: Check out the tag
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: v
+        run: |
+          echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.publish }}" = "true" ]; then
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install MinGW-w64 (POSIX) and build dependencies
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+              build-essential cmake autoconf automake libtool pkg-config \
+              curl patch python3 xz-utils bison file zip unzip bsdextrautils \
+              g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+          update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+
+      - name: The tag must match the version the binary will report
+        run: |
+          set -euo pipefail
+          tag="${{ steps.v.outputs.version }}"
+          src="$(python3 -c "
+          import re, pathlib
+          t = pathlib.Path('scripts/patch_upstream.py').read_text(encoding='utf-8')
+          m = re.search(r'^WAM_CLIENT_VERSION\s*=\s*\"([^\"]+)\"', t, re.M)
+          print(m.group(1) if m else '')
+          ")"
+          echo "tag=$tag  source=$src"
+          [ -n "$src" ] || { echo "::error::WAM_CLIENT_VERSION not found in scripts/patch_upstream.py"; exit 1; }
+          if [ "${tag#v}" != "$src" ]; then
+            echo "::error::tag $tag does not match WAM_CLIENT_VERSION $src -- raise the version in the commit you tag"
+            exit 1
+          fi
+
+      - name: Fetch and patch Bitcoin Core
+        run: bash scripts/fetch-upstream.sh
+
+      - name: Cross-compile the node, wallet, and miner for Windows
+        run: WAM_WITH_GUI=1 bash scripts/build_windows.sh
+
+      - name: Package Windows ZIP archives
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.v.outputs.version }}"
+          PLATFORM="x86_64-w64-mingw32"
+          SRC_DIR="out/windows"
+          OUT_DIR="out/release-windows"
+          STAGE="build/release-windows/stage"
+
+          rm -rf "$STAGE" "$OUT_DIR"
+          mkdir -p "$STAGE/wam-coin-${VERSION}-${PLATFORM}" \
+                   "$STAGE/wam-miner-${VERSION}-${PLATFORM}" \
+                   "$STAGE/wam-qt-${VERSION}-${PLATFORM}" \
+                   "$OUT_DIR"
+
+          for exe in wamd.exe wam-cli.exe wam-tx.exe wam-util.exe wam-wallet.exe; do
+            [ -f "$SRC_DIR/$exe" ] && cp "$SRC_DIR/$exe" "$STAGE/wam-coin-${VERSION}-${PLATFORM}/"
+          done
+          cp COPYING README.md "$STAGE/wam-coin-${VERSION}-${PLATFORM}/" 2>/dev/null || true
+
+          cp "$SRC_DIR/wam-miner.exe" "$STAGE/wam-miner-${VERSION}-${PLATFORM}/"
+          cp COPYING miner/README.md "$STAGE/wam-miner-${VERSION}-${PLATFORM}/" 2>/dev/null || true
+
+          cp "$SRC_DIR/wam-qt.exe" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/"
+          cp COPYING "$STAGE/wam-qt-${VERSION}-${PLATFORM}/" 2>/dev/null || true
+
+          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-coin-${VERSION}-${PLATFORM}.zip" "wam-coin-${VERSION}-${PLATFORM}" )
+          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-miner-${VERSION}-${PLATFORM}.zip" "wam-miner-${VERSION}-${PLATFORM}" )
+          ( cd "$STAGE" && zip -r "../../out/release-windows/wam-qt-${VERSION}-${PLATFORM}.zip" "wam-qt-${VERSION}-${PLATFORM}" )
+
+          ( cd "$OUT_DIR" && sha256sum *.zip > SHA256SUMS-windows )
+          cat "$OUT_DIR/SHA256SUMS-windows"
+
+      - name: Upload Windows stage artifact for Windows runner verification
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-release-stage-${{ steps.v.outputs.version }}
+          path: out/release-windows/
+          retention-days: 7
+
+      - name: Keep the build logs when it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-windows-${{ steps.v.outputs.version }}
+          path: |
+            build/*.log
+            build/wam-core/config.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  verify-and-upload-windows:
+    needs: build-windows
+    runs-on: [self-hosted, Windows, gvs]
+    timeout-minutes: 30
+
+    steps:
+      - name: Download cross-compiled Windows ZIPs
+        uses: actions/download-artifact@v5
+        with:
+          name: windows-release-stage-${{ inputs.version }}
+          path: release-windows
+
+      - name: Verify SHA-256 and run native Windows self-tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-Location release-windows
+
+          Get-Content SHA256SUMS-windows | ForEach-Object {
+            $parts = $_ -split '\s+'
+            $expected = $parts[0].ToUpper()
+            $file = $parts[1]
+            $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToUpper()
+            if ($actual -ne $expected) {
+              throw "SHA256 mismatch on $file : expected $expected got $actual"
+            }
+            Write-Host "OK: $file"
+          }
+
+          New-Item -ItemType Directory -Force -Path verify_extract | Out-Null
+          Get-ChildItem *.zip | ForEach-Object {
+            Expand-Archive $_.FullName -DestinationPath verify_extract -Force
+          }
+
+          $wamd = Get-ChildItem verify_extract -Recurse -Filter "wamd.exe" | Select-Object -First 1
+          $miner = Get-ChildItem verify_extract -Recurse -Filter "wam-miner.exe" | Select-Object -First 1
+
+          if (-not $wamd) { throw "wamd.exe not found in archive" }
+          if (-not $miner) { throw "wam-miner.exe not found in archive" }
+
+          & $wamd.FullName -version | Select-Object -First 3
+          if ($LASTEXITCODE -ne 0) { throw "wamd.exe -version failed" }
+
+          & $miner.FullName --self-test --no-colour
+          if ($LASTEXITCODE -ne 0) { throw "wam-miner.exe --self-test failed" }
+
+      - name: Upload Windows assets to draft GitHub Release
+        if: inputs.publish == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-Location release-windows
+          $files = @(Get-ChildItem *.zip | ForEach-Object { $_.FullName }) + @((Resolve-Path SHA256SUMS-windows).Path)
+          gh release view $VERSION | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $VERSION @files --clobber
+          } else {
+            $pre = if ($VERSION -like "v0.*") { "--prerelease" } else { "" }
+            gh release create $VERSION --title "WAM Coin $VERSION" --notes "Windows x86_64 binaries for $VERSION" --draft $pre @files
+          }
