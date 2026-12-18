@@ -189,14 +189,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
         run: |
-          $ErrorActionPreference = "Stop"
+          $ErrorActionPreference = "Continue"
           Set-Location release-windows
           $files = @(Get-ChildItem *.zip | ForEach-Object { $_.FullName }) + @((Resolve-Path SHA256SUMS-windows).Path)
-          gh release view $VERSION | Out-Null
+          gh release view $VERSION -R $REPO 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $VERSION @files --clobber
+            gh release upload $VERSION -R $REPO @files --clobber
           } else {
             $pre = if ($VERSION -like "v0.*") { "--prerelease" } else { "" }
-            gh release create $VERSION --title "WAM Coin $VERSION" --notes "Windows x86_64 binaries for $VERSION" --draft $pre @files
+            gh release create $VERSION -R $REPO --title "WAM Coin $VERSION" --notes "Windows x86_64 binaries for $VERSION" --draft $pre @files
           }
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload/create failed with exit code $LASTEXITCODE" }
