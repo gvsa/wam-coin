@@ -109,10 +109,11 @@ jobs:
           cp "$MINER_BIN" "$STAGE/wam-miner-${VERSION}-${PLATFORM}/"
           cp COPYING miner/README.md "$STAGE/wam-miner-${VERSION}-${PLATFORM}/" 2>/dev/null || true
 
-          # Separate GUI wallet if built
-          if [ -f "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-qt" ]; then
-            mkdir -p "$STAGE/wam-qt-${VERSION}-${PLATFORM}/bin"
-            mv "$STAGE/wam-coin-${VERSION}-${PLATFORM}/bin/wam-qt" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/bin/"
+          # Separate GUI wallet if built (build_macos.sh places wam-qt at $SRC_DIR/wam-qt)
+          QT_BIN="$(find "$STAGE/wam-coin-${VERSION}-${PLATFORM}" -name wam-qt -type f | head -1)"
+          if [ -n "$QT_BIN" ]; then
+            mkdir -p "$STAGE/wam-qt-${VERSION}-${PLATFORM}"
+            mv "$QT_BIN" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/"
             [ -d "$STAGE/wam-coin-${VERSION}-${PLATFORM}/lib" ] && cp -R "$STAGE/wam-coin-${VERSION}-${PLATFORM}/lib" "$STAGE/wam-qt-${VERSION}-${PLATFORM}/"
             cp COPYING "$STAGE/wam-qt-${VERSION}-${PLATFORM}/" 2>/dev/null || true
           fi
