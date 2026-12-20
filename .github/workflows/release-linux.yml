@@ -582,11 +582,15 @@ jobs:
           notes="$(mktemp)"
           {
             printf '%s\n' \
-              '<h1>WAM Coin builds</h1>' \
-              '<h2>We took the latest WAM-Miner code and built these files on Github Self-hosted runners</h2>' \
-              '<h3>These are builds produced by WAM Coin code on our machines.</h3>' \
+              '<h2>VenturaSecureLabs WAM Coin builds</h2>' \
+              '' \
+              "We took the latest WAM-Miner code from https://gitlab.com/WAMCoin/wam-coin (fork's upstream) and built the ${VERSION} tag on Github Self-hosted runners" \
+              '' \
+              'These are builds produced by WAM Coin code on our machines.' \
+              '' \
               'We used Docker to ensure clean build environments.' \
-              'They were produced by Github Actions - publicly available to see.' \
+              '' \
+              'Substituting the cloud build machines with our own runners entirely avoids the risk of any sort of mining-activity-related suspensions.' \
               '' \
               '---' \
               ''
