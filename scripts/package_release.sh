@@ -93,7 +93,8 @@ TREE="${TREE:-$BUILD_BASE/wam-core}"
 WORK="${WORK:-$BUILD_BASE/release}"
 OUT="${OUT:-$REPO/out/release}"
 JOBS="${JOBS:-$(nproc)}"
-PLATFORM="x86_64-linux-gnu"
+#PLATFORM="x86_64-linux-gnu"
+PLATFORM="$(uname -m)-linux-gnu"
 
 # The baseline every x86-64 CPU made since 2003 supports. RandomX picks up
 # AES-NI and AVX2 at runtime regardless.
@@ -162,7 +163,7 @@ if [ ! -f "$RX_BUILD/librandomx.a" ]; then
     mkdir -p "$RX_BUILD"
     (
         cd "$RX_BUILD"
-        cmake "$RX_SRC" -DARCH=x86-64 -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
+        cmake "$RX_SRC" -DARCH="$( [ "$(uname -m)" = "aarch64" ] && echo armv8-a || echo x86-64 )" -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
             || { tail -20 /tmp/wam_rx_cmake.log; exit 1; }
         make -j"$JOBS" randomx > /tmp/wam_rx_make.log 2>&1 \
             || { tail -20 /tmp/wam_rx_make.log; exit 1; }
@@ -320,7 +321,7 @@ ok "stripped      symbols removed"
 # RPATH of $ORIGIN/../lib so it finds them wherever the user unpacks it. The
 # rule keeps no list of names: ask a stranger for nothing but glibc.
 if [ "$HAVE_GUI" = "1" ]; then
-    DEPENDS_LIB="$TREE/depends/${HOST_TRIPLET:-x86_64-pc-linux-gnu}/lib"
+    DEPENDS_LIB="$TREE/depends/${HOST_TRIPLET:-$(uname -m)-unknown-linux-gnu}/lib"
     if carry_libs "$WALLET_DIR/bin/wam-qt" "$DEPENDS_LIB" "$WALLET_DIR/lib"; then
         CARRIED_N="$(find "$WALLET_DIR/lib" -name '*.so*' -type f 2>/dev/null | wc -l)"
         ok "wallet        carries $CARRIED_N library/libraries of its own"
@@ -776,13 +777,18 @@ step "4d. instructions the machine downloading this may not have"
 #     wamd.service: Main process exited, code=dumped, status=4/ILL
 #
 # Flags describe intent. This reads the file.
-if bash "$REPO/scripts/check_isa_baseline.sh" \
-        "$WORK/stage/wam-coin-$VERSION/bin/"* \
-        "$WORK/stage/wam-miner-$VERSION/"* >/tmp/wam_isa.log 2>&1; then
-    ok "every packaged binary stays within the x86-64 baseline"
+# this code was updated to restrict the actions to x86_64 only
+if [ "$(uname -m)" = "x86_64" ]; then
+    if bash "$REPO/scripts/check_isa_baseline.sh" \
+            "$WORK/stage/wam-coin-$VERSION/bin/"* \
+            "$WORK/stage/wam-miner-$VERSION/"* >/tmp/wam_isa.log 2>&1; then
+        ok "every packaged binary stays within the x86-64 baseline"
+    else
+        sed 's/^/  /' /tmp/wam_isa.log
+        fail "a packaged binary carries instructions the baseline does not have"
+    fi
 else
-    sed 's/^/  /' /tmp/wam_isa.log
-    fail "a packaged binary carries instructions the baseline does not have"
+    ok "skipping x86-64 instruction baseline check on $(uname -m)"
 fi
 
 # ---------------------------------------------------------------------------

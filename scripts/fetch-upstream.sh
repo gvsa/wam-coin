@@ -223,7 +223,14 @@ verify_pin "RandomX" "$RANDOMX_DIR" "$RANDOMX_TAG" "$RANDOMX_COMMIT_PINNED"
 # the machine. Releases must never set it -- scripts/check_isa_baseline.sh
 # refuses to package a binary that carries instructions above the baseline,
 # so a slip fails loudly instead of being discovered by a stranger's crash.
-RANDOMX_ARCH="${WAM_RANDOMX_ARCH:-x86-64}"
+#RANDOMX_ARCH="${WAM_RANDOMX_ARCH:-x86-64}"
+# added for arm64 build
+if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
+    DEFAULT_RANDOMX_ARCH="armv8-a"
+else
+    DEFAULT_RANDOMX_ARCH="x86-64"
+fi
+RANDOMX_ARCH="${WAM_RANDOMX_ARCH:-$DEFAULT_RANDOMX_ARCH}"
 
 # ===========================================================================
 #  THE NOTE THE ASSEMBLER WILL NOT ADD FOR YOU

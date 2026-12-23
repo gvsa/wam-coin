@@ -112,7 +112,12 @@ done
 # native build and a compiler prefix for a cross one.
 case "$TARGET" in
     linux)
-        CONFIG_TARGET="linux-x86_64"; CROSS="" ;;
+        if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
+            CONFIG_TARGET="linux-aarch64"
+        else
+            CONFIG_TARGET="linux-x86_64"
+        fi
+        CROSS="" ;;
     mingw64)
         CONFIG_TARGET="mingw64";      CROSS="x86_64-w64-mingw32-" ;;
     macos-arm64)

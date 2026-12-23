@@ -83,8 +83,15 @@ die()  { printf '\n  %sFAIL%s  %s\n\n' "$RED" "$OFF" "$*" >&2; exit 1; }
           For Windows use scripts/build_windows.sh, for macOS build_macos.sh."
 
 MACH="$(uname -m)"
-[ "$MACH" = "x86_64" ] || die "the published Linux release is x86_64 only.
-          This machine is $MACH. docs/ROADMAP.md section 7 records why."
+# inserted to build arm64
+case "$MACH" in
+    x86_64)  HOST_TRIPLET="x86_64-pc-linux-gnu"; RX_ARCH="x86-64" ;;
+    aarch64) HOST_TRIPLET="aarch64-unknown-linux-gnu"; RX_ARCH="armv8-a" ;;
+    *) die "unsupported Linux architecture: $MACH" ;;
+esac
+# commented out from original script
+#[ "$MACH" = "x86_64" ] || die "the published Linux release is x86_64 only.
+#          This machine is $MACH. docs/ROADMAP.md section 7 records why."
 
 BUILD_DIR="${BUILD_DIR:-$HERE/build}"
 CORE_DIR="$BUILD_DIR/wam-core"
@@ -98,7 +105,8 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # everything outside it into the build. Shared with check_shared_deps.sh and
 # package_release.sh so the rule has one home.
 . "$HERE/scripts/lib/shared_deps.sh"
-HOST_TRIPLET="x86_64-pc-linux-gnu"
+# host triplet is configured above
+#HOST_TRIPLET="x86_64-pc-linux-gnu"
 
 echo
 echo "=================================================================="
@@ -157,8 +165,8 @@ RX_BUILD="$RANDOMX_DIR/build"
 if [ -f "$RX_BUILD/librandomx.a" ]; then
     ok "already built"
 else
-    log "cmake, ARCH=x86-64"
-    cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH=x86-64 \
+    log "cmake, ARCH=$RX_ARCH"
+    cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH="$RX_ARCH" \
         -DCMAKE_BUILD_TYPE=Release >/dev/null \
         || die "cmake could not configure RandomX"
     cmake --build "$RX_BUILD" -j"$JOBS" >/dev/null \
