@@ -1,4 +1,4 @@
-name: Build ARM64 Release (Self-Hosted)
+name: Build ARM64 on Linux (Self-Hosted)
 
 on:
   workflow_dispatch:
