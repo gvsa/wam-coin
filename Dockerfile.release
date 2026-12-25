@@ -16,13 +16,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 ENV PATH="/usr/lib/ccache:${PATH}"
 ENV CCACHE_DIR="/ccache"
 
-# Copy scripts first so upstream fetches stay cached when only source code changes
-COPY scripts/ ./scripts/
+# Copy the repository
+COPY . .
+
+# Fetch and patch upstream sources (RandomX uses /ccache)
 RUN --mount=type=cache,target=/ccache \
     bash scripts/fetch-upstream.sh
-
-# Copy the rest of your repository
-COPY . .
 
 # Persist depends, OpenSSL, and ccache across version bumps and rebuilds
 ARG VERSION=v0.1.17
