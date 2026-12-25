@@ -1,0 +1,63 @@
+name: Build ARM64 Release (Self-Hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g., v0.1.17)'
+        required: true
+        default: 'v0.1.17'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-arm64:
+    runs-on: [self-hosted, Linux, gvs]
+    timeout-minutes: 720
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure QEMU ARM64 binfmt is active (if building on x86_64)
+        run: |
+          if [ "$(uname -m)" != "aarch64" ]; then
+            docker run --privileged --rm tonistiigi/binfmt --install arm64
+          fi
+
+      - name: Build and export ARM64 release archives
+        run: |
+          rm -rf ./dist-arm64
+          docker buildx build \
+            --platform linux/arm64 \
+            --file Dockerfile.release \
+            --build-arg VERSION="${{ steps.meta.outputs.version }}" \
+            --output type=local,dest=./dist-arm64 \
+            .
+
+      - name: Verify checksums and architectures
+        run: |
+          ls -lh ./dist-arm64/
+          cd ./dist-arm64 && sha256sum -c SHA256SUMS
+          rm -rf /tmp/verify-node /tmp/verify-miner
+          mkdir -p /tmp/verify-node /tmp/verify-miner
+          tar -xzf wam-coin-*-aarch64-linux-gnu.tar.gz -C /tmp/verify-node
+          tar -xzf wam-miner-*-aarch64-linux-gnu.tar.gz -C /tmp/verify-miner
+          file /tmp/verify-node/*/bin/* /tmp/verify-miner/*/bin/*
+          rm -rf /tmp/verify-node /tmp/verify-miner
+
+      - name: Upload ARM64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wam-arm64-${{ steps.meta.outputs.version }}
+          path: ./dist-arm64/*
+          if-no-files-found: error

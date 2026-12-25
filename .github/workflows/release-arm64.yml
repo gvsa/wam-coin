@@ -1,0 +1,132 @@
+name: Build Linux ARM64 binaries (Self Hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to build (e.g. v0.1.17)'
+        required: true
+        default: 'v0.1.17'
+      publish:
+        description: 'Upload to draft GitHub Release? (Requires an existing annotated git tag)'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64:
+    runs-on: [self-hosted, Linux, gvs]
+    timeout-minutes: 720
+
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: v
+        run: |
+          echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.publish }}" = "true" ]; then
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The tag must match the version the binary will report
+        run: |
+          set -euo pipefail
+          tag="${{ steps.v.outputs.version }}"
+          src="$(python3 -c "
+          import re, pathlib
+          t = pathlib.Path('scripts/patch_upstream.py').read_text(encoding='utf-8')
+          m = re.search(r'^WAM_CLIENT_VERSION\s*=\s*\"([^\"]+)\"', t, re.M)
+          print(m.group(1) if m else '')
+          ")"
+          echo "tag=$tag  source=$src"
+          [ -n "$src" ] || { echo "::error::WAM_CLIENT_VERSION not found in scripts/patch_upstream.py"; exit 1; }
+          if [ "${tag#v}" != "$src" ]; then
+            echo "::error::tag $tag does not match WAM_CLIENT_VERSION $src -- raise the version in the commit you tag"
+            exit 1
+          fi
+
+      - name: Ensure QEMU ARM64 binfmt is active (if building on x86_64)
+        run: |
+          if [ "$(uname -m)" != "aarch64" ]; then
+            docker run --privileged --rm tonistiigi/binfmt --install arm64
+          fi
+
+      - name: Build and export ARM64 release archives
+        run: |
+          rm -rf ./dist-arm64
+          docker buildx build \
+            --platform linux/arm64 \
+            --file Dockerfile.release \
+            --build-arg VERSION="${{ steps.v.outputs.version }}" \
+            --output type=local,dest=./dist-arm64 \
+            .
+
+      - name: Verify checksums, shared libraries, and architectures
+        run: |
+          set -euo pipefail
+          cd ./dist-arm64
+          ls -la
+          sha256sum -c SHA256SUMS
+          mv SHA256SUMS SHA256SUMS-aarch64-linux-gnu
+
+          work="$(mktemp -d)"
+          for a in wam-coin-*.tar.gz wam-miner-*.tar.gz; do
+            tar -xzf "$a" -C "$work"
+          done
+
+          node_bin="$(find "$work" -name wamd -type f | head -1)"
+          miner_bin="$(find "$work" -name wam-miner -type f | head -1)"
+          [ -n "$node_bin" ] || { echo "::error::no wamd in the tarball"; exit 1; }
+          [ -n "$miner_bin" ] || { echo "::error::no wam-miner in the tarball"; exit 1; }
+
+          file "$node_bin" "$miner_bin"
+          file "$node_bin" | grep -q "ARM aarch64" || { echo "::error::wamd is not ARM aarch64"; exit 1; }
+          file "$miner_bin" | grep -q "ARM aarch64" || { echo "::error::wam-miner is not ARM aarch64"; exit 1; }
+
+          # Smoke-test under QEMU user-mode emulation (matches release-linux.yml's no-mining rule)
+          "$node_bin" -version | head -3
+          "$miner_bin" --self-test --no-colour
+
+          rm -rf "$work"
+
+      - name: Upload or create the draft release
+        if: steps.v.outputs.publish == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists -- uploading Linux ARM64 assets to it"
+            gh release upload "$VERSION" \
+              dist-arm64/*.tar.gz \
+              dist-arm64/SHA256SUMS-aarch64-linux-gnu \
+              --clobber
+          else
+            prerelease=""
+            case "$VERSION" in v0.*) prerelease="--prerelease" ;; esac
+            gh release create "$VERSION" \
+              --title "WAM Coin $VERSION" \
+              --notes "Built by GitHub Actions from \`${GITHUB_SHA}\` on ubuntu-22.04 (aarch64)." \
+              --draft \
+              $prerelease \
+              dist-arm64/*.tar.gz \
+              dist-arm64/SHA256SUMS-aarch64-linux-gnu
+          fi
+
+      - name: Keep the artifact even when this was only a test build
+        if: steps.v.outputs.publish != 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wam-coin-aarch64-linux-${{ steps.v.outputs.version }}
+          path: dist-arm64/
+          retention-days: 14

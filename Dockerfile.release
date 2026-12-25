@@ -4,15 +4,32 @@ FROM ubuntu:22.04 AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /src
 
-RUN apt-get update -qq && apt-get install -y --no-install-recommends \
-    build-essential cmake autoconf automake libtool pkg-config \
-    curl patch python3 xz-utils patchelf git ca-certificates \
+# Cache apt downloads and install required build tools (including bsdextrautils for hexdump & ccache)
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update -qq && apt-get install -y --no-install-recommends \
+    build-essential bsdextrautils cmake autoconf automake libtool pkg-config \
+    curl patch python3 xz-utils patchelf git ca-certificates ccache \
     && rm -rf /var/lib/apt/lists/*
 
+# Route gcc/g++ calls through ccache automatically
+ENV PATH="/usr/lib/ccache:${PATH}"
+ENV CCACHE_DIR="/ccache"
+
+# Copy scripts first so upstream fetches stay cached when only source code changes
+COPY scripts/ ./scripts/
+RUN --mount=type=cache,target=/ccache \
+    bash scripts/fetch-upstream.sh
+
+# Copy the rest of your repository
 COPY . .
 
+# Persist depends, OpenSSL, and ccache across version bumps and rebuilds
 ARG VERSION=v0.1.17
-RUN bash scripts/fetch-upstream.sh && \
+RUN --mount=type=cache,target=/ccache \
+    --mount=type=cache,target=/src/build/wam-core/depends/built \
+    --mount=type=cache,target=/src/build/wam-core/depends/sources \
+    --mount=type=cache,target=/src/build/release/openssl \
     WAM_WITH_GUI=0 bash scripts/build_linux.sh && \
     bash scripts/package_release.sh --version "$VERSION"
 
