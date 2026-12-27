@@ -75,7 +75,12 @@ pass=0; fail=0
 
 BACKUP="$(mktemp)"
 cp "$WF" "$BACKUP"
-restore() { cp "$BACKUP" "$WF"; rm -f "$BACKUP"; }
+# The hook counts a day's pushes to GitHub. These are not pushes, so they are
+# counted somewhere else and the real count is left alone.
+export WAM_GITHUB_LOG="$(mktemp)"
+# Nor does proving the hook need a dozen requests to GitHub in one minute.
+export WAM_CI_OFFLINE=1
+restore() { cp "$BACKUP" "$WF"; rm -f "$BACKUP" "$WAM_GITHUB_LOG"; }
 trap restore EXIT INT TERM
 
 SHA="$(git rev-parse HEAD)"
@@ -95,6 +100,12 @@ hook_rc() {
     rc_sha="${3:-$SHA}"
     printf 'refs/heads/main %s refs/heads/main %s\n' "$rc_sha" "$SHA" \
         | WAM_SHIP=1 bash "$HOOK" "$1" "$2" >/dev/null 2>&1
+    echo $?
+}
+
+# The same, with the ref line written out, for what a push does to a ref.
+line_rc() {
+    printf '%s\n' "$2" | WAM_SHIP=1 bash "$HOOK" github "$1" >/dev/null 2>&1
     echo $?
 }
 
@@ -176,6 +187,33 @@ a node backgrounded with -daemon|wamd -daemon
 the miner, mining|./bin/wam-miner --solo --threads 4
 a third-party miner|xmrig -o pool.example.com:3333
 PLANTS
+
+# ---- and what is on GitHub is not undone, WAM_SHIP or not -------------------
+#
+# The rules are proved one by one in test_github_account_guards.py. What is
+# asked here is that the hook reaches them, on the path ship.sh takes.
+HUB=https://github.com/wamcore-dev/wam-blockchain-core.git
+ZERO=0000000000000000000000000000000000000000
+OLD="$(git rev-parse HEAD~1)"
+for c in "a tag deleted|(delete) $ZERO refs/tags/v0.0.1 $OLD" \
+         "a tag moved|refs/tags/v0.0.1 $SHA refs/tags/v0.0.1 $OLD" \
+         "main taken back a commit|refs/heads/main $OLD refs/heads/main $SHA"; do
+    rc="$(line_rc "$HUB" "${c#*|}")"
+    if [ "$rc" -ne 0 ]; then ok "refused: ${c%%|*}"
+    else bad "refused: ${c%%|*}" "the hook let it reach GitHub"; fi
+done
+rc="$(line_rc "$HUB" "refs/heads/main $SHA refs/heads/main $OLD")"
+if [ "$rc" -eq 0 ]; then ok "and main moving forward goes out"
+else bad "and main moving forward goes out" "the hook refused ordinary work (exit $rc)"; fi
+
+# ---- and a release nobody attacked does not leave, for anywhere -------------
+WAM_LAB="$(mktemp -d)"; export WAM_LAB; mkdir "$WAM_LAB/experiments"
+for url in https://gitlab.com/WAMCoin/wam-coin.git "$HUB"; do
+    rc="$(line_rc "$url" "refs/tags/v9.9.9 $SHA refs/tags/v9.9.9 $ZERO")"
+    if [ "$rc" -ne 0 ]; then ok "refused: a release tag nobody attacked, to ${url#https://}"
+    else bad "refused: a release tag nobody attacked" "the hook let v9.9.9 out"; fi
+done
+rm -rf "$WAM_LAB"; unset WAM_LAB
 
 restore
 trap - EXIT INT TERM

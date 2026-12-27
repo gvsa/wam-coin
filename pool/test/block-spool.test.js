@@ -379,18 +379,81 @@ function jm(store, outcome, confirmations = 12) {
         await m._unspool('x');
     });
 
-    await test('spooling happens before the node is asked, in the source', () => {
-        // The order is the whole protection and it cannot be observed from
-        // outside _submitBlock, so it is read. A spool written after the
-        // submit protects nothing: the window it covers is the submit itself.
-        const src = require('fs').readFileSync(require.resolve('../lib/jobManager'), 'utf8');
-        const body = src.slice(src.indexOf('async _submitBlock'));
-        const spoolAt = body.indexOf('this._spool(');
-        const submitAt = body.indexOf('this.daemon.submitBlock(');
-        assert.ok(spoolAt > -1 && submitAt > -1, 'the subject of this assertion is gone');
-        assert.ok(spoolAt < submitAt,
-            'the block is offered to the node before it is written down, so the '
-            + 'window where it exists only in memory is still open');
+    // ---- the write itself, on a redis that is well and on one that is not --
+
+    /** A solved block, handed over the way processShare does it. */
+    const solve = (m) => m._submitBlock({
+        height: 10, coinbaseValue: 5000000000, distributableValue: 4750000000,
+        devFeeAmount: 250000000, serializeBlock: () => Buffer.from('beef', 'hex')
+    }, Buffer.alloc(80), null, {
+        jobId: 'j1', worker: 'Wfinder.rig1', difficulty: 4, powHash: 'ab'.repeat(32)
+    });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    await test('the block is on disk before the node is asked', async () => {
+        const order = [];
+        const s = memStore();
+        const m = jm(s, ACCEPTED);
+        const put = s.put;
+        s.put = async (...a) => { await wait(20); await put(...a); order.push('spooled'); };
+        m.daemon.submitBlock = async () => { order.push('offered'); return ACCEPTED; };
+
+        await solve(m);
+        assert.deepStrictEqual(order, ['spooled', 'offered'],
+            'the block was offered before it was written down, so the window '
+            + 'where it exists only in memory is still open');
+    });
+
+    await test('a redis that never answers does not hold the block back', async () => {
+        const s = memStore();
+        const m = jm(s, ACCEPTED);
+        const put = s.put;
+        s.put = () => new Promise(() => {});
+        let offered = false;
+        m.daemon.submitBlock = async () => { offered = true; return ACCEPTED; };
+
+        await Promise.race([solve(m), wait(2000)]);
+        assert.ok(offered,
+            'two seconds after it was solved the block was still waiting for '
+            + 'redis, and a block is lost to whoever is a second quicker');
+
+        s.put = put;
+        const paid = [];
+        m.on('block', (b) => paid.push(b.worker));
+        await m.drainSpool();
+        assert.deepStrictEqual(paid, ['Wfinder.rig1'],
+            'the block is on the chain and the pool has forgotten it');
+    });
+
+    await test('nor does one that refuses the write lose it', async () => {
+        const s = memStore();
+        const m = jm(s, ACCEPTED);
+        const put = s.put;
+        s.put = async () => { throw new Error('Connection is closed.'); };
+        const paid = [];
+        m.on('block', (b) => paid.push(b.worker));
+
+        await solve(m);
+        await m.drainSpool();
+        assert.deepStrictEqual(paid, [], 'nothing can be read back while it is down');
+
+        s.put = put;
+        await m.drainSpool();
+        assert.deepStrictEqual(paid, ['Wfinder.rig1']);
+        assert.strictEqual(s.live.size, 1, 'and it is written down by then');
+    });
+
+    await test('a block recorded while its write was failing is not written again', async () => {
+        const s = memStore();
+        const m = jm(s, ACCEPTED);
+        const put = s.put;
+        let hash = null;
+        s.put = async (h) => { hash = h; throw new Error('Connection is closed.'); };
+        await solve(m);
+        s.put = put;
+        await m.unspoolRecorded(hash);
+
+        assert.deepStrictEqual(await m.drainSpool(), { offered: 0, settled: 0 });
     });
 
     console.log();

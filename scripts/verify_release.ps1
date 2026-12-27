@@ -286,8 +286,24 @@ $root = (Resolve-Path -LiteralPath $Directory).Path.TrimEnd('\', '/')
 $selfFiles = @('SHA256SUMS', 'SHA256SUMS.asc', 'SIGNING-KEY.asc',
                'verify_release.ps1', 'verify_release.sh')
 $unlisted = @()
-foreach ($item in Get-ChildItem -LiteralPath $Directory -File -Recurse -Force `
+# AND -File IS NOT "EVERY FILE", THE SAME WAY -type f IS NOT.
+#
+# -File keeps items whose PSIsContainer is false, which is every regular file
+# and a symbolic link to a file -- and NOT a directory symbolic link or a
+# junction. One of those, named anything SHA256SUMS does not list, was
+# skipped entirely and this script said every file is accounted for;
+# -Recurse does not descend into it either, so nothing inside was seen.
+#
+# The same finding as `find . -type f` in verify_release.sh. The Windows
+# verifier is the one a Windows downloader runs, and a fix in one of the two
+# is a fix for half the people who are told to run it.
+#
+# Reported by mpit, 10 December 2026.
+foreach ($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force `
                     -ErrorAction SilentlyContinue) {
+    $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    if ($item.PSIsContainer -and -not $isLink) { continue }
+
     $rel = $item.FullName
     if ($rel.StartsWith($root)) { $rel = $rel.Substring($root.Length) }
     $rel = $rel.TrimStart('\', '/') -replace '\\', '/'
@@ -296,12 +312,15 @@ foreach ($item in Get-ChildItem -LiteralPath $Directory -File -Recurse -Force `
     # switch leaves the SWITCH, not the enclosing foreach, so every name
     # after the first match would have fallen through to the check below.
     if ($selfFiles -contains $rel) { continue }
-    if (-not $listed.ContainsKey($rel)) { $unlisted += $rel }
+    if ($listed.ContainsKey($rel)) { continue }
+    if ($isLink) { $rel = "$rel   <- a link" }
+    $unlisted += $rel
 }
 if ($unlisted.Count -gt 0) {
     Write-Host ""
     Write-Bad "these file(s) are here and are NOT in the signed list:"
     foreach ($f in $unlisted) { Write-Say "    $f" }
+    Write-Say "A name marked <- a link is a reparse point. This project ships none."
     Write-Say "SHA256SUMS.asc signs SHA256SUMS and nothing else. A file the list"
     Write-Say "does not name is covered by nothing, whoever gave it to you."
     Write-Host ""

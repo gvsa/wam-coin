@@ -1,14 +1,15 @@
 # ===========================================================================
 #  Build and publish a WAM Coin release.
 #
-#  Pushing a tag is the whole trigger. GitHub builds the binaries on its own
-#  machines and publishes them itself, using a token it issues to this job and
-#  destroys when the job ends. No release token exists on anyone's laptop, and
-#  nobody has to remember to drag files into a browser -- which is exactly how
-#  the first release came to be announced without existing.
+#  PUSHING A TAG STARTS NOTHING HERE. A release is built on machines this
+#  project owns, with the scripts this file calls, and docs/RELEASING.md says
+#  how. This stays for a person to start from the Actions page, once, when a
+#  clean machine that is not ours is worth asking. It builds and it does not
+#  publish.
 #
-#      git tag -a v0.1.0 -m 'first testnet release'
-#      git push origin v0.1.0
+#  It used to start on every tag, so a tag that was moved built the whole
+#  release again. scripts/check_ci_starts_by_hand.py refuses that trigger, in
+#  the sweep and in the pre-push hook.
 #
 #  The build recipe is not written here. It is install.sh, the same script a
 #  user runs, so the published binaries cannot drift from the documented build.
@@ -19,8 +20,6 @@
 name: release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
@@ -537,18 +536,16 @@ jobs:
           # us check the download for himself. A reader following it would
           # conclude the release cannot be verified.
           #
-          # These stay on GitHub rather than moving to wamcoin.org for one
-          # reason: the notes themselves are served from here. If this host is
-          # gone, the page carrying these commands is gone with it, so pointing
-          # them elsewhere buys nothing -- while pointing them here means they
-          # work the instant the release is published, before the site has
-          # been redeployed. The trust anchor was never the host anyway: it is
-          # the fingerprint in SECURITY.md, which verify_release.sh compares.
+          # The files are on wamcoin.org and the checker and the key are in the
+          # repository on GitLab, which is where every page of ours sends a
+          # reader: the checker never comes from the host it checks. The trust
+          # anchor is neither host. It is the fingerprint in SECURITY.md, which
+          # verify_release.sh compares.
           #
           # scripts/check_channels.py now reads every workflow and fails if a
           # name CHANNELS.txt disowns appears in one at all.
-          BASE="https://github.com/wam-coin/wamcore/releases"
-          RAW="https://raw.githubusercontent.com/wam-coin/wamcore/main"
+          BASE="https://wamcoin.org/downloads"
+          RAW="https://gitlab.com/WAMCoin/wam-coin/-/raw/main"
           notes="$(mktemp)"
           {
             if [ -n "$mandatory" ]; then
@@ -598,8 +595,8 @@ jobs:
             # never the transport -- it is the fingerprint in SECURITY.md,
             # which the script compares and which the reader is told to check
             # over HTTPS.
-            echo "curl -LO $BASE/download/$VERSION/SHA256SUMS"
-            echo "curl -LO $BASE/download/$VERSION/SHA256SUMS.asc"
+            echo "curl -LO $BASE/$VERSION/SHA256SUMS"
+            echo "curl -LO $BASE/$VERSION/SHA256SUMS.asc"
             echo "curl -LO $RAW/scripts/verify_release.sh"
             echo "curl -LO $RAW/SIGNING-KEY.asc"
             echo "bash verify_release.sh ."

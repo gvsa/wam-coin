@@ -91,14 +91,15 @@ CAmount GetLifetimeDevFee(const Consensus::Params& consensusParams)
     return nTotal;
 }
 
-CAmount GetVestedPremine(int64_t nBlockTime)
+CAmount GetVestedPremine(int64_t nMedianTimePast)
 {
     CAmount nVested = 0;
     for (int i = 0; i < WAM_PREMINE_TRANCHES; ++i) {
         // A tranche with unlock time 0 is spendable from genesis; the rest
-        // require the chain's median time past to have reached their deadline,
-        // which is precisely what OP_CHECKLOCKTIMEVERIFY enforces on-chain.
-        if (WAM_PREMINE_UNLOCK_TIMES[i] == 0 || nBlockTime >= WAM_PREMINE_UNLOCK_TIMES[i]) {
+        // require the chain's median time past to have gone beyond their
+        // deadline, which is what OP_CHECKLOCKTIMEVERIFY and IsFinalTx come to
+        // between them: nLockTime at least the deadline, and below the median.
+        if (WAM_PREMINE_UNLOCK_TIMES[i] == 0 || nMedianTimePast > WAM_PREMINE_UNLOCK_TIMES[i]) {
             nVested += WAM_PREMINE_TRANCHE_AMOUNT;
         }
     }

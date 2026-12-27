@@ -35,7 +35,7 @@ set -uo pipefail
 
 # The one in SECURITY.md, and nowhere else. Written here without spaces so it
 # can be compared; printed with them so it can be read.
-EXPECT="4BD4A8D3AFD43F5CBCB500E23798462FE00ADBA4"
+EXPECT="AA28623B0341DC69A4B2AC63F9C1D8B0BA7C5A61"
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 
@@ -241,6 +241,26 @@ ok "$checked file(s) match the signed list, byte for byte"
 # included, except the two this verification is made of. `find -print0` and
 # a NUL-separated read, because a file name may contain anything at all --
 # which is the second half of the same finding.
+#
+# AND -type f IS NOT "EVERY FILE" EITHER. IT IS NOT TRUE OF A SYMBOLIC LINK.
+#
+# The third hole in this one check. `find . -type f` skips symbolic links
+# entirely, so a link sitting in a release directory under a name SHA256SUMS
+# does not list was never looked at, and the banner said every file is
+# accounted for. A link named wamd, or libssl.so.3, pointing at anything the
+# reader's machine already has, sat beside a genuine signed release and this
+# script printed "unmodified since it was signed" and exited 0.
+#
+# A listed name is safe either way, because `sha256sum -c` follows the link
+# and hashes what it resolves to. The hole is the unlisted one, which is the
+# half this check exists to be.
+#
+# `! -type d` instead: everything that is not a directory. Symbolic links,
+# and also FIFOs, sockets and device nodes, which are the same claim and the
+# same answer -- this project ships regular files and nothing else, so
+# anything else here is unlisted by construction.
+#
+# Reported by mpit, 10 December 2026.
 listed_names="$(sed 's/^[^ ]*  *[*]\?//' SHA256SUMS)"
 NL=$'\n'
 unlisted_count=0
@@ -274,20 +294,29 @@ while IFS= read -r -d '' f; do
     # one unambiguously, and a download carrying one is hostile by
     # construction. So it is unlisted by definition, before grep is asked
     # anything -- and grep is then only ever handed a single line.
+    # Said about the entry, not guessed from its name. "Not in the signed
+    # list" understates a symbolic link: the project ships none, so one here
+    # was put here.
+    tag=""
+    if [ -L "$f" ]; then
+        tag="   <- a symbolic link. This project ships none."
+    elif [ ! -f "$f" ]; then
+        tag="   <- not a regular file."
+    fi
     if [ "${f#*"$NL"}" != "$f" ]; then
         unlisted_count=$((unlisted_count + 1))
         if [ "$unlisted_count" -le 20 ]; then
-            unlisted_show="$unlisted_show$(printf '%s' "$f" | tr '\n' '?')
+            unlisted_show="$unlisted_show$(printf '%s' "$f" | tr '\n' '?')$tag
 "
         fi
     elif ! printf '%s\n' "$listed_names" | grep -qxF -- "$f"; then
         unlisted_count=$((unlisted_count + 1))
         if [ "$unlisted_count" -le 20 ]; then
-            unlisted_show="$unlisted_show$(printf '%s' "$f" | tr '\n' '?')
+            unlisted_show="$unlisted_show$f$tag
 "
         fi
     fi
-done < <(find . -type f -print0 2>/dev/null)
+done < <(find . ! -type d -print0 2>/dev/null)
 
 if [ "$unlisted_count" -gt 0 ]; then
     bad "$unlisted_count file(s) are here and are NOT in the signed list:"

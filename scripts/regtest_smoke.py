@@ -222,9 +222,11 @@ def main() -> int:
     check("circulating never exceeds the 22,000,000 cap",
           circ <= 22_000_000.0)
     v = supply["founder_vesting"]
-    check("one tranche unlocked, four locked",
+    median = cli("getblockchaininfo")["mediantime"]
+    opened = sum(1 for t in v["schedule"] if median > t["unlock_time"])
+    check(f"{opened} of 5 tranches open, by the chain's median time",
           (round(float(v["unlocked"])), round(float(v["locked"]))),
-          (400000, 1600000))
+          (opened * 400000, (5 - opened) * 400000))
 
     # -----------------------------------------------------------------------
     print("\n[5] the treasury fee is time-limited")

@@ -159,6 +159,38 @@ for f in scripts/psbt_rehearsal.sh scripts/import_founder_key.sh; do
     fi
 done
 
+# ---- 6. and the node it is handed to is on this machine -------------------
+#
+# The import, run whole against a client that writes down how it was called.
+# wam-cli takes rpcconnect from the datadir's wam.conf as well, so a call that
+# does not name the host goes wherever that file says.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cat > "$work/wam-cli" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$work/calls"
+case "\$*" in
+    *listwallets*)       printf '["founder"]\n' ;;
+    *getdescriptorinfo*) cat > /dev/null; printf '{"checksum": "8rhhckhu"}\n' ;;
+    *importdescriptors*) cat > /dev/null; printf '[{"success": true}]\n' ;;
+esac
+EOF
+chmod +x "$work/wam-cli"
+printf '%s\n' "$FAKE_WIF" \
+    | LC_ALL=C.UTF-8 bash scripts/import_founder_key.sh --network regtest \
+    --cli "$work/wam-cli" --datadir "$work" > "$work/out" 2>&1
+
+if ! grep -q 'importdescriptors' "$work/calls" 2>/dev/null; then
+    no "the import never got as far as handing over the key" \
+       "$(tail -3 "$work/out" | tr '\n' ' ')"
+elif elsewhere=$(grep -v -- '-rpcconnect=127\.0\.0\.1 ' "$work/calls"); then
+    no "a call leaves the host to the config file" \
+       "an rpcconnect line in wam.conf decides where the founder key goes" \
+       "$(printf '%s' "$elsewhere" | head -2)"
+else
+    ok "every call the import makes names this machine"
+fi
+
 printf '\n'
 if [ "$failed" -eq 0 ]; then
     printf '%s%s  %s checks: the key stays off the screen and out of argv%s\n\n' \

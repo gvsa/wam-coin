@@ -87,7 +87,7 @@ curl -fs localhost:8081/api/health || echo "WAM node is down"
 
 | | |
 |---|---|
-| Consensus code | compiles; 45 Boost test cases over the WAM consensus layer pass (`wam_devfee`, `wam_monetary`, `wam_pow`, `wam_vesting`) |
+| Consensus code | compiles; 46 Boost test cases over the WAM consensus layer pass (`wam_devfee`, `wam_monetary`, `wam_pow`, `wam_vesting`) |
 | Testnet | running, seed nodes in Germany and Singapore, found by DNS |
 | Mainnet genesis | mined and committed — `d8d3debe…` |
 | Founder key | generated offline, on paper, never on a networked machine |
@@ -167,7 +167,7 @@ hashes per version byte to prove that mainnet addresses *always* start with `W`.
 ```bash
 node pool/test/rewards.test.js
 ```
-56 tests over the payout logic, including the one that matters most: the pool refuses to
+57 tests over the payout logic, including the one that matters most: the pool refuses to
 distribute the consensus treasury output.
 
 ```bash
@@ -189,7 +189,7 @@ the patches themselves are applied during the build.
 |---|---|
 | Maximum supply | **22,000,000 WAM** (hard-coded, unreachable by 0.022 WAM) |
 | **Public mining** | **19,250,000 WAM — 87.50%** |
-| Founder reserve | 2,000,000 WAM (9.09%) — **locked 5 years, on-chain, none of it liquid at launch** <!-- wam:quote-line --> |
+| Founder reserve | 2,000,000 WAM (9.09%) — **five yearly tranches of 400,000, 2027→2031, on-chain** |
 | Operating budget | 750,000 WAM (3.41%) — 5% fee, **expires at block 400,000** |
 | *Founder + operating* | *2,750,000 WAM — **12.50%*** |
 | Initial subsidy | 50 WAM |
@@ -219,7 +219,7 @@ fees, and the treasury 2.5 WAM. Total emission is unchanged, which is what keeps
 
 <!-- wam:quote-begin -->
 ```
-Founder reserve   2,000,000 WAM   5 tranches, NONE liquid at launch.
+Founder reserve   2,000,000 WAM   5 tranches, none at genesis.
                                   Every one behind OP_CHECKLOCKTIMEVERIFY:
                                   2027-09-15 / 2028-09-15 / 2029-09-15 /
                                   2030-09-15 / 2031-09-15

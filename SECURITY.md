@@ -1846,7 +1846,7 @@ Its fingerprint goes here — on this line, in this file, in this repository,
 and in no other place:
 
 ```
-4BD4 A8D3 AFD4 3F5C BCB5  00E2 3798 462F E00A DBA4
+AA28 623B 0341 DC69 A4B2  AC63 F9C1 D8B0 BA7C 5A61
 ```
 
 ```

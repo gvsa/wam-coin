@@ -147,17 +147,21 @@ if [ "${WAM_SKIP_CI_GUARD:-0}" != "1" ]; then
     while read -r _lref lsha _rref _rsha; do
         [ -n "$lsha" ] || continue
         case "$lsha" in *[!0]*) ;; *) continue ;; esac
-        [ -f "$HERE_ROOT/scripts/check_ci_mining.py" ] || continue
-        out="$(cd "$HERE_ROOT" && "$PY" scripts/check_ci_mining.py --ref "$lsha" 2>&1)"
-        rc=$?
-        if [ "$rc" = "1" ]; then
-            printf '%s\n' "$out"
-            ci_fail=1
-            ci_names="$ci_names scripts/check_ci_mining.py(${lsha%"${lsha#????????}"})"
-        elif [ "$rc" = "2" ]; then
-            printf '%s  ??%s    the commit %s could not be read; pushing anyway.\n' \
-                   "$YLW" "$OFF" "${lsha%"${lsha#????????}"}"
-        fi
+        # The second asks whether the push itself would start work there. A
+        # workflow that waits for a person cannot be started by a tag.
+        for g in check_ci_mining.py check_ci_starts_by_hand.py; do
+            [ -f "$HERE_ROOT/scripts/$g" ] || continue
+            out="$(cd "$HERE_ROOT" && "$PY" "scripts/$g" --ref "$lsha" 2>&1)"
+            rc=$?
+            if [ "$rc" = "1" ]; then
+                printf '%s\n' "$out"
+                ci_fail=1
+                ci_names="$ci_names scripts/$g(${lsha%"${lsha#????????}"})"
+            elif [ "$rc" = "2" ]; then
+                printf '%s  ??%s    the commit %s could not be read; pushing anyway.\n' \
+                       "$YLW" "$OFF" "${lsha%"${lsha#????????}"}"
+            fi
+        done
     done <<REFS_IN
 $REFS
 REFS_IN
@@ -165,6 +169,12 @@ REFS_IN
     for g in scripts/check_ci_reruns.py \
              scripts/test/test_ci_never_reaches_the_network.py; do
         [ -f "$HERE_ROOT/$g" ] || continue
+        # The first asks GitHub, so it is asked when GitHub is where this is
+        # going: one request for a push there, and none for the other two.
+        case "$g ${2:-}" in
+            *check_ci_reruns.py*github.com*) ;;
+            *check_ci_reruns.py*) continue ;;
+        esac
         out="$(cd "$HERE_ROOT" && "$PY" "$g" 2>&1)"
         rc=$?
         if [ "$rc" = "2" ]; then
@@ -202,6 +212,47 @@ REFS_IN
         printf '  owner makes, not a step in anybody%s workflow.\n\n' "'s"
         exit 1
     fi
+fi
+
+# ===========================================================================
+#  THEN, FOR GITHUB ALONE: does it undo anything there, or is it one too many?
+# ===========================================================================
+#
+#  Before the WAM_SHIP escape for the same reason as the block above. The
+#  rules and their one exception are in scripts/check_github_push.py.
+if [ -f scripts/check_github_push.py ]; then
+    for cand in "${PY:-}" python3 python py; do
+        [ -n "$cand" ] && [ "$("$cand" -c 'print("ok")' 2>/dev/null)" = "ok" ] || continue
+        printf '%s\n' "$REFS" | "$cand" scripts/check_github_push.py "${1:-}" "${2:-}"
+        [ $? = 1 ] && exit 1
+        break
+    done
+fi
+
+# ===========================================================================
+#  AND FOR A RELEASE TAG, WHEREVER IT GOES: was this code attacked first?
+# ===========================================================================
+#
+#  A tag is pushed once and never moved, so this is the last place the question
+#  can be asked. No laboratory to ask is a refusal here and not a shrug: a
+#  release is the one push that can always wait for the answer.
+if [ -f scripts/check_release_was_attacked.py ]; then
+    while read -r _lref lsha rref _rsha; do
+        case "$rref" in refs/tags/v[0-9]*) ;; *) continue ;; esac
+        case "$lsha" in *[!0]*) ;; *) continue ;; esac
+        attacked=1
+        for cand in "${PY:-}" python3 python py; do
+            [ -n "$cand" ] && [ "$("$cand" -c 'print("ok")' 2>/dev/null)" = "ok" ] || continue
+            "$cand" scripts/check_release_was_attacked.py "${rref#refs/tags/}" "$lsha^{commit}" && attacked=0
+            break
+        done
+        [ "$attacked" = 0 ] || {
+            printf '\n%s%sthis release has not been attacked as it stands%s\n\n' "$BLD" "$RED" "$OFF"
+            printf '  The laboratory comes before the tag: docs/RELEASING.md.\n\n'
+            exit 1; }
+    done <<REFS_IN
+$REFS
+REFS_IN
 fi
 
 # Set by scripts/ship.sh, and by nothing else.

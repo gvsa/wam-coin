@@ -1,7 +1,7 @@
 # What the hosts forbid, and the rules we keep on top of it
 
-Two accounts of this project have been suspended five weeks apart. This file
-exists so that the third one is not lost to a rule nobody here had read.
+This project has lost accounts to rules nobody here had read. This file
+exists so that the next one is not.
 
 **2026-09-24.** A step in `platform-build.yml` mined two regtest blocks on a
 GitHub runner. The account was suspended within the hour, and with it went the
@@ -66,9 +66,16 @@ one, with the operative words:
 | Spam and Inauthentic Activity | "automated excessive bulk activity and coordinated inauthentic activity"; "rank abuse, such as automated starring or following" |
 | Information Usage Restrictions | data from the Service must not be used "for spamming purposes, including for the purposes of sending unsolicited emails to users" |
 | Advertising | a repository "should not be advertising or promotional marketing" |
-| Excessive Bandwidth Use | GitHub "reserve[s] the right to suspend your Account, throttle your file hosting, or otherwise limit your activity" |
+| Excessive Service Use | usage "significantly excessive in relation to other users of similar features" can suspend the account |
 | Site Access and Safety | nothing that "uses our servers to disrupt or to attempt to disrupt" |
 | Intellectual Property, Authenticity | nothing that "impersonates any person or entity" |
+
+Read again on 2026-12-24, with two more that apply here. The Terms of Service
+(section H) allow the API to be cut off for requests that are too frequent, and
+(section B.3) allow one free account to a person. And the page on *Active
+Malware or Exploits* permits research into vulnerabilities, proofs included,
+and recommends that such a repository says plainly what it holds and names a
+contact. `wam-lab` is that kind of repository.
 
 **Enforcement:** "GitHub retains full discretion to take action in response to
 a violation of these policies, including account suspension." No advance
@@ -107,7 +114,22 @@ reason.
    workflow against one commit is what was being done when the second account
    went. *Counted by `scripts/check_ci_reruns.py`, in the sweep. It cannot
    stop the click. It reads the count before the next release instead of
-   after the next suspension.*
+   after the next suspension. From 2026-12-24 it also refuses the third run of
+   a workflow in one day, whatever the commit: a tag that moves gives every
+   run a commit of its own.*
+8. **Nothing on GitHub starts by itself.** Every workflow waits for a person on
+   the Actions page. A push, a tag and a clock start none of them, and a
+   release is built on machines this project owns. *Enforced by
+   `scripts/check_ci_starts_by_hand.py`, in the sweep and in the pre-push
+   hook, which asks it of the commit that is leaving.*
+9. **What is on GitHub is added to, never undone.** A tag is made once, when
+   the tree is quiet, and is not moved. No branch, release or draft is deleted
+   to be made again. If something there really must be undone, that is the
+   owner's decision and not a step in a script. *Enforced for pushes by
+   `scripts/check_github_push.py`, in the hook.*
+10. **A handful of pushes in a day, and one request where one will do.** Six
+    pushes at the most, so commits are batched. No upload and no request to
+    GitHub is retried in a loop. *The same script counts the pushes.*
 
 ## The account itself
 

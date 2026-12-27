@@ -80,6 +80,10 @@ EXEMPT = {
         "only text it ever passes through sed is the tail of a test log it "
         "just produced itself, which is not a tracked document and has no "
         "author to have marked it",
+    "scripts/check_release_was_attacked.py":
+        "it reads three fields at the start of a line in the laboratory's own "
+        "RESULT.md, which is their only place, and compares the bytes of files "
+        "between two commits. It looks for no phrase in any document",
     "scripts/release_watch.py":
         "it greps the stdout of check_release_signed.sh for the lines worth "
         "quoting back to an operator, and a subprocess's output is not a "

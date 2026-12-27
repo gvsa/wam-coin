@@ -774,6 +774,53 @@ def main() -> int:
                             f"are locked (\"{frag}\"); consensus locks all "
                             f"{tranches}")
 
+    # ---- 6b. the reserve is a SCHEDULE, and not a duration -----------------
+    #
+    # The section above asks how many tranches are locked. It deliberately
+    # refuses to read a number with a unit after it, because "locked 5 YEARS"
+    # is a duration and not a count of tranches -- and that refusal is right
+    # for the question it is asking.
+    #
+    # So nothing asked the other question. Five published documents said the
+    # founder reserve is "locked 5 years" while the table beside them listed
+    # five unlock dates beginning 2027-09-15, one year after launch. A reader
+    # takes "locked 5 years" to mean nothing moves for five years, and
+    # 400,000 WAM becomes spendable after one.
+    #
+    # Reported by mehmet, 13 December 2026.
+    #
+    # THERE IS NO TRUE SENTENCE OF THIS SHAPE, WHICH IS WHY IT CAN BE REFUSED
+    # OUTRIGHT.
+    #
+    # The reserve is not locked for a period. It is released on a schedule,
+    # and the only honest way to write that is the schedule: five tranches of
+    # 400,000, 2027 to 2031. Any duration at all is a claim the chain does
+    # not make -- "locked 5 years" is wrong about the first tranche, "locked
+    # 1 year" is wrong about the last -- so this does not compare the number
+    # against anything. It refuses the construction.
+    #
+    # Narrow deliberately: a lock word, then at most two words, then a number
+    # and a unit of time. "The schedule spans 5 years" has no lock word and
+    # is true. "Locked until 2031-09-15" has no duration. "All five tranches
+    # are locked" is the count, which section 6 owns.
+    LOCK_DURATION = re.compile(
+        r"(?:" + LOCKED_WORD + r")"
+        r"(?:\s+\w+){0,2}\s+"
+        r"(?:\d+|" + "|".join(map(re.escape, COUNT_WORD)) + r")\s*"
+        r"(?:-\s*)?(?:years?|yrs?|months?|سنوات|سنة|شهر(?:اً|ا)?)",
+        re.I)
+    for rel in files():
+        for ln, sent in _sentences(_read(ROOT / rel)):
+            if not re.search(RESERVE_WORD, sent, re.I):
+                continue
+            m = LOCK_DURATION.search(sent)
+            if m:
+                bad(f"{rel}:{ln} gives the founder reserve a LOCK DURATION "
+                    f"(\"{m.group(0).strip()}\"). It does not have one: it is "
+                    f"released on a schedule, and the first tranche unlocks "
+                    f"one year after launch. Write the schedule -- five "
+                    f"tranches of 400,000, 2027 to 2031 -- or write nothing.")
+
     # ---- 7. the premine is not at the treasury address ---------------------
     #
     # Reported the same day, same root cause, different change: the founder
