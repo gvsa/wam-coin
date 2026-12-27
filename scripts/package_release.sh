@@ -159,31 +159,18 @@ RX_SRC="${RX_SRC:-$BUILD_BASE/randomx}"
 [ -d "$RX_SRC" ] || fail "RandomX sources not found at $RX_SRC"
 
 RX_BUILD="$WORK/randomx"
-if [ ! -f "$RX_BUILD/librandomx.a" ]; then
-    mkdir -p "$RX_BUILD"
-    (
-        cd "$RX_BUILD"
-        cmake "$RX_SRC" -DARCH="$( [ "$(uname -m)" = "aarch64" ] && echo armv8-a || echo x86-64 )" -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
-            || { tail -20 /tmp/wam_rx_cmake.log; exit 1; }
-        make -j"$JOBS" randomx > /tmp/wam_rx_make.log 2>&1 \
-            || { tail -20 /tmp/wam_rx_make.log; exit 1; }
-    ) || fail "could not build a portable RandomX -- see /tmp/wam_rx_make.log"
-fi
-# Always asked of make, which rebuilds what is older than its source. This ran
-# only when no library was there, so a machine that had packaged a release in
-# August linked that August's library in December -- built before the assembly
-# carried its stack note -- and the v0.1.17 miner shipped with an executable
-# stack that v0.1.13 to v0.1.16 did not have.
+RX_ARCH="$( [ "$(uname -m)" = "aarch64" ] && echo armv8-a || echo x86-64 )"
+
 mkdir -p "$RX_BUILD"
 (
     cd "$RX_BUILD"
-    cmake "$RX_SRC" -DARCH=x86-64 -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
+    cmake "$RX_SRC" -DARCH="$RX_ARCH" -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
         || { tail -20 /tmp/wam_rx_cmake.log; exit 1; }
     make -j"$JOBS" randomx > /tmp/wam_rx_make.log 2>&1 \
         || { tail -20 /tmp/wam_rx_make.log; exit 1; }
 ) || fail "could not build a portable RandomX -- see /tmp/wam_rx_make.log"
 [ -f "$RX_BUILD/librandomx.a" ] || fail "the portable RandomX build produced no library"
-ok "librandomx.a  ARCH=x86-64, not native"
+ok "librandomx.a  ARCH=$RX_ARCH, not native"
 
 # ---------------------------------------------------------------------------
 step "3. the miner, rebuilt for the baseline"
