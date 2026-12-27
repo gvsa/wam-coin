@@ -28,11 +28,11 @@ jobs:
             echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Ensure QEMU ARM64 binfmt is active (if building on x86_64)
-        run: |
-          if [ "$(uname -m)" != "aarch64" ]; then
-            docker run --privileged --rm tonistiigi/binfmt --install arm64
-          fi
+      - name: Set up QEMU
+        if: runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - name: Build and export ARM64 release archives
         run: |
