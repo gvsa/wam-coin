@@ -52,7 +52,11 @@ jobs:
           mkdir -p /tmp/verify-node /tmp/verify-miner
           tar -xzf wam-coin-*-aarch64-linux-gnu.tar.gz -C /tmp/verify-node
           tar -xzf wam-miner-*-aarch64-linux-gnu.tar.gz -C /tmp/verify-miner
-          file /tmp/verify-node/*/bin/* /tmp/verify-miner/*/bin/*
+          for bin in /tmp/verify-node/*/bin/* /tmp/verify-miner/*/bin/*; do
+            info=$(file "$bin")
+            echo "$info"
+            echo "$info" | grep -q "ARM aarch64" || { echo "ERROR: $bin is not ARM64"; exit 1; }
+          done
           rm -rf /tmp/verify-node /tmp/verify-miner
 
       - name: Upload ARM64 release artifacts
