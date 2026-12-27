@@ -167,6 +167,13 @@ run "nothing of ours hashes on CI" "$PY" scripts/check_ci_mining.py
 # to the benefits provided to users". This counts; it cannot stop a click.
 run "a failure is read, not repeated" "$PY" scripts/check_ci_reruns.py
 
+# That one reads the count after the fact. These two are ahead of it: no push
+# starts a build there, and nothing there is deleted, moved or pushed at all
+# hours. The test replays, on a throwaway repository, a release day on which
+# one tag was made three times, and expects its first step alone to go out.
+run "a push starts nothing on CI" "$PY" scripts/check_ci_starts_by_hand.py
+run "GitHub is added to, not undone" "$PY" scripts/test/test_github_account_guards.py
+
 # The two checks above, and the network one further down, were all written
 # after an account was already gone -- and none of them has ever been the
 # thing that STOPPED a push, because each depends on somebody remembering to
@@ -294,6 +301,29 @@ run "the release gate reads --tree" bash scripts/test/test_isolated_network_keep
 # nothing else.
 run "the stranger test needs the signature" bash scripts/test/test_stranger_needs_the_signature.sh
 
+# AND THE VERIFIER'S "EVERY FILE" HAS BEEN WRONG THREE TIMES.
+#
+# Three globs in the top directory, then a name carrying a newline, then
+# `-type f`, which is not true of a symbolic link. Each one let an unsigned
+# file sit beside a genuine release while the script printed "unmodified
+# since it was signed" and exited 0. This is the check every announcement
+# tells a stranger to run.
+run "every file means every entry" bash scripts/test/test_verify_release_unlisted.sh
+
+# That one reads the Windows checker and this one runs it. The fourth time was
+# there: a comma PowerShell took for a second argument, and a planted wamd.exe
+# was accepted while the grep above went on saying the walk was right.
+run "the Windows checker, on Windows" "$PY" scripts/test/test_verify_release_windows.py
+
+# And no release leaves that the laboratory did not attack as it stands. The
+# question itself is asked by the push guard, of the tag, on the day.
+run "a release is attacked first" "$PY" scripts/test/test_release_was_attacked.py
+
+# And the installer calls that verifier, so the directory it hands it has to
+# hold what was signed and nothing the installer itself made. It did not,
+# which is why it worked once.
+run "the installer works twice" bash scripts/test/test_install_release_is_rerunnable.sh
+
 # AND NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN.
 #
 # Two GitHub accounts have been suspended for this, and the second one did
@@ -325,6 +355,33 @@ run "CI cannot reach our network"  "$PY" scripts/test/test_ci_never_reaches_the_
 #
 # Reported by Fahrizal, 18 November 2026.
 run "the founder key stays off the screen" bash scripts/test/test_secret_redaction.sh
+
+# AND THE CEREMONY DOES NOT WRITE OVER WHAT IS ALREADY AT THE PATH.
+#
+# The mode argument to os.open applies on creation only, so --out opened an
+# existing 0644 file, wrote the founder key into it, and printed "(mode
+# 0600)". Without O_EXCL it followed a symbolic link too. And O_TRUNC
+# destroyed what was there, which at that path is most likely an earlier
+# ceremony's only copy.
+run "a key file is created, not overwritten" \
+    "$PY" scripts/test/test_key_files_are_created_not_overwritten.py
+
+# And the one subcommand that holds a treasury key would send it to any node
+# named: signrawtransactionwithkey posts the WIF to whatever it reaches, over
+# HTTP, and --rpcconnect accepted anything.
+run "the key is signed with, not sent" \
+    "$PY" scripts/test/test_signing_stays_on_this_machine.py
+
+# AND THE OPERATOR'S PANEL IS REACHED BY THE OPERATOR'S BROWSER, WHICH IS NOT
+# THE SAME THING AS BY THE OPERATOR.
+#
+# ops.py binds to 127.0.0.1 and its header took that for the whole guard. No
+# other machine can reach it; a page at a name resolved to 127.0.0.1 after
+# the fact is the same origin to this machine's browser, and read everything
+# the panel knows -- which the same file calls a map for anybody who wants to
+# attack this network.
+run "the panel serves this machine only" \
+    "$PY" scripts/test/test_ops_panel_serves_this_machine.py
 
 # "A list of who runs a node is a list of who can be attacked" is written in
 # explorer/lib/network.js, which exists to avoid publishing one -- and three
@@ -410,6 +467,22 @@ run "the published constants are the enforced ones" \
 # checked against each other.
 run "pool, miner and node agree on addresses" \
     "$PY" scripts/check_address_agreement.py
+
+# AND ONE OUTPUT SCRIPT IS ONE PAYEE.
+#
+# bech32 is case-insensitive, so wam1q... and WAM1Q... are two strings and one
+# output script. The pool keyed balances by the string a miner typed, so one
+# miner could hold two balances -- and the node refuses a batch carrying both,
+# every 600 seconds, for ever, taking every other miner in that batch with it.
+#
+# pool/test/address-case-fold.test.js proves the fold at the doors a test can
+# instantiate. StratumClient is not exported, so the line that actually puts
+# an identity into the PPLNS window cannot be driven from a test -- and it is
+# the line a future edit is most likely to write back unfolded, because the
+# unfolded version is the shorter thing to type. This reads the source.
+#
+# Reported by Pixel, 16 December 2026, and by Rein, 22 December 2026.
+run "one script is one payee"    "$PY" scripts/check_address_fold.py
 
 # AND EVERY OPERATOR SCRIPT STARTS AGAINST EVERY CONFIG WE SHIP.
 #

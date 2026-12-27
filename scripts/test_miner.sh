@@ -118,9 +118,10 @@ mkdir -p "$OUT"
 # job takes it back -- including the half that costs us. The bound the third
 # report broke was stated in a commit message and asserted nowhere, which is
 # exactly how it stayed false.
-TESTS=(address_test fuzz_solo_template plaintext_test rpc_limits_test
+TESTS=(address_test fuzz_solo_template plaintext_test reconnect_backoff_test
+       rpc_limits_test
        seed_anchor_test seed_flap_test seed_future_epoch_test
-       seed_no_veto_test solo_jobs_test
+       seed_no_veto_test solo_jobs_test solo_memory_test
        solo_template_test stratum_bounds_test stratum_hostile_test
        stratum_state_test tls_test webui_test)
 

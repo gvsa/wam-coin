@@ -62,6 +62,10 @@
 function attachBlockAccounting({ jobManager, shareProcessor, log, inOrder }) {
     jobManager.on('block', (share) => {
         inOrder(`block ${share.height}`, async () => {
+            // The ordinary path has just recorded the share. A block out of
+            // the spool may have been separated from its own, and if that
+            // cannot be put right now the drain will offer both again.
+            if (share.fromSpool) await shareProcessor.recordWinningShare(share);
             await shareProcessor.recordBlock(share);
 
             if (await shareProcessor.isAccountedFor(share.blockHash)) {

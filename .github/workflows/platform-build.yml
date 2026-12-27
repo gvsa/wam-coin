@@ -3,7 +3,9 @@
 #                    it still agree with the chain when it is?
 # ===========================================================================
 #
-#  Run it by hand from the Actions tab, or push to a branch under platform/.
+#  Run it by hand from the Actions tab, once. No push starts it:
+#  scripts/check_ci_starts_by_hand.py refuses a trigger that would, and
+#  scripts/build_windows.sh does the Windows half on a machine of ours.
 #
 #  WHY THIS IS A SEPARATE WORKFLOW AND NOT PART OF release.yml
 #
@@ -68,9 +70,14 @@ on:
         required: false
         type: boolean
         default: false
-  push:
-    branches:
-      - 'platform/**'
+      # One platform at a time. A macOS question should not cost an hour of
+      # cross-building Qt for Windows first, on machines that are not ours.
+      only:
+        description: 'Which platform to build'
+        required: false
+        type: choice
+        default: macos
+        options: [macos, windows, all]
 
 permissions:
   contents: read
@@ -122,35 +129,10 @@ jobs:
           echo "v=$v" >> "$GITHUB_OUTPUT"
           echo "### Packaging as \`$v\`" >> "$GITHUB_STEP_SUMMARY"
 
-          # THE WALLET SWITCH, AND WHY A BRANCH NAME CAN SET IT.
-          #
-          # with_gui is an input, and inputs exist only on a run somebody
-          # started by hand in a browser. Everything else in this project is
-          # driven from a terminal, and the one platform whose wallet cannot
-          # be tested anywhere but here is macOS -- so the test that matters
-          # most was the one test nobody at a keyboard could start.
-          #
-          # A push to platform/gui-* now means the same thing as ticking the
-          # box. The branch name is the request, which is how the rest of this
-          # repository works.
-          gui=false
-          case "${{ github.ref }}" in refs/heads/platform/gui-*) gui=true ;; esac
-          if [ "${{ github.event.inputs.with_gui }}" = "true" ]; then gui=true; fi
-          echo "gui=$gui" >> "$GITHUB_OUTPUT"
-
-          # AND WHICH PLATFORMS, FOR THE SAME REASON.
-          #
-          # A wallet fix for macOS used to cost an hour of cross-building Qt
-          # for Windows before the Mac was even reached, every time, on a
-          # queue this repository shares with everybody else's free builds.
-          # A branch ending in -macos asks for the Mac alone; -windows for
-          # Windows alone. Anything else builds both, which stays the default
-          # because a release needs both.
-          only=all
-          case "${{ github.ref }}" in
-            *-macos)   only=macos ;;
-            *-windows) only=windows ;;
-          esac
+          gui="${{ github.event.inputs.with_gui }}"
+          echo "gui=${gui:-false}" >> "$GITHUB_OUTPUT"
+          only="${{ github.event.inputs.only }}"
+          only="${only:-macos}"
           echo "only=$only" >> "$GITHUB_OUTPUT"
           echo "platforms: $only" >> "$GITHUB_STEP_SUMMARY"
           echo "the graphical wallet is $([ "$gui" = true ] && echo 'built' || echo 'skipped')" \

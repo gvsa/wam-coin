@@ -50,6 +50,7 @@ import base64
 import decimal
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import subprocess
@@ -666,7 +667,63 @@ def _wif_problem(s):
     return None
 
 
+LOOPBACK_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost")
+
+
+def _require_loopback(host):
+    """Refuse any signing node that is not on this machine.
+
+    THE ONE SUBCOMMAND THAT HOLDS THE KEY WOULD SEND IT ANYWHERE.
+
+    `sign` is described in its own help text as "sign it where the key is
+    (offline)", and the whole design of this tool is a plan that crosses
+    removable media to a machine that has never been on a network. But
+    --rpcconnect defaulted to 127.0.0.1 and accepted anything, and
+    signrawtransactionwithkey sends the WIF to whatever node it reaches.
+
+    So one wrong word on the command line -- a host copied from the plan
+    step, which legitimately talks to a remote node, or a tab-complete from
+    shell history -- posts the treasury private key to another machine over
+    HTTP with no transport encryption at all. There is no error, because the
+    remote node signs it perfectly well and returns a valid transaction. The
+    key has simply been somewhere else, which for this key is the entire
+    threat model.
+
+    There is no override. A node reachable only at a bridge or VLAN address
+    is a node the key crosses a network to reach, and the answer there is a
+    port forward to loopback, not a flag.
+
+    Reported by mpit, 10 December 2026.
+    """
+    h = str(host or "").strip().strip("[]").lower()
+    if h in LOOPBACK_NAMES:
+        return
+    try:
+        addr = ipaddress.ip_address(h)
+    except ValueError:
+        die("--rpcconnect must name this machine, and %r is a name this tool\n"
+            "    will not resolve for you. The key would be sent to whatever\n"
+            "    that name points at. Use 127.0.0.1, ::1, or localhost.\n"
+            "    Nothing was signed and no key was asked for." % host)
+    if not addr.is_loopback:
+        die("--rpcconnect is %s, which is NOT this machine.\n"
+            "\n"
+            "    signrawtransactionwithkey sends the private key to the node it\n"
+            "    reaches, over HTTP, with no transport encryption. This\n"
+            "    subcommand signs where the key is; it does not carry the key to\n"
+            "    a node.\n"
+            "\n"
+            "    If the node is in a container or a VM, forward its RPC port to\n"
+            "    127.0.0.1 and point this at that. There is no flag for the\n"
+            "    other thing.\n"
+            "\n"
+            "    Nothing was signed and no key was asked for." % addr)
+
+
 def cmd_sign(args):
+    # BEFORE THE FILES ARE READ AND LONG BEFORE THE KEY IS TYPED.
+    _require_loopback(getattr(args, "rpcconnect", "127.0.0.1"))
+
     parts = max(1, int(getattr(args, "parts", 1) or 1))
     names = ([args.infile] if parts == 1
              else [_part_name(args.infile, i, parts)
@@ -1063,7 +1120,11 @@ def main():
     p.add_argument("--in", dest="infile", default="treasury-plan.json")
     p.add_argument("--out", default="treasury-signed.json")
     p.add_argument("--cli", default="wam-cli")
-    p.add_argument("--rpcconnect", default="127.0.0.1")
+    p.add_argument("--rpcconnect", default="127.0.0.1",
+                   help="the signing node, which must be on THIS machine: "
+                        "127.0.0.1, ::1 or localhost. This subcommand sends "
+                        "the private key to the node it reaches, so a remote "
+                        "address is refused and there is no override.")
     p.add_argument("--port", type=int, default=9554)
     p.add_argument("--rpcuser", default="")
     p.add_argument("--rpcpassword", default="")

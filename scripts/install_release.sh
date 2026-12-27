@@ -75,6 +75,26 @@ PATHDIR="${PATHDIR:-/usr/local/bin}"
 BASE="${WAM_DOWNLOADS:-https://wamcoin.org/downloads}/v${V}"
 WORK="$ROOT/wam-v${V}"
 
+# THE VERIFIED DIRECTORY HOLDS WHAT WAS SIGNED, AND NOTHING THIS SCRIPT MADE.
+#
+# Downloads and extraction used to share one directory, and verify_release.sh
+# -- which this script calls rather than reimplement, deliberately -- checks
+# that every file in the directory it is given is named in SHA256SUMS. So the
+# FIRST run worked and the second did not: by then $WORK also held the two
+# unpacked trees, several hundred files the signed list does not name, and
+# the verifier reported them and refused. Nothing was installed, on a script
+# whose own message says "Then run this script again".
+#
+# An installer that only works once is an installer that fails on the day it
+# matters -- a re-run after a missing library is installed, after a partial
+# download, or on the next release with a stale directory beside it.
+#
+# Reported by mpit, 10 December 2026, as "not re-runnable in its own
+# directory". The fix is not a looser verifier: dist/ is exactly the signed
+# files, for ever, and anything this script produces goes somewhere else.
+DIST="$WORK/dist"
+UNPACK="$WORK/unpacked"
+
 # Resolved HERE, before the cd below, and not where it is used.
 #
 # It used to be computed further down, next to the verifier call that needs
@@ -91,8 +111,22 @@ WORK="$ROOT/wam-v${V}"
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 printf '\n%sinstalling WAM v%s%s\n' "$BLD" "$V" "$OFF"
-mkdir -p "$WORK"
-cd "$WORK"
+mkdir -p "$DIST" "$UNPACK"
+
+# A directory from before the split: move the signed files down into dist/ so
+# this run verifies the same bytes it would have downloaded. Nothing is
+# deleted -- the old unpacked trees are simply no longer in the directory
+# being verified, and a tree left on disk has never hurt anybody.
+for f in "SHA256SUMS" "SHA256SUMS.asc" "SIGNING-KEY.asc" \
+         "wam-coin-v${V}-x86_64-linux-gnu.tar.gz" \
+         "wam-miner-v${V}-x86_64-linux-gnu.tar.gz"; do
+    if [ -f "$WORK/$f" ] && [ ! -e "$DIST/$f" ]; then
+        mv -- "$WORK/$f" "$DIST/$f"
+        printf '  moved     %s into dist/\n' "$f"
+    fi
+done
+
+cd "$DIST"
 
 for f in "wam-coin-v${V}-x86_64-linux-gnu.tar.gz" \
          "wam-miner-v${V}-x86_64-linux-gnu.tar.gz" \
@@ -102,7 +136,10 @@ for f in "wam-coin-v${V}-x86_64-linux-gnu.tar.gz" \
         printf '  have      %s\n' "$f"
     else
         printf '  fetching  %s\n' "$f"
-        curl -fsSL -o "$f" "$BASE/$f"
+        # Moved in when it is whole. A connection that drops half way leaves
+        # half a file, and the next run would say "have" and never fetch it.
+        curl -fsSL -o "../$f.part" "$BASE/$f"
+        mv -- "../$f.part" "$f"
     fi
 done
 
@@ -155,18 +192,20 @@ printf '\n  %ssignature and checksums%s\n' "$BLD" "$OFF"
 # Nothing was installed either way, which is why this survived: the dangerous
 # outcome never happened, only the useless one. Only the condition of an `if`
 # is exempt from errexit.
-if vout="$(bash "$VERIFY" "$WORK" 2>&1)"; then vrc=0; else vrc=$?; fi
+if vout="$(bash "$VERIFY" "$DIST" 2>&1)"; then vrc=0; else vrc=$?; fi
 printf '%s\n' "$vout" | sed 's/^/    /'
 if [ "$vrc" -ne 0 ]; then
     printf '\n  %sthe release did not verify -- nothing was installed%s\n\n' "$RED" "$OFF"
     exit 1
 fi
 
-tar -xzf "wam-coin-v${V}-x86_64-linux-gnu.tar.gz"
-tar -xzf "wam-miner-v${V}-x86_64-linux-gnu.tar.gz"
+# -C, so the verified directory stays exactly the signed files. Extracting
+# into it is what made the second run fail.
+tar -xzf "wam-coin-v${V}-x86_64-linux-gnu.tar.gz"  -C "$UNPACK"
+tar -xzf "wam-miner-v${V}-x86_64-linux-gnu.tar.gz" -C "$UNPACK"
 
-NODE_DIR="$WORK/wam-coin-v${V}/bin"
-MINER_BIN="$WORK/wam-miner-v${V}/wam-miner"
+NODE_DIR="$UNPACK/wam-coin-v${V}/bin"
+MINER_BIN="$UNPACK/wam-miner-v${V}/wam-miner"
 for f in "$NODE_DIR/wamd" "$NODE_DIR/wam-cli" "$MINER_BIN"; do
     [ -x "$f" ] || { printf '  %smissing after unpacking: %s%s\n\n' "$RED" "$f" "$OFF"; exit 1; }
 done

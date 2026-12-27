@@ -1,7 +1,38 @@
 # Cutting a release
 
-Four commands from a tag to a signed, public release. The order matters and
-the reason for each is below it.
+A release is attacked, built and tried on machines this project owns, signed
+by the founder, uploaded to our own host, and tagged last. The order matters
+and the reason for each step is below it.
+
+## 0. Attack it first
+
+[wam-lab](https://gitlab.com/WAMCoin/wam-lab) keeps one experiment for every
+release, from v0.1.18 on. Copy the last one, write its question from what
+`git log <last tag>..main` says was fixed, commit the question, and only then
+run it: every attack against the last published version and against this one,
+with a real node on a private regtest chain, a real Redis, the real pool and
+miner and the files people download. What still succeeds is repaired and
+attacked again. The result says
+
+```
+Release: v0.1.18
+Attacked: <the full commit>
+Outcome: works with changes
+```
+
+and this asks whether the release may leave:
+
+```
+python3 scripts/check_release_was_attacked.py v0.1.18
+```
+
+The push guard asks the same when the tag is pushed, for any home. If anything
+people run has changed since, other than the version number, the answer is no
+and the release is attacked again. That takes five minutes.
+
+A unit test cannot stand in for it, because it is written by the hand that
+wrote the fix. The first release attacked this way had four repairs of its own
+that were wrong, and no test we had said so.
 
 ## 1. Move every documented version
 
@@ -25,7 +56,7 @@ documents name the tag and the tag is built from the documents.
 ## 1b. If the node gained or lost an option, regenerate the example config
 
 ```
-bash scripts/gen_wam_conf.sh <dir holding the newly built wamd>
+bash scripts/gen_wam_conf.sh <bin/ of the unpacked Linux release archive>
 git add share/examples/wam.conf && git commit
 ```
 

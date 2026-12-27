@@ -32,9 +32,10 @@
 //  ever does reach maturation, it stops and says the double is the problem.
 // ===========================================================================
 
-const { CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
+const { SCRIPTS, CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
         REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
-        CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME } = require('../lib/atomic');
+        CREDIT_SHARE_NAME, CLAIM_PAYMENT_NAME,
+        COMMIT_PAYMENT_NAME } = require('../lib/atomic');
 
 /**
  * Give a double the real commands, over the maps it already uses.
@@ -194,14 +195,16 @@ function attachAtomic(fake, hash, list, store) {
     // arrived twice from a miner, from a race, or from the client re-sending
     // a command whose reply was lost.
     fake[CREDIT_SHARE_NAME] =
-        async (powKey, roundKey, pplnsKey, hashrateKey,
-               proof, worker, difficulty, entry, windowSize, now) => {
+        async (powKey, roundKey, pplnsKey, hashrateKey, winnersKey,
+               proof, worker, difficulty, entry, windowSize, now, block) => {
             if (fake._shareFails) {
                 throw new Error(typeof fake._shareFails === 'string'
                     ? fake._shareFails : 'the share accounting was refused');
             }
+            if (block !== '' && sets(winnersKey).has(block)) return 0;
             if (sets(powKey).has(proof)) return 0;
             sets(powKey).add(proof);
+            if (block !== '') sets(winnersKey).add(block);
             // a number, not a string: this mirrors HINCRBYFLOAT, which is
             // what the doubles that read this field implement themselves
             const held = Number(hash(roundKey).get(worker) || 0);
@@ -210,6 +213,66 @@ function attachAtomic(fake, hash, list, store) {
             list(pplnsKey).splice(Number(windowSize));
             zadd(hashrateKey, Number(now), entry);
             return 1;
+        };
+
+    // THE CLAIM, WHICH IS ALSO THE CHECK.
+    //
+    // Two properties, and a double with only the first would let the fix pass
+    // while proving nothing:
+    //
+    //   EXACTLY ONE CLAIMANT. The same property the plain SET ... NX had.
+    //
+    //   AND A STALE BATCH CLAIMS NOTHING. The marker being free is not enough:
+    //   it is free precisely BECAUSE the run that cleared it has already paid
+    //   these balances. A double that only modelled NX would answer "claimed"
+    //   to the stale batch, which is the bug.
+    //
+    // It works through the double's OWN get and set, so a test asking "is the
+    // marker there?" reads the same store the claim wrote -- and a double that
+    // has neither says so rather than inventing an answer.
+    fake[CLAIM_PAYMENT_NAME] =
+        async (inflightKey, balancesKey, intent, ...payouts) => {
+            if (fake._claimFails) {
+                throw new Error(typeof fake._claimFails === 'string'
+                    ? fake._claimFails : 'connection lost before the claim');
+            }
+            if (typeof fake.get !== 'function' || typeof fake.set !== 'function') {
+                throw new Error(
+                    `${CLAIM_PAYMENT_NAME} needs this double's own get and ` +
+                    'set: the marker it claims is a plain string key, and a ' +
+                    'private store would answer a test about nothing. Give ' +
+                    'the double attachSet() rather than letting the claim ' +
+                    'always succeed.');
+            }
+            if (payouts.length < 2) {
+                throw new Error(
+                    'wamClaimPayment refused: no payouts to claim for');
+            }
+            const held = await fake.get(inflightKey);
+            if (held !== null && held !== undefined) return [0, ''];
+
+            const whole = /^\d+$/;
+            const integer = /^-?\d+$/;
+            for (let i = 0; i < payouts.length; i += 2) {
+                const who = payouts[i];
+                const amount = String(payouts[i + 1]);
+                if (!whole.test(amount)) {
+                    throw new Error('wamClaimPayment refused: amount for ' +
+                                    `${who} is not a whole number of satoshi`);
+                }
+                const owed = hash(balancesKey).get(who);
+                if (owed !== undefined && !integer.test(String(owed))) {
+                    throw new Error('wamClaimPayment refused: balance for ' +
+                                    `${who} is not an integer`);
+                }
+                if (owed === undefined || Number(owed) < Number(amount)) {
+                    return [-1, who];
+                }
+            }
+            if (await fake.set(inflightKey, intent, 'NX') !== 'OK') {
+                return [0, ''];
+            }
+            return [1, ''];
         };
 
     // THE PAYMENT COMMIT, WITH THE TXID AS ITS IDENTITY.
@@ -238,6 +301,11 @@ function attachAtomic(fake, hash, list, store) {
             // a refusal ever happening -- and the refusal is the whole case.
             // These are the script's own checks, in the script's own order:
             // all of them before the first write.
+            // Asked first, and asked without writing: the below-zero check
+            // is falsified by the commit itself, so a re-sent command must
+            // reach the txid before it reaches that. See the script.
+            if (sets(doneKey).has(txid)) return 0;
+
             const whole = /^\d+$/;
             const integer = /^-?\d+$/;
             const refuse = (why) => {
@@ -252,12 +320,16 @@ function attachAtomic(fake, hash, list, store) {
                 if (owed !== undefined && !integer.test(String(owed))) {
                     refuse(`balance for ${who} is not an integer`);
                 }
+                if (owed === undefined || Number(owed) < Number(payouts[i + 1])) {
+                    refuse(`${who} is owed ${owed === undefined ? '0' : owed} ` +
+                           `and this payment deducts ${payouts[i + 1]}, which ` +
+                           'would drive the balance below zero');
+                }
                 const sent = hash(paidKey).get(who);
                 if (sent !== undefined && !integer.test(String(sent))) {
                     refuse(`paid total for ${who} is not an integer`);
                 }
             }
-            if (sets(doneKey).has(txid)) return 0;
             sets(doneKey).add(txid);
             committed.add(txid);
             for (let i = 0; i < payouts.length; i += 2) {
@@ -274,6 +346,25 @@ function attachAtomic(fake, hash, list, store) {
             unset(postponedKey);
             return 1;
         };
+
+    // EVERY SCRIPT, OR SAY WHICH ONE IS MISSING.
+    //
+    // A name added to the pool and not to this file left the double without
+    // that command, and defineAtomicCommands then refused the double with an
+    // error about atomicity -- in six test files at once, none of which had
+    // anything to do with the new script. Worse, a test that reached for the
+    // missing NAME got undefined, wrapped `fake[undefined]`, and asserted
+    // against a command that was never touched: a test that could not look,
+    // reporting that it had looked.
+    const missing = SCRIPTS.map((s) => s.name)
+        .filter((n) => typeof fake[n] !== 'function');
+    if (missing.length) {
+        throw new Error(
+            `attachAtomic models every script but ${missing.join(', ')}. The `
+            + 'pool requires it, so a double without it is a double that '
+            + 'cannot be used -- add it here rather than letting each suite '
+            + 'discover it as an error about something else.');
+    }
     return fake;
 }
 
@@ -318,10 +409,12 @@ function attachSet(fake, strings, before) {
  * @param which  which commands to refuse; all of them by default
  */
 function attachUnsupported(fake, why, which) {
-    for (const name of which ||
-         [CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
-          REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
-          CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME]) {
+    // The list is DERIVED from the pool's own, not written out again here.
+    // It was written out again here, and the copy went stale the first time a
+    // script was added: defineAtomicCommands refused every double that used
+    // this function, with an error about atomicity, in six test files at once.
+    // A second copy of a list is a list that is already wrong.
+    for (const name of which || SCRIPTS.map((s) => s.name)) {
         fake[name] = async () => {
             throw new Error(
                 `${name} was called on a double that does not model it: ` +
@@ -337,5 +430,5 @@ module.exports = {
     attachAtomic, attachSet, attachUnsupported,
     CLAIM_AND_RECORD_NAME, CLAIM_FROM_LIST_AND_RECORD_NAME,
     REWRITE_IF_PENDING_NAME, RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
-    CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME
+    CREDIT_SHARE_NAME, CLAIM_PAYMENT_NAME, COMMIT_PAYMENT_NAME
 };

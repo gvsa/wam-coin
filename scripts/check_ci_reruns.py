@@ -36,6 +36,12 @@
 #  run again. One retry for a genuine flake is a retry. The third run of the
 #  same workflow against the same commit is the pattern that cost an account.
 #
+#  AND THE THIRD IN ONE DAY, WHATEVER THE COMMIT
+#
+#  The count was per commit and nothing else, so a tag deleted and pushed again
+#  on a new commit was one run each time. Six builds in a day passed this check
+#  that way. Their machines are spent the same whether the commit moved or not.
+#
 #  WHAT IT CANNOT DO
 #
 #  It cannot stop the click. It counts what already happened, which is the
@@ -50,21 +56,40 @@
 # ===========================================================================
 
 import collections
+import datetime
 import json
+import os
+import pathlib
 import subprocess
 import sys
 
-REPO = "wam-coin/wamcore"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import github_homes  # noqa: E402  -- needs the path above
 
 # Two runs of one workflow against one commit is a retry. Three is the thing
 # that was being done when the account went.
 LIMIT = 2
+A_DAY = datetime.timedelta(hours=24)
 
 GRN, RED, YLW, BLD, OFF = "\033[32m", "\033[31m", "\033[33m", "\033[1m", "\033[0m"
 
 
-def runs():
-    """Every workflow run GitHub still holds, or None if it cannot be asked.
+def repos():
+    """The GitHub repositories this checkout pushes to, asked of git itself.
+
+    This was a constant, and it went on naming a home the project had left.
+    A repository that is gone answers nothing, so every push was told the
+    question could not be asked -- about an account nobody was using.
+    """
+    return github_homes.live_repos(ROOT)
+
+
+def runs(repo):
+    """The last hundred workflow runs, or None if they cannot be asked for.
+
+    One request. A guard on how much this project asks of GitHub does not walk
+    every page it holds, and the pattern it looks for is in the newest.
 
     subprocess.run RAISES when the binary is not there. It does not come back
     with a non-zero status, so "gh is missing" -- which the message in main()
@@ -80,20 +105,19 @@ def runs():
     pattern that cost an account on 29 October. Nothing had been measured.
     A false alarm on this row in particular is how the true one gets ignored.
 
-    The timeout is the same lesson one step further on: `gh api --paginate`
-    walks every run GitHub still holds, and on a slow link it had no bound at
-    all. TimeoutExpired is a SubprocessError, so both ways of failing to ask
-    arrive here as None, and main() turns None into exit 2 -- "could not
-    run", which the sweep reports as such instead of counting it a failure.
+    The timeout is the same lesson one step further on. TimeoutExpired is a
+    SubprocessError, so both ways of failing to ask arrive here as None, and
+    main() turns None into exit 2 -- "could not run", which the sweep reports
+    as such instead of counting it a failure.
 
     check_components.py, one file away, has asked gh this way all along.
     """
     try:
         p = subprocess.run(
-            ["gh", "api", "--paginate",
-             f"repos/{REPO}/actions/runs?per_page=100",
+            ["gh", "api",
+             f"repos/{repo}/actions/runs?per_page=100",
              "--jq", ".workflow_runs[] | {name, head_sha, conclusion, created_at}"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, timeout=30,
             encoding="utf-8", errors="replace")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -110,56 +134,73 @@ def runs():
     return out
 
 
-def main():
-    print(f"\n{BLD}is a failing job being run again instead of read?{OFF}")
+def crowded(data):
+    """[(workflow, how many, the day it began)] for every third run in a day."""
+    by = collections.defaultdict(list)
+    for r in data:
+        by[r["name"]].append(datetime.datetime.fromisoformat(
+            r["created_at"].replace("Z", "+00:00")))
+    out = []
+    for name, times in sorted(by.items()):
+        times.sort()
+        most, began = max((sum(1 for u in times if t <= u < t + A_DAY), t) for t in times)
+        if most > LIMIT:
+            out.append((name, most, began.date().isoformat()))
+    return out
 
-    if "--offline" in sys.argv:
-        print(f"  {YLW}skipped{OFF}  --offline, so GitHub was not asked")
-        print()
-        return 2
 
-    data = runs()
-    if data is None:
-        print(f"  {YLW}!!{OFF}    GitHub could not be asked -- gh is missing, "
-              f"unauthenticated,")
-        print(f"          or the network is down. Nothing here says the "
-              f"pattern is absent.")
-        print()
-        return 2
-
+def judge(repo, data):
+    """Print what one repository's runs say. True when the pattern is there."""
     if not data:
-        print(f"  {GRN}ok{OFF}    no workflow run exists on {REPO}")
-        print()
-        print(f"  {GRN}{BLD}nothing has been run, so nothing has been "
-              f"re-run{OFF}\n")
-        return 0
-
+        print(f"  {GRN}ok{OFF}    nothing has ever run on {repo}")
+        return False
     per = collections.Counter((r["name"], r["head_sha"]) for r in data)
     heavy = sorted(((n, sha, c) for (n, sha), c in per.items() if c > LIMIT),
                    key=lambda t: -t[2])
-
+    days = crowded(data)
     failed = sum(1 for r in data if r.get("conclusion") == "failure")
-    print(f"  {GRN}ok{OFF}    {len(data)} run(s) seen, {failed} of them failed")
+    print(f"  {GRN}ok{OFF}    {repo}: {len(data)} run(s) seen, {failed} of them failed")
+    for name, sha, c in heavy[:8]:
+        print(f"  {RED}FAIL{OFF}  {c:>3} runs of {name} on one commit, {sha[:7]}")
+    for name, c, day in days[:8]:
+        print(f"  {RED}FAIL{OFF}  {c:>3} runs of {name} within 24 hours, from {day}")
+    return bool(heavy or days)
 
-    if heavy:
-        print(f"  {RED}FAIL{OFF}  {len(heavy)} workflow/commit pair(s) run more "
-              f"than {LIMIT} times")
-        for name, sha, c in heavy[:8]:
-            print(f"          {c:>3} runs   {name}   @ {sha[:7]}")
+
+def main():
+    print(f"\n{BLD}is a failing job being run again instead of read?{OFF}")
+
+    if "--offline" in sys.argv or os.environ.get("WAM_CI_OFFLINE"):
+        print(f"  {YLW}skipped{OFF}  offline, so GitHub was not asked")
         print()
-        print("        Same workflow, same commit. Nothing between the runs")
-        print("        changed, so nothing new could come out of them.")
-        print("        That is the burden their terms call disproportionate,")
-        print("        and it is what the account was doing when it went on")
-        print("        2026-10-29. Read the log, reproduce it here, fix it,")
-        print("        then run it once.")
+        return 2
+
+    found, unasked = False, []
+    where = repos()
+    for repo in where:
+        data = runs(repo)
+        if data is None:
+            unasked.append(repo)
+        else:
+            found = judge(repo, data) or found
+
+    if found:
+        print()
+        print("        A repeated run spends their machines and that is the")
+        print("        burden their terms call disproportionate. Read the log,")
+        print("        reproduce it here, fix it, then run it once.")
         print()
         return 1
+    if unasked or not where:
+        print(f"  {YLW}!!{OFF}    GitHub could not be asked"
+              f"{' about ' + ', '.join(unasked) if unasked else ''} -- gh is missing,")
+        print(f"          unauthenticated, the network is down, or no remote here "
+              f"is on GitHub.")
+        print(f"          Nothing here says the pattern is absent.")
+        print()
+        return 2
 
-    print(f"  {GRN}ok{OFF}    no workflow was run more than {LIMIT} times on "
-          f"one commit")
-    print()
-    print(f"  {GRN}{BLD}a failure here is read, not repeated{OFF}\n")
+    print(f"\n  {GRN}{BLD}a failure here is read, not repeated{OFF}\n")
     return 0
 
 

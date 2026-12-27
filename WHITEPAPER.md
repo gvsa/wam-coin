@@ -18,7 +18,7 @@ The founder and operating allocations are stated up front, separately, with thei
 | Allocation | Amount | Share | Status |
 |---|---:|---:|---|
 | **Public mining** | 19,250,000 WAM | **87.50%** | issued to miners over ~25 years |
-| Founder reserve | 2,000,000 WAM | 9.09% | genesis block, **locked 5 years, none liquid at launch** <!-- wam:quote-line --> |
+| Founder reserve | 2,000,000 WAM | 9.09% | genesis block, **five yearly tranches of 400,000: 2027→2031** |
 | Operating budget | 750,000 WAM | 3.41% | 5% of subsidy, **ends at block 400,000** |
 | *Founder + operating* | *2,750,000 WAM* | ***12.50%*** | — |
 
@@ -89,7 +89,7 @@ Adding the genesis premine:
 
 | What the coinbase creates | Amount | Of which goes to | |
 |---|---:|---|---:|
-| Genesis premine (block 0) | 2,000,000 WAM | founder reserve, locked 5 years | 2,000,000 |
+| Genesis premine (block 0) | 2,000,000 WAM | founder reserve, five yearly tranches 2027→2031 | 2,000,000 |
 | Mined emission (blocks 1 →) | 20,000,000 WAM | **miners** | **19,250,000** |
 | | | operating treasury (blocks 1–400,000) | 750,000 |
 | **Absolute maximum supply** | **22,000,000 WAM** | | |
@@ -336,7 +336,7 @@ Stated plainly, in one place, so that nobody has to assemble it from footnotes:
 
 | Source | Amount | Share of cap | Constraint |
 |---|---:|---:|---|
-| Founder reserve (genesis) | 2,000,000 WAM | 9.09% | locked 5 years, on-chain |
+| Founder reserve (genesis) | 2,000,000 WAM | 9.09% | five yearly tranches of 400,000, 2027→2031, on-chain |
 | Operating fee (blocks 1–400,000) | 750,000 WAM | 3.41% | expires by consensus |
 | **Founder + operating total** | **2,750,000 WAM** | **12.50%** | — |
 | **Public mining** | **19,250,000 WAM** | **87.50%** | — |
@@ -576,7 +576,7 @@ Nothing in this document asks for trust. Each claim has a corresponding check:
 |---|---|
 | 22,000,000 hard cap | `python3 scripts/verify_supply.py` |
 | Founder total is 12.50% | `python3 scripts/verify_supply.py` (section 4) |
-| The reserve really is locked 5 years, with nothing liquid at launch | `python3 scripts/verify_supply.py` (section 4b) <!-- wam:quote-line --> |
+| The reserve unlocks in five yearly tranches, none of them at genesis | `python3 scripts/verify_supply.py` (section 4b) |
 | The fee really does expire at 400,000 | `python3 scripts/verify_supply.py` (section 4) |
 | Vesting scripts are bare CLTV, not P2SH | `python3 genesis/test_serialization.py` |
 | Live locked/unlocked split | `wam-cli getsupplyinfo` |

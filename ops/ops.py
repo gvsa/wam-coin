@@ -22,6 +22,18 @@
 #  127.0.0.1, which no other machine can reach -- not the café wifi, not the
 #  router, not anyone.
 #
+#  AND THAT SENTENCE WAS TAKEN AS THE WHOLE GUARD, WHICH IT IS NOT.
+#
+#  No OTHER machine can reach it. This one's browser can, and a page does not
+#  have to be on this machine to use this machine's browser: a name the
+#  attacker controls, resolved to their server and then to 127.0.0.1 seconds
+#  later, is the same origin to the browser and reads /state.json with an
+#  ordinary fetch. The bind never came into it. So the Host header is checked
+#  as well, and the handler serves the page and the state rather than the
+#  directory it sits in -- /ops.py, below, names the production hosts.
+#
+#  Reported by Satyhuu, 22 December 2026. See Handler._from_this_machine.
+#
 #  WHAT IT MUST NEVER DO, AND DOES NOT
 #
 #  It runs read-only commands over the ssh key already on this machine. It
@@ -679,12 +691,105 @@ def collector():
         time.sleep(max(5, FAST_EVERY - (time.time() - start)))
 
 
+LOOPBACK_HOSTS = frozenset((
+    "localhost", "127.0.0.1", "[::1]", "::1",
+    "localhost.localdomain", "ip6-localhost",
+))
+
+
+def _is_this_machine(authority):
+    """Is this Host or Origin authority a name for the loopback?
+
+    BINDING TO 127.0.0.1 STOPS ANOTHER MACHINE. IT DOES NOT STOP THIS ONE'S
+    BROWSER FROM BEING THE CONNECTION.
+
+    The header above says this panel needs no password because it is not on
+    the internet at all. That is true of every other machine and false of the
+    operator's own browser. A page at a name the attacker controls resolves
+    first to their server and then, seconds later, to 127.0.0.1 -- DNS
+    rebinding -- and the browser treats the second answer as the SAME ORIGIN
+    as the first. A plain fetch("/state.json") from that page then reads
+    everything this server knows, from the operator's own loopback, and the
+    bind did not come into it.
+
+    What that reads is what this file's own comment says must never be
+    published: which service is down, which machine is tight on memory, how
+    old each backup is, every probe result per host -- "a map for anybody who
+    wants to attack this network: it names the weak machine and the hour
+    nobody is watching".
+
+    And the panel is precisely what an operator leaves running: the scheduled
+    task described in this file keeps it alive at login and every ten
+    minutes.
+
+    The defence is the Host header, which the browser sets to the name in the
+    address bar and a page cannot forge. A request that says it is for
+    anything but this machine is not served.
+
+    Reported by Satyhuu, 22 December 2026, with a standalone reconstruction
+    of the handler -- he would not run our collector, because it reaches the
+    production servers over ssh.
+    """
+    h = (authority or "").strip().lower()
+    if not h:
+        return False
+    if h.startswith("http://") or h.startswith("https://"):
+        h = h.split("//", 1)[1]
+    elif "//" in h:
+        return False                      # some other scheme
+    h = h.split("/", 1)[0]
+    if h.startswith("["):                 # [::1] or [::1]:9787
+        close = h.find("]")
+        name = h if close == -1 else h[:close + 1]
+    else:
+        name = h.split(":", 1)[0]
+    return name in LOOPBACK_HOSTS
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # THE PAGE, AND THE STATE. NOT THE DIRECTORY.
+    #
+    # This was SimpleHTTPRequestHandler with directory=HERE, so every file
+    # beside it was fetchable by the same unauthenticated request --
+    # /README.md, /start.cmd, and /ops.py, which carries the HOSTS table with
+    # the production servers' addresses in it. Reported in the same message
+    # as the Host check, and it is the same mistake twice: the panel was
+    # treated as something only this machine can reach.
+    #
+    # An allowlist and not a blocklist, and index.html loads nothing else, so
+    # there is nothing to add to it.
+    PAGE = "index.html"
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=HERE, **kw)
 
+    def _from_this_machine(self):
+        if not _is_this_machine(self.headers.get("Host")):
+            self.send_error(
+                403, "this panel serves this machine only",
+                "The Host header on this request is not a name for the "
+                "loopback, so the request was made by something that reached "
+                "127.0.0.1 under another name -- which is what DNS rebinding "
+                "does. Open the panel as http://127.0.0.1:%d/ instead." % PORT)
+            return False
+        # A cross-origin fetch carries Origin; a page opened in the address
+        # bar does not. Present and foreign is conclusive.
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() != "null" and not _is_this_machine(origin):
+            self.send_error(403, "this panel serves this machine only",
+                            "The request came from %s." % origin)
+            return False
+        return True
+
     def do_GET(self):
-        if self.path.startswith("/state.json"):
+        if not self._from_this_machine():
+            return
+        path = self.path.split("?", 1)[0].split("#", 1)[0]
+        # An exact match, not startswith. The query string is already gone,
+        # which is the only thing startswith was ever for, and it also
+        # matched /state.jsonANYTHING and /state.json/../ops.py -- the second
+        # of which this file's own test caught.
+        if path == "/state.json":
             with _lock:
                 body = json.dumps(_state).encode()
             self.send_response(200)
@@ -694,9 +799,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path in ("/", ""):
-            self.path = "/index.html"
-        return super().do_GET()
+        if path in ("/", "", "/" + self.PAGE):
+            self.path = "/" + self.PAGE
+            return super().do_GET()
+        self.send_error(404, "not served",
+                        "This panel serves the dashboard and /state.json. "
+                        "Everything else beside it -- this script included, "
+                        "which names the production hosts -- is not.")
+
+    def do_HEAD(self):
+        # Not inherited: SimpleHTTPRequestHandler's own do_HEAD walks the
+        # directory, so leaving it alone would answer for /ops.py whether or
+        # not do_GET does.
+        if not self._from_this_machine():
+            return
+        path = self.path.split("?", 1)[0].split("#", 1)[0]
+        if path == "/state.json" or path in ("/", "", "/" + self.PAGE):
+            self.send_response(200)
+            self.end_headers()
+            return
+        self.send_error(404, "not served")
 
     def log_message(self, *a):
         pass

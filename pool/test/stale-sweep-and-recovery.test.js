@@ -72,6 +72,7 @@ function fakeRedis() {
                 ltrim(k, a, b) { ops.push(() => { lists.set(k, L(k).slice(a, b + 1)); }); return self; },
                 incr(k) { ops.push(() => { strings.set(k, String(Number(strings.get(k) || 0) + 1)); return 1; }); return self; },
                 decrby(k, n) { ops.push(() => { strings.set(k, String(Number(strings.get(k) || 0) - n)); return 1; }); return self; },
+                sadd(k, v) { ops.push(() => { S(k).add(v); return 1; }); return self; },
                 async exec() { return ops.map((f) => [null, f()]); }
             };
             return self;
@@ -113,15 +114,19 @@ const cfg = (j) => ({
             async getBlock() { await gate; return { confirmations: 50 }; },
             async cmd() { return null; }
         }, cfg('b.journal'), quiet);
-        // A is current: the block is orphaned.
+        // A is current: the block is orphaned. The chain is 1000 past it, so
+        // the side branch is buried and the orphan is final -- a block the
+        // chain has only just dropped is HELD, which would not take the field.
         const spA = new ShareProcessor(redis, {
             async getBlock() { return { confirmations: -1 }; },
+            async getBlockchainInfo() { return { blocks: 1010 }; },
             async cmd() { return null; }
         }, cfg('a.journal'), quiet);
 
         const runB = spB.checkPendingBlocks();
         await new Promise((r) => setTimeout(r, 20));
-        await spA.checkPendingBlocks();          // claims and orphans it
+        await spA.checkPendingBlocks();          // marks it off the chain
+        await spA.checkPendingBlocks();          // and now buries it
         release();
         await runB;                              // B tries to write its snapshot back
 
