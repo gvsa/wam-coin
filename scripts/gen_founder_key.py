@@ -58,6 +58,12 @@ import os
 import secrets
 import sys
 
+# Create a file that did not exist a moment ago, or fail. O_EXCL refuses both
+# an existing file and a symbolic link; O_NOFOLLOW is redundant beside it and
+# is named anyway, so that removing either one has to be deliberate. Windows
+# has no O_NOFOLLOW, and O_EXCL alone carries the guarantee there.
+_CREATE_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+
 # ---------------------------------------------------------------------------
 # Network prefix table -- these bytes are NOT guesses. Every one of them was
 # found by brute force and is verified again by --selftest below: for each
@@ -664,6 +670,26 @@ def main() -> int:
     if args.selftest:
         return selftest()
 
+    # REFUSED BEFORE A KEY EXISTS, NOT AFTER IT IS ON THE SCREEN.
+    #
+    # The write below cannot be tricked -- O_EXCL settles that -- but a
+    # refusal that arrives after the ceremony has printed a key leaves the
+    # operator holding a key with nowhere to put it, on a machine that is
+    # meant to be wiped. So the path is checked here, where nothing has been
+    # generated yet and the answer costs nothing.
+    for flag, path in (("--out", args.out), ("--address-out", args.address_out)):
+        if path and os.path.lexists(path):
+            kind = "a symbolic link" if os.path.islink(path) else "a file"
+            print(f"\n  REFUSED: {flag} names {kind} that already exists:"
+                  f"\n      {path}\n"
+                  f"\n  Nothing has been generated. This tool will not write over"
+                  f"\n  anything, because the thing it writes is unrecoverable and"
+                  f"\n  so is whatever is already there -- which may be an earlier"
+                  f"\n  ceremony's only copy.\n"
+                  f"\n  Move it aside, or name a path that does not exist.\n",
+                  file=sys.stderr)
+            return 2
+
     # Said out loud, not only in the docstring above, because a person who
     # runs a script has usually not read it. See the header: this tool was
     # used for a mining address on launch night.
@@ -756,16 +782,55 @@ def main() -> int:
         # containing the key. This file exists so the address never has to be
         # retyped: copy it, cat it, scp it, but do not read it off a screen and
         # type it back in.
-        with open(args.address_out, "w", encoding="utf-8") as fh:
+        #
+        # Created exclusively all the same. It carries no secret, but it is
+        # the address a premine is sent to, and a file this tool silently
+        # replaced is a file somebody is about to read as this run's answer.
+        try:
+            fd = os.open(args.address_out, _CREATE_NEW, 0o644)
+        except FileExistsError:
+            print(f"\n  REFUSED: {args.address_out} appeared while this ran. "
+                  f"Nothing was written to it.\n", file=sys.stderr)
+            return 2
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(address + "\n")
         print(f"  address written to {args.address_out} (public, safe to share)")
         print(f"  verify it with:  python3 scripts/gen_founder_key.py "
               f"--verify-backup {address}\n")
 
     if args.out:
-        # 0600 before writing, not after: never let the key exist world-readable
-        # even for a microsecond.
-        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # 0600 BEFORE WRITING, AND A FILE THAT DID NOT EXIST A MOMENT AGO.
+        #
+        # This was O_CREAT|O_TRUNC, and the two words of that comment were
+        # true only for a path that did not exist. The mode argument to
+        # os.open applies ON CREATION ONLY: open an existing 0644 file and it
+        # stays 0644, so the founder key was written world-readable and the
+        # line below said "(mode 0600)" over the top of it. Without O_EXCL the
+        # same call follows a symbolic link, so a path under any directory
+        # someone else can write to -- /tmp, a shared home, a synced folder --
+        # could take the key somewhere else entirely, still reporting 0600.
+        #
+        # O_EXCL fixes both: it fails on an existing file and it fails on a
+        # symlink, so the descriptor is a regular file this process made.
+        # O_NOFOLLOW is redundant beside it and is asked for anyway, because
+        # the next person to edit this line should have to delete a word that
+        # says what it defends.
+        #
+        # fchmod is not redundant: a umask of 0077 is not guaranteed, and
+        # 0o600 is what the operator was told the file is.
+        #
+        # Reported by mpit, 10 December 2026.
+        try:
+            fd = os.open(args.out, _CREATE_NEW, 0o600)
+        except FileExistsError:
+            print(f"\n  REFUSED: {args.out} appeared while this ran. The key was"
+                  f"\n  NOT written to it -- it is on the screen above and"
+                  f"\n  nowhere else.\n", file=sys.stderr)
+            return 2
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass            # Windows has no fchmod; O_EXCL still held
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(banner)
         print(f"  written to {args.out} (mode 0600)\n")

@@ -40,10 +40,9 @@
 //  Measured over the channel's whole life to 4 September 2026: 147 posts, 21
 //  of them the daily heartbeat and 126 the chain reporting that it had
 //  stopped. Eighty-six per cent of everything WAM had ever said in public was
-//  "no new block for an hour" -- about a test network whose entire hashrate is
-//  one laptop and one server, which therefore stops whenever the founder's
-//  power does. It informed nobody and taught every reader that the project
-//  stops constantly.
+//  "no new block for an hour" -- about a test network mined by two machines,
+//  which therefore stops whenever one of them does. It informed nobody and
+//  taught every reader that the project stops constantly.
 //
 //  The alert still fires, every time, and still reaches a person within a
 //  minute. It goes to the operator's own chat. Nothing is silenced, and when
@@ -68,11 +67,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const { NodeRpc, latestRelease } = require('./lib/clients');
+const { NodeRpc, newestDownload, newerRelease, tagMessage } = require('./lib/clients');
 const { buildSinks, TelegramSink } = require('./lib/sinks');
 const { loadConfig, resolveConfig } = require('./lib/config');
 const { b, i, t, code, kbd, toTelegram, toDiscord, toPlain } = require('./lib/markup');
-const { withoutPreamble, releaseBody } = require('./lib/release_body');
+const { withoutPreamble, releaseBody, RULE } = require('./lib/release_body');
 
 const COIN = 100000000;
 
@@ -327,10 +326,12 @@ const RESERVE_URL = process.env.WAM_RESERVE_URL || 'https://wamcoin.net';
 
 const SOURCES = (process.env.WAM_SOURCES || [
     'https://gitlab.com/WAMCoin/wam-coin',
-    'https://github.com/wam-coin/wamcore',
+    'https://github.com/WAMcoin-official/wamcore',
     'https://gitea.com/WAMCoin/wam-coin',
 ].join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 
+// Where a reader finds the whole note: the page of the tag.
+const NOTES_URL = 'https://gitlab.com/WAMCoin/wam-coin/-/tags/';
 
 /**
  * Is the published release actually signed, and does the signature cover what
@@ -338,7 +339,7 @@ const SOURCES = (process.env.WAM_SOURCES || [
  *
  * This calls scripts/check_release_signed.sh rather than verifying in JS, on
  * purpose. That script is the project's one definition of the question -- it
- * asks GitHub what the release carries, downloads SHA256SUMS and its
+ * asks the download server what the release carries, reads SHA256SUMS and its
  * signature, and checks them against the fingerprint in SECURITY.md. A second
  * implementation here would be a second answer to the same question, and this
  * repository has been bitten three times by one fact living in two places.
@@ -346,13 +347,13 @@ const SOURCES = (process.env.WAM_SOURCES || [
  * Its exit codes are this project's convention:
  *     0  verified
  *     1  a finding -- it is published and it does not verify
- *     2  the check could not run (no curl, no gpg, GitHub unreachable)
+ *     2  the check could not run (no curl, no gpg, server unreachable)
  *
  * 2 is not a pass and is not a finding. It returns ok:false with a reason
  * that says so, and the caller neither announces nor records the tag, so the
  * question is asked again on the next tick.
  */
-function verifyPublishedRelease(tag, scriptPath) {
+function verifyPublishedRelease(tag, scriptPath, timeout = 180000) {
     const script = scriptPath
         || path.join(__dirname, '..', 'scripts', 'check_release_signed.sh');
     if (!fs.existsSync(script)) {
@@ -363,7 +364,7 @@ function verifyPublishedRelease(tag, scriptPath) {
     try {
         // 180s: it downloads two small files over whatever link the host has.
         r = require('child_process').spawnSync('bash', [script, tag], {
-            timeout: 180000, encoding: 'utf8'
+            timeout, encoding: 'utf8'
         });
     } catch (e) {
         return { ok: false, reason: `could not run the check: ${e.message}` };
@@ -405,6 +406,8 @@ function headParagraphs(text, maxLines) {
     const kept = [];
     let lines = 0;
     for (const p of paras) {
+        // A rule of dashes ends the part written to stand alone.
+        if (kept.length && RULE.test(p)) break;
         const n = p.split('\n').length;
         // +1 for the blank line between paragraphs, once there is one to
         // separate from.
@@ -456,8 +459,7 @@ function releaseMessage(release) {
         throw new Error(
             `release ${release.tag || '?'} has no notes to announce: its body ` +
             'is empty once the tag file preamble is removed. Nothing was sent. ' +
-            'Check posts/<version>/TAG_MESSAGE.txt and the release body on ' +
-            'GitHub -- they are two different strings and either can be empty.');
+            'Check posts/<version>/TAG_MESSAGE.txt and what the tag itself says.');
     }
 
     const flag = raw.match(MANDATORY);
@@ -698,9 +700,8 @@ async function tick(cfg, rpc, state, log) {
     // The original reasoning still stands for a live chain -- a channel that
     // only carries good news is advertising, and an operator should learn
     // about a stalled chain from the same place everyone else does. But this
-    // is a TEST network whose entire hashrate is the founder's laptop and one
-    // server, so it stops whenever his power does, which in Libya is most
-    // days. Publishing that 126 times does not inform anybody; it teaches a
+    // is a TEST network mined by two machines, so it stops whenever one of
+    // them does. Publishing that 126 times does not inform anybody; it teaches a
     // reader that the project stops constantly, which is true of the test
     // chain and says nothing about the one that launches on 15 September.
     //
@@ -730,9 +731,12 @@ async function tick(cfg, rpc, state, log) {
     }
 
     // ---- releases ----------------------------------------------------------
-    if (cfg.githubRepo) {
-        const release = await latestRelease(cfg.githubRepo);
-        if (release && release.tag && release.tag !== state.lastReleaseTag) {
+    if (cfg.announceReleases) {
+        const tag = await newestDownload(DOWNLOADS_URL);
+        const first = state.lastReleaseTag === undefined;
+        // Newer, not different: a server that has not been given the newest
+        // files yet answers with the version before.
+        if (tag && (first || newerRelease(tag, state.lastReleaseTag))) {
             // Nothing is said about a release until what the world can
             // actually download has been verified.
             //
@@ -758,30 +762,50 @@ async function tick(cfg, rpc, state, log) {
             // unverifiable release is not announced at all, the tag is NOT
             // marked as seen, and the operator is told. When the page is fixed
             // the next tick announces it normally, once.
-            const v = verifyPublishedRelease(release.tag);
+            const v = verifyPublishedRelease(tag);
 
-            if (v.ok) {
+            if (v.ok && first) {
                 // The first observation is not news: it is whatever was already
                 // published before the bot existed.
-                if (state.lastReleaseTag !== undefined) out.push(releaseMessage(release));
-                state.lastReleaseTag = release.tag;
-            } else if (state.releaseHeldTag !== release.tag) {
+                state.lastReleaseTag = tag;
+            } else if (v.ok) {
+                // The files go up first and the tag goes last, and the tag is
+                // what says what the release is. Until then there is nothing
+                // to announce, and the question is asked again next time.
+                const note = await tagMessage(tag);
+                try {
+                    if (note) {
+                        out.push(releaseMessage({
+                            tag,
+                            name: note.split('\n')[0].trim(),
+                            url: NOTES_URL + tag,
+                            body: releaseBody(note),
+                            prerelease: tag.startsWith('v0.')
+                        }));
+                        state.lastReleaseTag = tag;
+                    } else {
+                        log(`${tag} can be downloaded and is not tagged yet`);
+                    }
+                } catch (err) {
+                    log(err.message);
+                }
+            } else if (state.releaseHeldTag !== tag) {
                 // Once per tag, to the operator, not to the public. Repeating
                 // it every minute would bury it in its own noise.
-                state.releaseHeldTag = release.tag;
+                state.releaseHeldTag = tag;
                 const m = [
                     `\u{1F6D1} ${b('a release was published that does not verify')}`,
                     ``,
-                    t(`${release.tag} is on the releases page and has NOT been announced.`),
+                    t(`${tag} is on the download page and has NOT been announced.`),
                     t(v.reason),
                     ``,
                     t('Nothing was said in the channels, and nothing will be until '
                       + 'this passes. Check it by hand with:'),
-                    code(`bash scripts/check_release_signed.sh ${release.tag}`),
+                    code(`bash scripts/check_release_signed.sh ${tag}`),
                     ``,
                     t('The usual cause is a half-finished upload: SHA256SUMS.asc '
                       + 'replaced while SHA256SUMS was not, or an archive named in '
-                      + 'the list that was never attached.')
+                      + 'the list that was never uploaded.')
                 ].join('\n');
                 out.push(m); opsOnly.add(m);
             }

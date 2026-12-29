@@ -28,10 +28,10 @@
 #  WHAT IT CHECKS
 #
 #  Every file named in the published SHA256SUMS answers 200 from the
-#  download host, SHA256SUMS and its signature answer, and the signature
-#  verifies against the published fingerprint -- all fetched over the
-#  network, as a stranger fetches them, never from a local copy. A file on
-#  this laptop proves nothing about a file on a server.
+#  download host, SHA256SUMS and its signature answer, the signature verifies
+#  against the published fingerprint, and the list names all three platforms --
+#  all fetched over the network, as a stranger fetches them, never from a
+#  local copy. A file on this laptop proves nothing about a file on a server.
 #
 #  EXIT CODES, this project's convention
 #
@@ -143,6 +143,17 @@ if [ "$named" -eq 0 ]; then
     bad "the published SHA256SUMS names no files at all"
     echo; exit 1
 fi
+
+# ---- and what it does not name ----------------------------------------------
+. "$HERE/scripts/lib/python.sh" || { echo; exit 2; }
+absent="$("$PY" "$HERE/scripts/lib/components.py" "$VERSION" "$TMP/SHA256SUMS")"
+case $? in
+    0) ;;
+    1) bad "the published list does not have:"
+       printf '%s\n' "$absent" | tr -d '\r' | sed 's/^/         /'
+       missing=$((missing + $(printf '%s\n' "$absent" | wc -l))) ;;
+    *) warn "what a release should hold could not be read"; echo; exit 2 ;;
+esac
 
 # ---- and the signature over it, against the fingerprint we publish --------
 # A gpg fingerprint is printed with a WIDER GAP at the halfway point, and

@@ -60,11 +60,16 @@ bool IsDevFeeActive(int nHeight);
 CAmount GetLifetimeDevFee(const Consensus::Params& consensusParams);
 
 /**
- * Amount of the founder reserve that is spendable at `nBlockTime`, given the
- * vesting schedule in wam-params.h. Used by `getsupplyinfo` so that anyone can
- * see the locked/unlocked split without decoding genesis scripts by hand.
+ * Amount of the founder reserve that the next block could spend, on a chain
+ * whose median time past is `nMedianTimePast`. Used by `getsupplyinfo` so that
+ * anyone can see the locked/unlocked split without decoding genesis scripts by
+ * hand.
+ *
+ * The median and not the tip's own timestamp, which runs about ten minutes
+ * ahead of it: a tranche is opened by the nLockTime of the transaction that
+ * spends it, and that has to be below the median (BIP 113, IsFinalTx).
  */
-CAmount GetVestedPremine(int64_t nBlockTime);
+CAmount GetVestedPremine(int64_t nMedianTimePast);
 
 /**
  * Cumulative supply in existence at (and including) `nHeight`.

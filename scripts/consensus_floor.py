@@ -47,117 +47,70 @@ import subprocess
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts" / "lib"))
+
+import releases  # noqa: E402  -- needs the path above
+from cpp_text import class_body, squeeze, strip_comments, strip_literals  # noqa: E402
 
 CHAINPARAMS = "src/wam/chainparams.cpp"
 PARAMS = "src/wam/wam-params.h"
 
-# Every line in chainparams.cpp that carries a value a node enforces or a
-# value that decides which network it is even on. A node disagreeing about
-# any of these is a node on a different chain.
-CHAINPARAMS_PATTERNS = [
-    r'WAM_(?:FOUNDER|TREASURY)_ADDRESS_(?:MAINNET|TESTNET)\s*=\s*"[^"]*"',
-    r'pchMessageStart\[\d\]\s*=\s*0x[0-9a-fA-F]+',
-    r'nDefaultPort\s*=\s*\d+',
-    r'/\*nNonce=\*/\s*\d+',
-    r'hashGenesisBlock\s*==\s*uint256S\("0x[0-9a-f]{64}"\)',
-    r'consensus\.\w+\s*=\s*[^;]+',
-    r'bech32_hrp\s*=\s*"[^"]*"',
-    r'base58Prefixes\[[A-Z_]+\]\s*=[^;]+',
-]
+# EVERY STATEMENT OF A SHARED NETWORK COUNTS, BUT FOR THOSE NAMED IN NOT_A_RULE.
+#
+# This was a list of what to look for, and what nobody had thought of was missed
+# in silence: all of the first block's settings but its nonce, a port given by
+# name, and a checkpoint, which docs/CHECKPOINTS.md says is seen here. Read this
+# way round, a setting that did not exist when this was written is a change until
+# somebody says here why it is none.
+#
+# How the first block is put together is in functions above the networks, and
+# they are not read: its hash is asserted in each network, and no program can be
+# built without its assertions.
+ADDRESSES = r'WAM_(?:FOUNDER|TREASURY)_ADDRESS_(?:MAINNET|TESTNET)\s*=\s*"[^"]*"'
 
-# wam-params.h is nothing but consensus numbers, so every value line counts.
-PARAMS_PATTERN = r'^\s*(?:static\s+const|constexpr|#define)\s+.+$'
+# Whoever runs regtest mines its block 1, so no rule there can put a node on the
+# wrong side of a chain that somebody else is on. The other is never started.
+NOT_SHARED = ("CRegTestParams", "CUnusedNetParams")
 
-# Fields that `consensus.\w+` catches and that this file must not count.
-#
-# The test at the head of CHAINPARAMS_PATTERNS is the definition: "a node
-# disagreeing about any of these is a node on a different chain." Exactly one
-# field assigned through `consensus.` fails that test.
-#
-# nMinimumChainWork is the least total work a header chain must carry before a
-# node will begin to trust it -- an anti-DoS policy, so that a fresh node
-# cannot be walked onto a cheap fabricated history by the first peer it meets.
-# Two nodes with different values accept identical blocks. It cannot put them
-# on different chains. What it can do is stop a node syncing at all, which is
-# a liveness question, and scripts/check_min_chain_work.py exists for it.
-#
-# Counting it here is not harmless. v0.1.8 set the testnet value -- leaving
-# mainnet at zero -- and that moved this floor to v0.1.8, which made
-# release.yml refuse to publish a release whose tag carried no MANDATORY line.
-# The two remedies available at that moment were both wrong: write a MANDATORY
-# line, and every channel is told UPDATE REQUIRED for a release no node needs
-# -- spending the one warning that has to be believed on launch day, which is
-# precisely the failure release.yml's own comments describe; or do not publish.
-#
-# A v0.1.7 node has zero there, follows this chain exactly as before, and
-# accepts every block a v0.1.8 node accepts. It is not on a different chain,
-# so v0.1.8 is not a floor.
-NOT_A_VALIDITY_RULE = (
-    "nMinimumChainWork",
-)
+# Two nodes that differ in one of these accept the same blocks. Counting one is
+# not harmless: v0.1.8 set the testnet's nMinimumChainWork, which moved this
+# floor, and the release could not go out without telling every operator that an
+# update was required which nobody needed.
+NOT_A_RULE = {
+    "consensus.nMinimumChainWork": "how much work a header chain shows before a new node follows it; "
+                                   "scripts/check_min_chain_work.py watches it",
+    "vSeeds": "where a node looks for its first peers",
+    "vFixedSeeds": "the same, written as addresses",
+    "nPruneAfterHeight": "how much disk a pruned node keeps",
+    "m_assumed_blockchain_size": "how much disk the wallet says it will need",
+    "m_assumed_chain_state_size": "the same, for the coins",
+    "chainTxData": "the progress shown while a node catches up",
+    "fDefaultConsistencyChecks": "how often a node checks itself",
+    "m_is_mockable_chain": "whether a test may set the clock",
+}
 
-# A VALIDITY RULE THAT WAS ASSIGNED THE VALUE IT ALREADY HAD.
+# wam-params.h is nothing but consensus numbers, so every definition counts, to
+# its semicolon: the unlock times and the genesis phrase take several lines.
 #
-# NOT_A_VALIDITY_RULE above is for fields that never decide whether a block
-# is valid. This is the other case, and it is not the same: the field IS a
-# validity rule, and the release did not change what it decides.
+# This was a pattern for `static const` and for a line that begins `constexpr`,
+# in a file where every number is `static constexpr`. It saw the include guard
+# and nothing else, at every tag, until v0.1.18: a release that moved the
+# halving or the treasury's share would have been told it changed no rule. None
+# had. The only change it missed was v0.1.1's, before there was a chain.
+PARAMS_PATTERN = r'^[ \t]*(?:(?:static|inline)\s+)*(?:constexpr|const)\b[^;]*;'
+
+# What is no rule there: how a wallet derives an address, how an amount is
+# printed, the port a program asks on its own machine, and the private chain
+# nobody shares.
+NOT_A_PARAMS_RULE = re.compile(r"\bWAM_(?:BIP44_COIN_TYPE|DECIMALS|\w+_RPC_PORT|REGTEST_\w+)\b")
+
+# A rule that was written down with the value it already had is no change either.
 #
-# enforce_BIP94 was declared with no default initialiser, read in three
-# consensus paths, and assigned by no network. Consensus::Params is
-# heap-allocated, so every read was indeterminate -- and read false on every
-# binary this project has released, which SECURITY.md records. v0.1.12
-# assigns false on mainnet and testnet. A v0.1.11 node and a v0.1.12 node
-# accept exactly the same blocks.
-#
-# Without this, the floor moved to v0.1.12 and release.yml demanded a
-# MANDATORY line. It was written, and every channel was told that a node on
-# an earlier version "will be rejected by the network and fork" -- which was
-# false for 49 of the 50 independent operators then on the network, all of
-# them on one chain with a v0.1.12 node at the time the notice went out.
-# That is the cry-wolf failure this file's own comments describe, reached
-# from the other direction: the guard could not distinguish a line changing
-# from behaviour changing, and a human agreed with it against the evidence.
-#
-# KEYED BY THE VALUE, NOT BY THE TAG.
-#
-# It was keyed by tag -- {"v0.1.12": ("enforce_BIP94",)} -- so the field was
-# dropped from v0.1.12's fingerprint and present in v0.1.13's. Nothing about
-# the field changed between them: src/wam/chainparams.cpp is byte for byte
-# identical at the two tags. The EXEMPTION lapsing is what made the two
-# fingerprints differ, so on 2026-10-31 release.yml refused to publish
-# v0.1.13 with "changes a consensus value and its tag has no MANDATORY:
-# line", and the value it was pointing at had not moved since before v0.1.12.
-#
-# An exemption that expires after one tag reports the release AFTER it as the
-# change. That is the same cry-wolf this block was written to end, moved one
-# release later.
-#
-# So the field is dropped while it still carries the value recorded here, and
-# at no other time. `= true` is never dropped, whatever tag it is at, and
-# nothing has to be remembered at the next tag.
-#
-# AND A HOLE THIS DID NOT MAKE, FOUND WHILE PROVING IT, WHICH IS OLDER.
-#
-# chainparams.cpp assigns enforce_BIP94 three times -- false on mainnet,
-# false on testnet, true on regtest, which is upstream's own value there.
-# The fingerprint is a set of DISTINCT normalised value lines and not a value
-# per network, so `consensus.enforce_BIP94 = true` is already in it because
-# of regtest. Setting mainnet's to true would therefore add a line the set
-# already holds, and the floor would not move -- the hard fork this file
-# exists to catch, invisible to it.
-#
-# That was true with this exemption and without it, and it was deferred once
-# -- "not a thing to do in the middle of cutting a release" -- which was the
-# right call for about four hours. The sweep run straight after v0.1.13
-# published then reported that 24 of 75 independent operators "will reject
-# every valid block and fork off at height 1" on MAINNET, because of that
-# regtest line. The same false sentence had already gone to every channel
-# once, in v0.1.12's MANDATORY line.
-#
-# It is fixed now, below, where the values are read: each is keyed by the
-# network class that assigns it, and regtest is left out of the floor
-# entirely. Proved both ways -- setting MAINNET's line to true changes the
-# fingerprint, and setting REGTEST's to false does not.
+# enforce_BIP94 was read in three places and set by no network, and every
+# program released until then read false. v0.1.12 says false for mainnet and
+# testnet, so a v0.1.11 node and a v0.1.12 node accept the same blocks. It is
+# left out while it has the value below, and for no other: `true` always counts,
+# at whatever tag, so nothing has to be remembered at the next one.
 ASSIGNED_NOT_CHANGED = {
     "enforce_BIP94": "false",
 }
@@ -179,87 +132,51 @@ def tags():
                   key=ver_tuple)
 
 
+def statements(chainparams):
+    """(network, statement) for all that a shared network's class says, with the
+    comments gone and the spacing made one."""
+    code = strip_comments(chainparams)
+    shape = strip_literals(code)            # as long as code, and no ; or } inside a string
+    for m in re.finditer(r"^class\s+(C\w*Params)\b[^;{]*\{", shape, re.M):
+        if m.group(1) in NOT_SHARED:
+            continue
+        at, end = m.end(), m.end() + len(class_body(shape, m.end() - 1))
+        while at < end:
+            stop = shape.find(";", at, end)
+            stop = end if stop < 0 else stop
+            # What opens the class and its constructor, and what closes them, says nothing.
+            said = re.sub(r"^(?:(?:public|protected|private):|\w+Params\(\)\{|\})+", "", squeeze(code[at:stop]))
+            if said:
+                yield m.group(1), said
+            at = stop + 1
+
+
 def fingerprint_text(chainparams, params, tag=None):
     """Every consensus value in those two files, normalised, in a stable
     order. Separated from the git plumbing so the same definition serves the
     local walk below and the over-the-network comparison install.sh makes --
-    two places asking 'did consensus change' must not answer differently."""
+    two places asking 'did consensus change' must not answer differently.
+
+    Each is kept with the network it is set for. Without that, a value one
+    network has hides the same value set in another: enforce_BIP94 is true on
+    regtest, and turning it on for mainnet would have added nothing new."""
     if chainparams is None or params is None:
         return None
+
     values = []
-
-    # Strip comments before matching, so a sentence that quotes a value --
-    # and chainparams.cpp is full of those, deliberately -- is not read as
-    # the value itself.
-    text = re.sub(r"/\*(?!nNonce=).*?\*/", " ", chainparams, flags=re.S)
-    text = re.sub(r"//[^\n]*", "", text)
-    # EVERY VALUE IS KEYED BY THE NETWORK THAT ASSIGNS IT.
-    #
-    # Without this the fingerprint is a set of distinct value LINES, so one
-    # network's value hides another's. chainparams assigns enforce_BIP94
-    # false on mainnet, false on testnet and true on regtest -- upstream's own
-    # value there -- and on 2026-10-31 that single regtest line was the ONLY
-    # difference between v0.1.11's fingerprint and v0.1.12's. The floor moved
-    # to v0.1.12, and the sweep told us that 24 of 75 independent operators
-    # "will reject every valid block and fork off at height 1" on MAINNET,
-    # because of a value in a local test chain that each of them creates from
-    # scratch.
-    #
-    # That is the second telling of the same false sentence. The first went to
-    # every channel with v0.1.12's MANDATORY line and was wrong for 49 of the
-    # 50 operators then online.
-    #
-    # REGTEST IS EXCLUDED FROM THE FLOOR, and that is a decision with a reason
-    # rather than a convenience: regtest has no shared history. Whoever runs
-    # it mines block 1 himself, so no rule there can put him on the wrong side
-    # of a chain somebody else is already on -- which is the only thing this
-    # floor exists to measure. Mainnet and testnet both stay in; both are
-    # shared, and a node can be forked off either.
-    #
-    # A regtest-only consensus change is therefore invisible here, and must
-    # be: scripts/check_consensus_params.py reads the fields directly and is
-    # the guard over that ground.
-    bounds = [(m.start(), m.group(1))
-              for m in re.finditer(r"class\s+(C\w*Params)\b", text)]
-
-    def network_of(pos):
-        name = "?"
-        for start, cls in bounds:
-            if start <= pos:
-                name = cls
-            else:
-                break
-        return name
-
-    for pat in CHAINPARAMS_PATTERNS:
-        for mo in re.finditer(pat, text):
-            net = network_of(mo.start())
-            if net in ("CRegTestParams", "CUnusedNetParams"):
-                continue
-            m = mo.group(1) if mo.groups() else mo.group(0)
-            v = net + ": " + re.sub(r"\s+", " ", m).strip()
-            # See NOT_A_VALIDITY_RULE. Dropped after matching rather than by
-            # narrowing the pattern, so that `consensus.` still catches every
-            # field by default and an exception has to be named and argued
-            # for -- a new consensus value must never be missed because a
-            # regular expression was tightened to exclude a different one.
-            if any(("." + f) in v for f in NOT_A_VALIDITY_RULE):
-                continue
-            # The field is a validity rule and it still carries the value it
-            # was assigned, so no release has changed what it decides. The
-            # moment it carries a different one it falls through to the list
-            # below and the floor moves. See ASSIGNED_NOT_CHANGED.
-            if any(("." + f) in v
-                   and re.search(r"=\s*" + re.escape(val) + r"\s*;?\s*$", v)
-                   for f, val in ASSIGNED_NOT_CHANGED.items()):
-                continue
-            values.append(v)
-
-    text = re.sub(r"/\*.*?\*/", " ", params, flags=re.S)
-    text = re.sub(r"//[^\n]*", "", text)
-    for line in text.split("\n"):
-        if re.match(PARAMS_PATTERN, line):
-            values.append(re.sub(r"\s+", " ", line).strip())
+    for net, said in statements(chainparams):
+        name = re.match(r"[\w.]*", said).group(0)
+        if any(name == n or name.startswith(n + ".") for n in NOT_A_RULE):
+            continue
+        # Still the value it had before it was written down: ASSIGNED_NOT_CHANGED.
+        if any(said == f"consensus.{f}={v}" for f, v in ASSIGNED_NOT_CHANGED.items()):
+            continue
+        values.append(f"{net}: {said}")
+    rules = [squeeze(m) for m in re.findall(PARAMS_PATTERN, strip_comments(params), re.M)]
+    if not values or not rules:
+        return None                 # a file it cannot read has not stayed the same
+    values += [squeeze(m) for m in re.findall(ADDRESSES, strip_comments(chainparams))]
+    values += [r for r in rules if not NOT_A_PARAMS_RULE.search(r)]
 
     return "\n".join(sorted(set(values)))
 
@@ -270,21 +187,11 @@ def fingerprint(tag):
                             git("show", f"{tag}:{PARAMS}"), tag)
 
 
-def fetch_tag(tag, repo="wam-coin/wamcore"):
-    """The two consensus files at a tag, read from GitHub rather than from
-    here. A checkout that is behind has tags that are behind too, so it
-    cannot answer this question about itself."""
-    import urllib.request
-    out = []
-    for path in (CHAINPARAMS, PARAMS):
-        url = f"https://raw.githubusercontent.com/{repo}/{tag}/{path}"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "wam-consensus-floor"})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                out.append(r.read().decode("utf-8", "replace"))
-        except Exception:
-            return None, None
-    return out[0], out[1]
+def fetch_tag(tag):
+    """The two consensus files at a tag, read from where they are published
+    rather than from here. A checkout that is behind has tags that are behind
+    too, so it cannot answer this question about itself."""
+    return releases.file_at(tag, CHAINPARAMS), releases.file_at(tag, PARAMS)
 
 
 def floor():
@@ -313,7 +220,7 @@ def main():
     ap.add_argument("--explain", action="store_true",
                     help="show what changed at the floor, and at every tag")
     ap.add_argument("--compare-remote", nargs=2, metavar=("TAG_A", "TAG_B"),
-                    help="fetch both tags from GitHub and say whether any "
+                    help="fetch both published tags and say whether any "
                          "consensus value differs between them; exit 2 if it "
                          "does, 0 if not, 1 if they could not be read")
     args = ap.parse_args()

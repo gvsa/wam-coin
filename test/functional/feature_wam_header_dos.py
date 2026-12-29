@@ -60,7 +60,7 @@ from test_framework.messages import (
 )
 from test_framework.blocktools import create_block, create_coinbase
 from test_framework.p2p import P2PInterface
-from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_framework import BitcoinTestFramework, SkipTest
 from test_framework.util import assert_equal, p2p_port
 
 
@@ -100,6 +100,14 @@ class WamHeaderDosTest(BitcoinTestFramework):
         # its own the two agreed by luck; run inside test_runner.py, which
         # gives every test a different seed, they did not, and the peer
         # dialled a port nothing was listening on.
+        #
+        # And the skip belongs here too. Asked in run_test it came too late:
+        # with nothing but the loopback the second bind is the first one over
+        # again, and the node stops at "Unable to bind" before anybody asks.
+        if self.routable.startswith("127."):
+            raise SkipTest(
+                "this machine has no address but the loopback, and a loopback "
+                "peer is never discouraged")
         self.extra_args = [[f"-bind={self.routable}:{p2p_port(0)}"]]
         super().setup_network()
 
@@ -133,11 +141,6 @@ class WamHeaderDosTest(BitcoinTestFramework):
         node = self.nodes[0]
 
         addr = self.routable
-        if addr.startswith("127."):
-            raise AssertionError(
-                "this machine has no address but the loopback, and a loopback "
-                "peer is never discouraged -- the behaviour under test cannot "
-                "be reached from here")
         self.log.info(f"peers will connect over {addr}, which is not local")
 
         self.generate(node, 1, sync_fun=self.no_op)

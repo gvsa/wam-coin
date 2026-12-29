@@ -13,43 +13,43 @@
   </url>
   <url>
     <loc>https://wamcoin.org/CHANNELS.txt</loc>
-    <lastmod>2026-12-04</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/start/</loc>
-    <lastmod>2026-12-13</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/start-ar/</loc>
-    <lastmod>2026-12-13</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/mine/</loc>
-    <lastmod>2026-12-13</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/whitepaper/</loc>
-    <lastmod>2026-12-10</lastmod>
+    <lastmod>2026-12-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/security/</loc>
-    <lastmod>2026-12-13</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://wamcoin.org/build/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -61,7 +61,7 @@
   </url>
   <url>
     <loc>https://wamcoin.org/rehearsals/</loc>
-    <lastmod>2026-12-04</lastmod>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>

@@ -410,7 +410,50 @@ function validateAddress(address, netVersions) {
         // A witness script is OP_0/OP_1..16 then a single push, so its first
         // byte is below 0x60; P2PKH opens 0x76 0xa9 and P2SH 0xa9 0x14.
         const script = addressToScript(address, netVersions);
-        return { ok: true, kind: script[0] <= 0x60 ? 'bech32' : 'base58' };
+        const kind = script[0] <= 0x60 ? 'bech32' : 'base58';
+
+        // ONE SCRIPT IS ONE PAYEE, SO IT MUST BE ONE STRING.
+        //
+        // bech32 is case-insensitive: BIP-173 refuses a MIXED-case address
+        // and accepts both all-lower and all-upper, and decodeBech32 above
+        // implements exactly that. So wam1q... and WAM1Q... are two strings,
+        // two balance keys -- and one output script.
+        //
+        // The pool keyed balances by the string a miner happened to type. A
+        // miner splitting his hash rate across both spellings of his OWN
+        // address accrues two balances, both cross the payout threshold, and
+        // both enter one batch. Then:
+        //
+        //     rpc/rawtransaction_util.cpp, ParseOutputs:
+        //         CTxDestination destination{DecodeDestination(name_)};
+        //         if (!destinations.insert(destination).second)
+        //             throw ... "duplicated address: " + name_;
+        //
+        // The set holds the DECODED destination, not the text, so the second
+        // spelling collides with the first and createrawtransaction refuses
+        // the whole batch. The definite-refusal path leaves balances
+        // untouched by design, so the next run rebuilds the identical batch
+        // and fails the same way -- for ever, taking every other miner in
+        // that batch with it, until an operator merges the two keys by hand.
+        //
+        // Reported by Pixel, 16 December 2026, who proved the two spellings
+        // decode to one destination and said plainly that he could not prove
+        // the node's refusal; and by Rein, 22 December 2026, who traced the
+        // refusal to ParseOutputs. The refusal was then read out of this
+        // project's own pinned tree, which is the quotation above.
+        //
+        // THE FIX IS HERE AND NOT AT THE CALLER. This function is the one
+        // place that decides an address is acceptable, and it has already
+        // decoded it to do so. A caller that must remember to lower-case is
+        // a caller that will forget -- and the next entry point, written by
+        // someone who never read this comment, would reintroduce the bug.
+        // base58check is NOT case-folded: its case carries the checksum, and
+        // lower-casing one would destroy it.
+        return {
+            ok: true,
+            kind,
+            canonical: kind === 'bech32' ? address.toLowerCase() : address
+        };
     } catch (err) {
         return { ok: false, reason: err.message };
     }

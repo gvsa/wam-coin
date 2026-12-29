@@ -12,8 +12,8 @@ OnFailure=wam-alert@%n.service
 
 [Service]
 Type=simple
-WorkingDirectory=/home/grgo/wam/pool
-ExecStart=/usr/bin/node /home/grgo/wam/pool/server.js --config /home/grgo/wam/pool/config.testnet.json
+WorkingDirectory=%h/wam/pool
+ExecStart=/usr/bin/node %h/wam/pool/server.js --config %h/wam/pool/config.testnet.json
 Restart=always
 RestartSec=5
 TimeoutStopSec=60

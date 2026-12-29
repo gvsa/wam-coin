@@ -31,8 +31,40 @@ const EventEmitter = require('events');
 
 const VarDiff = require('./varDiff');
 const { validateAddress } = require('./util');
+const { WORKED, UNKNOWN, RUBBISH } = require('./verifyQueue');
 
 let connectionCounter = 0;
+
+/**
+ * Whose address this is, for everything that is counted against one.
+ *
+ * An IPv4 address is a customer or a building. An IPv6 one is neither: a
+ * customer is handed a /64, and a tally kept on the whole address is a tally
+ * he may walk away from eighteen quintillion times. No shipped config listens
+ * on IPv6; an operator who does gets the same protection as one who does not.
+ */
+function customerOf(ip) {
+    if (!ip.includes(':')) return ip;
+    const [head, tail] = ip.split('%')[0].split('::');
+    const front = head ? head.split(':') : [];
+    const back = tail ? tail.split(':') : [];
+    const gap = tail === undefined ? 0 : Math.max(0, 8 - front.length - back.length);
+    return [...front, ...Array(gap).fill('0'), ...back].slice(0, 4).join(':') + '::/64';
+}
+
+/**
+ * Is this a request a stratum client could have sent?
+ *
+ * The id comes back in every reply, so it is the sender's to choose and ours to
+ * repeat. Miners send a small number and some proxies a short string; an id
+ * that is a list, or a page of text, is neither, and answering it would return
+ * sixteen kilobytes for every sixteen sent. See StratumClient.send().
+ */
+function isStratumMessage(m) {
+    if (m === null || typeof m !== 'object' || Array.isArray(m)) return false;
+    return m.id === undefined || m.id === null || typeof m.id === 'number'
+        || (typeof m.id === 'string' && m.id.length <= 64);
+}
 
 class StratumClient extends EventEmitter {
     constructor(socket, server) {
@@ -43,6 +75,7 @@ class StratumClient extends EventEmitter {
         this.log = server.log;
 
         this.ip = socket.remoteAddress ? socket.remoteAddress.replace('::ffff:', '') : '?';
+        this.customer = customerOf(this.ip);
         this.subscribed = false;
         this.authorized = false;
         this.workerName = null;
@@ -51,7 +84,13 @@ class StratumClient extends EventEmitter {
         this.varDiffState = server.varDiff.createState(server.config.startDifficulty || 1000);
         this.lastSeedHash = null;
 
-        this.shares = { valid: 0, invalid: 0 };
+        this.shares = { valid: 0, invalid: 0, deferred: 0 };
+        // How much unread output this connection may owe before it is closed.
+        // A job broadcast is a few hundred bytes and a reply less, so 256 KB
+        // is hundreds of unread messages -- far past any delay a real miner's
+        // kernel buffer would cause, and far short of what eight idle sockets
+        // did to the heap. See send().
+        this.sendLimit = server.config.sendLimitBytes || 262144;
         this.connectedAt = Date.now();
         this.lastActivity = Date.now();
 
@@ -113,11 +152,13 @@ class StratumClient extends EventEmitter {
                 this.log.warn(`${this.ip} exceeded the message rate limit; closing`);
                 return this.disconnect();
             }
+            if (!this.server.mayTalk(this.customer)) return this.disconnect();
 
             let message;
             try {
                 message = JSON.parse(trimmed);
-            } catch {
+            } catch { /* refused below, with everything else that is not one */ }
+            if (!isStratumMessage(message)) {
                 this.log.warn(`${this.ip} sent malformed JSON; closing`);
                 return this.disconnect();
             }
@@ -161,9 +202,14 @@ class StratumClient extends EventEmitter {
             return this.reply(id, true);
         case 'mining.get_transactions':
             return this.reply(id, []);
-        default:
-            this.log.debug(`${this.label()} sent unknown method '${method}'`);
-            return this.replyError(id, [20, `unknown method ${method}`, null]);
+        default: {
+            // Named back to him so that he can see his typing error, and cut
+            // short because it is his string: sixteen kilobytes of method name
+            // was sixteen kilobytes of reply. See send().
+            const name = typeof method === 'string' ? method.slice(0, 64) : typeof method;
+            this.log.debug(`${this.label()} sent unknown method '${name}'`);
+            return this.replyError(id, [20, `unknown method ${name}`, null]);
+        }
         }
     }
 
@@ -215,9 +261,17 @@ class StratumClient extends EventEmitter {
         // use. Everything else is dropped rather than refused, because a
         // miner whose config has an accented rig name should mine, not be
         // disconnected and left guessing.
-        this.address = address;
+        // THE CANONICAL SPELLING, NOT THE ONE HE TYPED.
+        //
+        // Everything downstream of this line treats workerName as an
+        // identity: the PPLNS window, the payout table, the balances hash,
+        // the paid hash, the dashboard. validateAddress folded the address
+        // once, there, and this is the only place its answer enters the pool.
+        // See the comment on validateAddress in util.js for what two
+        // spellings of one script did to a payment batch.
+        this.address = check.canonical;
         const label = worker ? worker.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) : '';
-        this.workerName = label ? `${address}.${label}` : address;
+        this.workerName = label ? `${check.canonical}.${label}` : check.canonical;
         this.authorized = true;
         clearTimeout(this._authTimer);
 
@@ -250,29 +304,55 @@ class StratumClient extends EventEmitter {
             nonceHex: String(nonce),
             workerName: this.workerName,
             difficulty: this.varDiffState.difficulty,
-            ipAddress: this.ip
+            ipAddress: this.customer,
+            standing: this.server.standing(this.customer)
         });
 
         if (result.valid) {
             this.shares.valid++;
+            this.server.strike(this.customer, 'valid');
             this.reply(id, true);
 
             const next = this.server.varDiff.onShare(this.varDiffState);
             if (next !== null) this.sendDifficulty(next);
         } else {
-            this.shares.invalid++;
             this.replyError(id, result.error);
 
-            // Persistent garbage is either a broken miner or an attacker.
-            if (this.shares.invalid > 50 &&
-                this.shares.invalid > this.shares.valid * 4) {
-                this.log.warn(`${this.label()} banned: ${this.shares.invalid} invalid shares`);
+            // A SHARE WE ASKED HIM TO SEND AGAIN IS NOT A BAD SHARE.
+            //
+            // This branch is every answer that is not valid, and it counted
+            // all of them. UNAVAILABLE and BUSY both say "please resubmit" in
+            // their own text: the share was good, the pool could not take it,
+            // and jobManager deliberately released the miner's claim so that
+            // he can send it again. Fifty of those during a redis blip or a
+            // RandomX saturation banned the address for ten minutes -- and a
+            // legitimate farm behind one NAT with it.
+            //
+            // The saturation case was created by the fix for dang150296's
+            // report: the in-flight bound answers BUSY, and BUSY went into
+            // the counter that bans.
+            //
+            // Reported by Pixel, 16 December 2026.
+            if (result.ourFault) {
+                this.shares.deferred = (this.shares.deferred || 0) + 1;
+                return;
+            }
+
+            this.shares.invalid++;
+
+            // Persistent garbage is either a broken miner or an attacker, and
+            // the tally is kept against the ADDRESS so that dropping the
+            // socket does not clear it. See this.server.strikes.
+            const tally = this.server.strike(this.customer, 'invalid');
+            if (tally.invalid > 50 && tally.invalid > tally.valid * 4) {
+                const closed = this.server.ban(this.customer);
+                this.log.warn(`${this.label()} banned: ${tally.invalid} invalid ` +
+                              `shares from this address; ${closed} connection(s) ` +
+                              'closed');
                 // The one place the pair is written at warn level, and the
                 // reason is in label(): this connection is being banned, and
                 // the operator cannot act on a ban they cannot locate.
                 this.log.warn(`  connection ${this.id} was from ${this.ip}`);
-                this.server.ban(this.ip);
-                this.disconnect();
             }
         }
     }
@@ -281,12 +361,49 @@ class StratumClient extends EventEmitter {
     // Outbound
     // -----------------------------------------------------------------------
 
+    /**
+     * Write one line to this client, or disconnect a client that will not
+     * read it.
+     *
+     * A CLIENT THAT NEVER READS COSTS US MEMORY, NOT HIM.
+     *
+     * socket.write() returns false when the kernel buffer is full and node
+     * starts queueing in OUR heap instead; nothing here looked. A connection
+     * that completes the handshake with a valid payout address and then stops
+     * reading its socket accumulates every reply and every job broadcast.
+     * Pixel measured eight stopped clients taking writableLength to 6.62 MB
+     * and still climbing, from one address, with no mining and no hostile
+     * payload -- and the unknown-method reply echoes the method name back, so
+     * a 16 KB method is a 16 KB reply, twenty-four a second, over as many
+     * connections as the address is allowed.
+     *
+     * The answer is not a bigger buffer. A stratum client who is not reading
+     * is not mining, so there is nothing to protect: past the bound the
+     * connection is closed and the memory is released with it. A real miner
+     * never reaches it -- the whole protocol is a few hundred bytes a job.
+     *
+     * Reported by Pixel, 16 December 2026.
+     */
     send(obj) {
         if (this.socket.destroyed) return;
         try {
             this.socket.write(JSON.stringify(obj) + '\n');
         } catch (err) {
             this.log.debug(`write failed to ${this.label()}: ${err.message}`);
+            return;
+        }
+
+        // Read AFTER the write, because the bound is about what is queued and
+        // one line is never what breaches it.
+        const queued = this.socket.writableLength || 0;
+        if (queued > this.sendLimit) {
+            this.log.warn(
+                `${this.label()} is not reading its socket: ${queued} bytes ` +
+                `queued, over the ${this.sendLimit}-byte bound. Disconnecting. ` +
+                'A stratum client that is not reading is not mining, and the ' +
+                'queue is in this process.');
+            this.log.warn(`  connection ${this.id} was from ${this.ip}`);
+            this.disconnect();
         }
     }
 
@@ -354,6 +471,12 @@ class StratumClient extends EventEmitter {
             difficulty: this.varDiffState.difficulty,
             validShares: this.shares.valid,
             invalidShares: this.shares.invalid,
+            // Shares the POOL refused and asked for again -- a redis blip or
+            // a saturated verification queue. They are not the miner's fault
+            // and do not count toward a ban, so they are reported separately
+            // rather than folded into either number. A rising figure here is
+            // an operator's problem, not a miner's.
+            deferredShares: this.shares.deferred,
             connectedFor: Math.round((Date.now() - this.connectedAt) / 1000)
         };
     }
@@ -371,6 +494,26 @@ class StratumServer extends EventEmitter {
         this.clients = new Map();
         this.varDiff = new VarDiff(config.varDiff || {});
         this.bans = new Map();      // ip -> expiry timestamp
+        // THE COUNTER THAT BANS WAS PER CONNECTION, AND A CONNECTION IS THE
+        // ATTACKER'S TO END.
+        //
+        // shares.invalid lives on the client object, so fifty bad shares and
+        // a reconnect started the tally at zero -- an attacker who counts to
+        // forty-nine and drops the socket is never banned, and the ban
+        // threshold is a number he chooses to stay under. The ban itself was
+        // always by IP; only the counting was not.
+        //
+        // Reported by mpit, 10 December 2026; Pixel sent the same half on 16
+        // December, which is the later of the two.
+        //
+        // An address enters this map when a share of its has been judged, and
+        // not when it connects: a socket costs a stranger nothing, and a map
+        // with an entry for each one is memory he decides the size of.
+        //
+        // customer -> { invalid, valid, since, lastValid }
+        this.strikes = new Map();
+        // customer -> { since, lines }, for mayTalk()
+        this.talk = new Map();
         this.servers = [];
 
         jobManager.on('newJob', (job, isNewBlock) => this.broadcastJob(job, isNewBlock));
@@ -463,17 +606,40 @@ class StratumServer extends EventEmitter {
             }
         }, 30000);
 
-        this._banTimer = setInterval(() => {
-            const now = Date.now();
-            for (const [ip, until] of this.bans) if (until < now) this.bans.delete(ip);
-        }, 60000);
+        this._banTimer = setInterval(() => this.forget(), 60000);
+    }
+
+    /** Let go of what is only true for a while. */
+    forget() {
+        const now = Date.now();
+        for (const [who, until] of this.bans) if (until < now) this.bans.delete(who);
+        for (const [who, t] of this.talk) if (now - t.since > 10000) this.talk.delete(who);
+        // A tally that never expires is a map of every address that ever
+        // sent a bad share, kept for the life of the process. It is also
+        // unfair: a miner with a broken rig last Tuesday is not the same
+        // miner today. The window is the same length as a ban.
+        //
+        // Somebody who is still sending good shares starts the new tally with
+        // one of them, or every ten minutes the pool's own miners would be
+        // strangers to it.
+        const window = this.config.strikeWindowMs
+            || (this.config.banDurationMs || 600000);
+        for (const [who, s] of this.strikes) {
+            if (now - s.since <= window) continue;
+            if (now - s.lastValid <= window) {
+                this.strikes.set(who, { invalid: 0, valid: 1, since: now, lastValid: s.lastValid });
+            } else {
+                this.strikes.delete(who);
+            }
+        }
     }
 
     _onConnection(socket, portCfg) {
         const ip = socket.remoteAddress ? socket.remoteAddress.replace('::ffff:', '') : '?';
+        const customer = customerOf(ip);
 
-        const bannedUntil = this.bans.get(ip);
-        if (bannedUntil && bannedUntil > Date.now()) {
+        const bannedUntil = this.bans.get(customer);
+        if ((bannedUntil && bannedUntil > Date.now()) || !this.mayTalk(customer, 0)) {
             socket.destroy();
             return;
         }
@@ -497,7 +663,7 @@ class StratumServer extends EventEmitter {
         const perIp = this.config.maxConnectionsPerIp || 128;
         let fromThisIp = 0;
         for (const c of this.clients.values()) {
-            if (c.ip === ip && ++fromThisIp >= perIp) break;
+            if (c.customer === customer && ++fromThisIp >= perIp) break;
         }
         if (fromThisIp >= perIp) {
             this.log.warn(`${ip} already holds ${fromThisIp} connections; refusing`);
@@ -567,8 +733,34 @@ class StratumServer extends EventEmitter {
         // here: it knows this one. Refusing it costs a donor one message
         // telling them how to donate properly, and saves the other person
         // every hour they would otherwise lose.
+        // AND THE COMPARISON IS BETWEEN CANONICAL FORMS, NOT BETWEEN STRINGS.
+        //
+        // This was an exact string match --                  wam:quote-line
+        //     reserved.includes(address)                      wam:quote-line
+        // and an exact string match has the same hole that let one payee
+        // hold two balances: a RESERVED BECH32 ADDRESS typed in upper case
+        // is a different string and walks straight past the list that
+        // exists to stop it.
+        //
+        // Said exactly: the one address this project reserves today,
+        // WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE, is base58, whose case carries
+        // its checksum -- the upper-case spelling of it is not an address at
+        // all and was already refused one line above. So nothing was
+        // bypassed in practice, and this is a latent hole, not an incident.
+        // It is closed because the list is the operator's and the next entry
+        // in it may be bech32, and because a guard that is correct only for
+        // the data it happens to hold today is not a guard.
+        //
+        // A reserved entry that does not validate at all still blocks its
+        // literal form rather than being silently dropped from the list.
+        //
+        // Found while fixing the balance-key fold, not reported.
         const reserved = this.config.reservedAddresses || [];
-        if (reserved.includes(address)) {
+        const fold = (a) => {
+            const r = validateAddress(a, this.config.netVersions);
+            return r.ok ? r.canonical : a;
+        };
+        if (reserved.some((r) => fold(r) === ok.canonical)) {
             return {
                 ok: false,
                 reason: 'that is this project\'s treasury address, not a ' +
@@ -582,8 +774,101 @@ class StratumServer extends EventEmitter {
         return ok;
     }
 
-    ban(ip) {
-        this.bans.set(ip, Date.now() + (this.config.banDurationMs || 600000));
+    /**
+     * Record a share against an ADDRESS and return its running tally.
+     *
+     * The ratio is kept here as well as on the connection, because a ban
+     * decided on one connection's numbers can be escaped by opening another.
+     * `valid` is counted too: a farm that sends a thousand good shares and
+     * sixty bad ones is a farm with one broken rig, and the ratio is what
+     * tells it from an attacker.
+     */
+    strike(who, kind) {
+        let s = this.strikes.get(who);
+        if (!s) {
+            s = { invalid: 0, valid: 0, since: Date.now(), lastValid: 0 };
+            this.strikes.set(who, s);
+        }
+        s[kind]++;
+        if (kind === 'valid') s.lastValid = Date.now();
+        return s;
+    }
+
+    /**
+     * What this address has shown so far, for the verification queue.
+     *
+     * A miner is somebody who sends more work than rubbish, so a look at a bad
+     * share in the front row costs a good one, whoever is buying. The ratio
+     * below it is the one a ban uses, and what it forgives is a rig finding
+     * its feet: a stranger is not judged on his first few.
+     */
+    standing(who) {
+        const s = this.strikes.get(who);
+        if (!s) return UNKNOWN;
+        if (s.valid > s.invalid) return WORKED;
+        return s.invalid > 4 * (s.valid + 1) ? RUBBISH : UNKNOWN;
+    }
+
+    /**
+     * May this address send another line?
+     *
+     * maxMessagesPer10s is counted on the connection, and a connection is the
+     * sender's to end: 240 lines, hang up, dial again, and the count starts at
+     * nothing. In the laboratory two hundred addresses had the pool read
+     * thirty-five thousand lines a second that way, and refuse them one by one.
+     *
+     * So the address has a limit of its own, over all its connections and
+     * through every reconnect. Whoever has shown work is allowed what all the
+     * connections he may hold would be, which is what a farm behind one
+     * address needs and no more. Asked with `lines` 0 it is the door asking
+     * whether to let another connection in.
+     */
+    mayTalk(who, lines = 1) {
+        const each = this.config.maxMessagesPer10s || 240;
+        const limit = this.standing(who) === WORKED
+            ? each * (this.config.maxConnectionsPerIp || 128)
+            : this.config.maxMessagesPer10sPerAddress || each * 4;
+        const now = Date.now();
+        let t = this.talk.get(who);
+        if (!t || now - t.since > 10000) {
+            if (!lines) return true;
+            this.talk.set(who, t = { since: now, lines: 0 });
+        }
+        t.lines += lines;
+        if (lines && t.lines === limit + 1) {
+            this.log.warn(`${who} sent more than ${limit} lines in ten seconds over all ` +
+                          'its connections; not reading it until they are up');
+        }
+        return t.lines <= limit;
+    }
+
+    /**
+     * Refuse this address for a while, and close what it already holds.
+     *
+     * `bans` is asked when a socket ARRIVES. So a ban stopped the next
+     * connection and closed the one that tripped it, and every other
+     * connection the address had open went on submitting for as long as it
+     * stayed open -- up to maxConnectionsPerIp of them, under a ban.
+     *
+     * Reported by mpit, 10 December 2026, in the same sentence as the counter
+     * that restarted with the socket: "other already-open connections from the
+     * same IP are not dropped either".
+     *
+     * Returns how many were closed.
+     */
+    ban(who) {
+        this.bans.set(who, Date.now() + (this.config.banDurationMs || 600000));
+        // The tally has done its job; keeping it would ban the address again
+        // the moment the ban lapses, on shares it already paid for.
+        this.strikes.delete(who);
+
+        let closed = 0;
+        for (const client of this.clients.values()) {
+            if (client.customer !== who) continue;
+            client.disconnect();
+            closed++;
+        }
+        return closed;
     }
 
     getConnectedMiners() {

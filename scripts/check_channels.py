@@ -64,11 +64,15 @@ import argparse
 import pathlib
 import re
 import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import github_homes  # noqa: E402  -- needs the path above
+
 CANON = ROOT / "CHANNELS.txt"
 MIRROR = ROOT / "site" / "CHANNELS.txt"
 
@@ -93,10 +97,9 @@ SOURCES += [str(p.relative_to(ROOT)) for p in (ROOT / "posts").rglob("*.txt")
 # commands that tell a reader how to verify what he just downloaded.
 #
 # On 2026-09-27 the draft notes for v0.1.11 told everybody to fetch
-# SHA256SUMS, SHA256SUMS.asc, verify_release.sh and SIGNING-KEY.asc from
-# github.com/wam-coin-official -- the account suspended on 24 September.
-# Four dead URLs, in the one block whose entire purpose is to let somebody
-# distrust us and check for himself.
+# SHA256SUMS, SHA256SUMS.asc, verify_release.sh and SIGNING-KEY.asc from an
+# address that no longer answered. Four dead URLs, in the one block whose
+# entire purpose is to let somebody distrust us and check for himself.
 #
 # Thirty-two files were corrected that day and this one was not, because the
 # check that finds them could not see it. A guard that reads only the places
@@ -109,34 +112,16 @@ SOURCES += [str(p.relative_to(ROOT))
 #
 # THE REPOSITORY IS IDENTIFIED BY THE REPOSITORY, NOT BY THE ACCOUNT.
 #
-# This pattern named github.com/wam-coin-official and nothing else. So when
-# the GitHub home moved to wamcoin-core-dev on 2026-09-25 and again to
-# wamcoin-Project on 2026-10-29, it saw neither of them -- not the dead name
-# sitting in twelve published posts, not the live name in the very list it is
-# checking. It printed ok through both suspensions, and posts/ALL_LINKS.txt
-# handed readers a 404 while it did. The check whose entire subject is which
-# names are ours had nothing to say about the name changing twice.
-#
-# It was found by hand on 2026-10-30, correcting a dead link on a mining
-# pool's own page, which is not a way to find things.
-#
-# A repository called wam-coin is ours whoever hosts it, and no third party
-# has one, so that alternative needs no maintenance and survives the next
-# move. The two bare names are the accounts already lost: they appear in
-# prose with no repository path -- which is how the disown section has to
-# name them -- and a dead name never changes again. That list grows only
-# when an account dies, and the day one dies this file gets a revision
-# anyway.
-#
-# gitea.com was missing altogether. The third copy of the source has not been
-# visible to this check since revision 4 created it on 2026-09-25.
+# It is called wam-coin in one home and wamcore in another, and no third party
+# has one of either name, so this survives the next move. The accounts already
+# lost are named as well, so that one is seen whatever path follows it.
 OURS = re.compile(
     r"""(?xi)
     (?: https?://(?:[a-z0-9-]+\.)*wamcoin\.(?:org|net) [^\s"'<>)\]]*
-      | https?://(?:www\.)?(?:github|gitlab|gitea)\.com/[A-Za-z0-9._-]+/wam-coin [^\s"'<>)\]]*
+      | https?://(?:www\.)?(?:github|gitlab|gitea)\.com/[A-Za-z0-9._-]+/(?:wam-coin|wamcore) [^\s"'<>)\]]*
       | https?://(?:www\.)?gitlab\.com/WAMCoin [^\s"'<>)\]]*
       | https?://(?:www\.)?gitea\.com/WAMCoin [^\s"'<>)\]]*
-      | https?://(?:www\.)?github\.com/(?:wam-coin-official|wamcoin-core-dev) [^\s"'<>)\]]*
+      | https?://(?:www\.)?github\.com/(?:LOST) [^\s"'<>)\]]*
       | https?://t\.me/wam_coin[^\s"'<>)\]]*
       | https?://(?:www\.)?x\.com/WAMCoinCore[^\s"'<>)\]]*
       | https?://discord\.gg/[A-Za-z0-9]+
@@ -148,7 +133,7 @@ OURS = re.compile(
       | https?://(?:www\.)?twitch\.tv/[A-Za-z0-9_]+[^\s"'<>)\]]*
       | [A-Za-z0-9._%+-]+@proton\.me
     )
-    """)
+    """.replace("LOST", "|".join(github_homes.LOST)))
 
 # Trailing punctuation that belongs to the sentence, not the URL.
 TRIM = ".,;:)]}>\"'`*"
@@ -269,56 +254,21 @@ def main():
     listed = find(canon_text)
     print(f"  {GRN}ok{OFF}    {len(listed)} channels listed")
 
-    # A name the list explicitly DISOWNS is accounted for, not missing.
-    #
-    # When github.com/wam-coin-official was suspended on 2026-09-24, every
-    # archive of a post that had ever linked it -- the launch announcement,
-    # the pre-announcements, the v0.1.8 texts -- was suddenly reported as "a
-    # channel of ours not in the list". Those archives are the record of what
-    # was published on the day and must not be edited; doing so would make
-    # this repository disagree with what is on BitcoinTalk.
-    #
-    # And the file does not ignore that name. It carries a section that sets
-    # the name apart and says nothing appearing there should be trusted, which
-    # is the opposite of the silent omission this check exists to catch. So a
-    # host the file names in that section counts as handled.
-    #
-    # It is matched on the host, not the URL: the section cannot list every
-    # path that was ever linked, and the danger being checked for belongs to
-    # the account, not to one page under it.
-    #
-    # THE MARK IS THE HEADING'S STEM, NOT ITS CLAIM. It was "IS NO LONGER
-    # OURS" until 2026-09-25, when the founder corrected the claim itself: a
-    # suspended account keeps its name, the name stays with our email, and it
-    # may yet come back -- so the file now says the name is LOCKED, AND STILL
-    # OURS. The heading changed, this check stopped finding the section it was
-    # looking for, and six archived posts were instantly reported as channels
-    # of ours missing from the list. A check hooked to a sentence that is
-    # allowed to be rewritten fails the moment somebody improves the wording,
-    # and blames the file for it.
-    DISOWN_MARK = "THE NAME THAT IS"
-    disowned = set()
-    if DISOWN_MARK in canon_text:
-        tail = canon_text.split(DISOWN_MARK, 1)[1]
-        # Prose names a host without a scheme -- "github.com/wam-coin-official
-        # is not ours any more" -- and the URL matcher requires one, so the
-        # first version of this found nothing it was looking for and reported
-        # wamcoin.org, which is mentioned in the same paragraph. The scheme is
-        # supplied here so the same matcher can be used on prose.
-        tail = re.sub(r"(?<![/@.\w])((?:www\.)?(?:github|gitlab|gitea)\.com/[A-Za-z0-9._-]+)",
-                      r"https://\1", tail)
-        for u in find(tail):
-            disowned.add(u)
-        # Reported as the names it actually disowns, which is not the same as
-        # every name found in that section. The section has to say where the
-        # downloads are and what the home is NOW, so wamcoin.org and the live
-        # GitHub account are quoted inside it -- and this row announced both
-        # as names we disown. A sweep line saying our own home is disowned is
-        # a line that teaches its reader to skip the output.
-        shown = sorted(set(disowned) - set(listed))
-        if shown:
-            print(f"  {GRN}ok{OFF}    {len(shown)} name(s) the list disowns "
-                  f"by name: {', '.join(shown)}")
+    # A name we lost is not on the list. The posts that linked one are the
+    # record of what was published on the day and are not edited, so below it
+    # is neither ours nor missing.
+    gone = {f"github.com/{n.lower()}" for n in github_homes.LOST}
+    for name in sorted(gone & set(listed)):
+        print(f"  {RED}FAIL{OFF}  the list sends readers to {name}, which is "
+              f"gone")
+        bad += 1
+
+    # And the GitHub home it names is the one this checkout pushes to.
+    for repo in github_homes.live_repos(ROOT):
+        if f"github.com/{repo.split('/')[0].lower()}" not in listed:
+            print(f"  {RED}FAIL{OFF}  this project is published at "
+                  f"github.com/{repo}, and the list does not name it")
+            bad += 1
 
     # ---- 2. nothing of ours is missing from it ----------------------
     missing = {}
@@ -329,7 +279,7 @@ def main():
             continue
         scanned += 1
         for u, raw in find(p.read_text(encoding="utf-8", errors="replace")).items():
-            if u not in listed and u not in disowned:
+            if u not in listed and u not in gone:
                 missing.setdefault(raw, []).append(rel)
 
     if missing:
@@ -345,70 +295,32 @@ def main():
         print(f"  {GRN}ok{OFF}    nothing of ours is published outside the list "
               f"({scanned} documents scanned)")
 
-    # ---- 2b. and nothing DISOWNED is handed to somebody as a command ----
+    # ---- 2b. and nothing of ours points at a name that is gone ------------
     #
-    # The check above forgives a disowned name, and it must: this project
-    # writes about the account it lost, and saying "that one is not us" is the
-    # point of the file. But forgiveness was being applied to the whole text,
-    # and a name inside a curl line is not being written about. It is being
-    # handed to a reader as a place to fetch from.
-    #
-    # v0.1.11's draft release notes did exactly that: four curl lines pointing
-    # at the suspended account, composed by release.yml, in the block whose
-    # only purpose is to let a stranger verify the download without trusting
-    # us. Every one of them answers 404. A reader who tried would conclude the
-    # release cannot be checked, which is the worst thing this project can say
-    # about itself by accident.
-    # Two exclusions, and both are corrections to the first version of this.
-    #
-    # A name that is IN the list is not disowned, whatever paragraph it also
-    # appears in. The disown parser reads the tail of a section and takes the
-    # URLs in it, and that section explains where the downloads are -- so it
-    # was calling wamcoin.org, this project's own site, a name we disown.
-    #
-    # And posts/ is an archive. Those files are what was actually sent, on the
-    # day it was sent, and several were published before the account died.
-    # Editing them so a check passes would be falsifying the record of what
-    # this project told people. A reader of an archive is reading history; a
-    # reader of a release note is being given a command to run.
-    live = disowned - set(listed)
-    FETCH = re.compile(r"^[^\n]*\b(?:curl|wget|git\s+clone)\b[^\n]*$", re.M)
-    served = {}
-    for rel in dict.fromkeys(SOURCES):
-        if rel.replace("\\", "/").startswith("posts/"):
+    # Every tracked file, because the links that rotted unseen were never in
+    # the documents: a tool that asked a dead account about releases, a unit
+    # file, a badge. posts/ is the record of what was sent.
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"],
+                             capture_output=True).stdout.decode("utf-8")
+    pointing = {}
+    for rel in filter(None, tracked.split("\0")):
+        if rel.startswith("posts/"):
             continue
-        p = ROOT / rel
-        if not p.exists():
+        try:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-
-        # A workflow is machine input, never narrative, so ANY occurrence in
-        # one is use. A line-based scan missed the case this was written for:
-        # release.yml assigns the host to BASE and RAW on their own lines and
-        # the curl lines say "$BASE". There was no dead name on any line with
-        # curl on it, and four dead curl commands came out the other end.
-        if rel.replace("\\", "/").startswith(".github/workflows/"):
-            for dead in live:
-                if dead in text:
-                    served.setdefault(rel, set()).add(dead)
-            continue
-
-        for line in FETCH.findall(text):
-            for dead in live:
-                if dead in line:
-                    served.setdefault(rel, set()).add(dead)
-
-    if served:
-        print(f"  {RED}FAIL{OFF}  a name the list disowns is used as a place to "
-              f"download from")
-        for rel, names in sorted(served.items()):
-            print(f"          {rel}: {', '.join(sorted(names))}")
-        print("        Writing about a dead name is honest. Telling somebody")
-        print("        to fetch from it is handing them a 404 and calling it")
-        print("        verification.")
+        for n, name in github_homes.dead_links(text):
+            pointing.setdefault(name, []).append(f"{rel}:{n}")
+    if pointing:
+        print(f"  {RED}FAIL{OFF}  a reader or a tool is sent to a GitHub name "
+              f"that is gone")
+        for name, where in sorted(pointing.items()):
+            print(f"          {name}: {', '.join(where)}")
         bad += 1
-    elif live:
-        print(f"  {GRN}ok{OFF}    no disowned name is used as a download source")
+    else:
+        print(f"  {GRN}ok{OFF}    nothing here points at a GitHub name that is "
+              f"gone")
 
     # ---- 3. every listed channel still answers ----------------------
     if args.offline:
@@ -453,7 +365,7 @@ def main():
                 # mean somebody can squat one of our names. The same request
                 # answered normally a minute later. This project has been here
                 # before, in check_bots.py, where a single timed-out request
-                # on a Libyan connection reported that announcements to a
+                # on a home connection reported that announcements to a
                 # healthy channel were silently going nowhere.
                 unreachable.append((u, str(getattr(e, "reason", e))[:60]))
 

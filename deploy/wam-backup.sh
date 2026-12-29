@@ -320,8 +320,26 @@ trap 'rm -rf "$STAGE"' EXIT
      Start it and re-run. Copying wallet.dat behind a running node produces a
      file that opens corrupt, which is worse than no backup at all."
 
-WALLETS="$("${CLI[@]}" listwallets 2>/dev/null | grep -oE '"[^"]+"' | tr -d '"')"
-if [ -z "$WALLETS" ]; then
+# WHAT CANNOT BE READ IS NOT "NOTHING THERE".
+#
+# verify_archive opens what is in the archive and cannot know what never got
+# into it. Until 26 December 2026 a node that would not name its wallets was
+# written down as a host without one, a copy that failed was passed over, and
+# a redis that had not saved gave its old ledger as today's. Each of them left
+# an archive that opened, and that somebody would have trusted. Now each stops
+# the backup, and check_backups.py sees that it did not run.
+if ! LISTED="$("${CLI[@]}" listwallets 2>&1)"; then
+    case "$LISTED" in
+        *"Method not found"*) LISTED="" ;;        # built or started without wallets
+        *) die "the node would not name its wallets -- refusing to write a backup that may be missing one:
+     $(printf '%s' "$LISTED" | tail -1)" ;;
+    esac
+fi
+# One name to a line, and a name may be empty: that is the wallet without one.
+WALLETS=()
+while IFS= read -r w; do WALLETS+=("$w"); done \
+    < <(printf '%s\n' "$LISTED" | sed -nE 's/^ *"(.*)",?$/\1/p')
+if [ "${#WALLETS[@]}" -eq 0 ]; then
     # Recorded, not merely absent. Without this the verify below rejects the
     # archive and deletes it, and a node-only host ends up with no backup of
     # its config and certificates at all -- which is what happened to the
@@ -330,10 +348,11 @@ if [ -z "$WALLETS" ]; then
     warn "no wallet loaded; recorded a note so a later verify does not read as loss"
 fi
 
-for w in $WALLETS; do
-    mkdir -p "$STAGE/wallets/$w"
-    if "${CLI[@]}" -rpcwallet="$w" backupwallet "$STAGE/wallets/$w/wallet.dat" >/dev/null 2>&1; then
-        ok "wallet '$w' ($(stat -c%s "$STAGE/wallets/$w/wallet.dat") bytes)"
+for w in ${WALLETS[@]+"${WALLETS[@]}"}; do
+    to="$STAGE/wallets/${w:-unnamed}/wallet.dat"
+    mkdir -p "$(dirname "$to")"
+    if "${CLI[@]}" -rpcwallet="$w" backupwallet "$to" >/dev/null 2>&1 && [ -s "$to" ]; then
+        ok "wallet '${w:-unnamed}' ($(stat -c%s "$to") bytes)"
     else
         die "backupwallet failed for '$w' -- refusing to write a backup missing a wallet.
      If this says SQLite error 14, the destination is somewhere the daemon
@@ -367,7 +386,12 @@ done
 # The live capture above is the one under the running chain's directory;
 # anything else is at rest by definition.
 LIVE_DIR="$DATADIR/${CHAINDIR:+$CHAINDIR/}wallets"
-AT_REST=0
+# A folder that cannot be read may hold one. A file that the running node
+# removes while the folders are being walked is not that.
+REST="$(LC_ALL=C find "$DATADIR" -name 'wallet.dat' -not -path '*.old-*' 2> "$STAGE/unseen")"
+UNSEEN="$(grep -v 'No such file or directory' "$STAGE/unseen")"; rm -f "$STAGE/unseen"
+[ -z "$UNSEEN" ] || die "part of $DATADIR cannot be read, and a wallet may be in it:
+     $(printf '%s' "$UNSEEN" | head -1)"
 while IFS= read -r w; do
     [ -n "$w" ] || continue
     dir="$(dirname "$w")"
@@ -383,12 +407,11 @@ while IFS= read -r w; do
     fi
 
     mkdir -p "$STAGE/wallets-at-rest/$label"
-    cp -a "$w" "$STAGE/wallets-at-rest/$label/wallet.dat"
+    cp -a "$w" "$STAGE/wallets-at-rest/$label/wallet.dat" \
+        || die "$w could not be copied -- refusing to write a backup missing a wallet"
     printf '%s\n' "$w" > "$STAGE/wallets-at-rest/$label/ORIGINAL-PATH.txt"
     ok "wallet at rest: $label ($(stat -c%s "$w") bytes) -- $dir"
-    AT_REST=$((AT_REST + 1))
-done < <(find "$DATADIR" -name 'wallet.dat' -not -path '*.old-*' 2>/dev/null)
-[ "$AT_REST" -gt 0 ] || true
+done <<< "$REST"
 
 # --- the pool's share ledger ----------------------------------------------
 if command -v redis-cli >/dev/null && systemctl is-active --quiet redis-server 2>/dev/null; then
@@ -404,19 +427,23 @@ if command -v redis-cli >/dev/null && systemctl is-active --quiet redis-server 2
     rcli() { if [ -n "$RP" ]; then REDISCLI_AUTH="$RP" redis-cli --no-auth-warning "$@"
              else redis-cli "$@"; fi; }
 
-    LAST="$(rcli lastsave 2>/dev/null)"
+    # Both times are redis's own, so a clock that differs changes nothing.
+    ASKED="$(rcli time 2>/dev/null | head -1)"
     rcli bgsave >/dev/null 2>&1
+    SAVED=no
     for _ in $(seq 1 30); do
-        NOW="$(rcli lastsave 2>/dev/null)"
-        [ -n "$NOW" ] && [ "$NOW" != "$LAST" ] && break
+        [ "$(rcli lastsave 2>/dev/null)" -ge "$ASKED" ] 2>/dev/null && { SAVED=yes; break; }
         sleep 1
     done
+    [ "$SAVED" = yes ] || die "redis did not save within 30 seconds of being asked, so its dump is older
+     than what miners are owed: $(rcli info persistence 2>/dev/null | tr -d '\r' | grep -m1 rdb_last_bgsave_status)"
 
     RDBDIR="$(rcli config get dir 2>/dev/null | tail -1)"
     RDB="${RDBDIR:-/var/lib/redis}/dump.rdb"
     [ -f "$RDB" ] || RDB=/var/lib/redis/dump.rdb
     if [ -f "$RDB" ]; then
-        mkdir -p "$STAGE/redis"; cp "$RDB" "$STAGE/redis/dump.rdb"
+        mkdir -p "$STAGE/redis"
+        cp "$RDB" "$STAGE/redis/dump.rdb" || die "$RDB could not be copied -- the share ledger would be lost"
         ok "redis ledger ($(rcli dbsize 2>/dev/null) keys, $(stat -c%s "$STAGE/redis/dump.rdb") bytes)"
     else
         die "redis is running but its dump was not found -- the share ledger would be lost"
@@ -453,7 +480,8 @@ for pattern in "$DATADIR/wam.conf" /etc/systemd/system/wam*.service \
     for f in $pattern; do
         [ -e "$f" ] || continue
         d="$STAGE/config/$(dirname "${f#/}")"
-        mkdir -p "$d"; cp -a "$f" "$d/" 2>/dev/null
+        mkdir -p "$d"
+        cp -a "$f" "$d/" || die "$f could not be copied -- refusing to write a backup without it"
     done
 done
 ok "config, units and certificates ($(find "$STAGE/config" -type f | wc -l) files)"

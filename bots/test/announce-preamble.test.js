@@ -123,9 +123,19 @@ for (const tag of tags) {
     // shape it cannot see would be published whole, preamble and all, with
     // nothing failing. So the recognition itself is asserted, per file,
     // before any question about the output.
-    test(`${tag}: its preamble is recognised as one`, () => {
+    //
+    // From v0.1.18 there is none. The message of a tag is the page a reader
+    // opens at GitLab, so what is said to whoever edits the file is said in
+    // docs/RELEASING.md. A file with one sentence of it still has to pass.
+    const raw0 = fs.readFileSync(file, 'utf8');
+    const edited = RB.EDITING_GIVEAWAYS.some((g) => raw0.includes(g));
+    test(`${tag}: its preamble is recognised as one, or it has none`, () => {
         const raw = fs.readFileSync(file, 'utf8');
         const lines = raw.split('\n');
+        if (!edited) {
+            assert.strictEqual(RB.withoutPreamble(raw), raw, 'something was cut from a note with no preamble');
+            return;
+        }
         const i = lines.findIndex((l) => RB.RULE.test(l));
         assert.ok(i >= 0, 'the tag file has no rule of dashes under its preamble');
         assert.ok(RB.isPreamble(lines.slice(0, i).join('\n')),
@@ -174,7 +184,7 @@ for (const tag of tags) {
 
     test(`${tag}: the release's own first paragraph is in it`, () => {
         const raw = fs.readFileSync(file, 'utf8');
-        const i = raw.split('\n').findIndex((l) => /^-{20,}\s*$/.test(l));
+        const i = edited ? raw.split('\n').findIndex((l) => /^-{20,}\s*$/.test(l)) : 0;
         assert.ok(i >= 0, 'the tag file has no rule of dashes under its preamble');
         // A MANDATORY: line is lifted out of the body and printed above the
         // title, so it is not the opening the channel reads. Skip past it

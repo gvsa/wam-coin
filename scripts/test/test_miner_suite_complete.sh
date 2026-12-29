@@ -23,8 +23,12 @@
 #  line below, with the reason beside it, so the exception is a sentence
 #  somebody wrote rather than an omission nobody noticed.
 #
-#      exit 0  the list and the directory agree
-#      exit 1  they do not
+#  And it asks one more thing of every script here: that none sends the miner
+#  to a pool that could give it work. The miner a test starts is the real one,
+#  so it would mine, on the computer of whoever ran the test and unasked.
+#
+#      exit 0  the list and the directory agree, and no script mines
+#      exit 1  one of the two is not so
 # ===========================================================================
 
 set -uo pipefail
@@ -75,10 +79,23 @@ if [ -n "$(printf '%s' "$phantom" | tr -d '[:space:]')" ]; then
     rc=1
 fi
 
+live="$(find scripts -name '*.sh' | sort | while read -r f; do
+    grep -nE -- '-o[= "]+stratum\+[a-z]+://' "$f" | grep -vE '^[0-9]+:[[:space:]]*#' \
+        | grep -vE 'stratum\+[a-z]+://(127\.0\.0\.1|localhost|[^:/ "]+\.invalid)[:/ "]' \
+        | sed "s|^|$f:|"
+done)"
+if [ -n "$live" ]; then
+    printf '  %sFAIL%s  the miner is sent to a pool that could give it work:\n' "$RED" "$OFF"
+    printf '%s\n' "$live" | cut -c1-150 | sed 's/^/          /'
+    rc=1
+fi
+
 if [ "$rc" = 0 ]; then
     n="$(printf '%s\n' "$present" | sed '/^$/d' | wc -l)"
     printf '  %sok%s    all %s miner tests are in the list that runs them\n' \
            "$GRN" "$OFF" "$n"
+    printf '  %sok%s    no script here sends the miner to a pool that could give it work\n' \
+           "$GRN" "$OFF"
 fi
 printf '\n'
 exit "$rc"

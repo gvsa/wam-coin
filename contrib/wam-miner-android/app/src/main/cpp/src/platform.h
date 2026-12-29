@@ -76,11 +76,13 @@
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>
 #  include <sys/socket.h>
+#  include <sys/time.h>
 #  include <sys/types.h>
 #  include <unistd.h>
 #endif
 
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -104,8 +106,9 @@ inline constexpr sock_t kInvalidSock = -1;
 #ifdef MSG_NOSIGNAL
 inline constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
-// Windows has no SIGPIPE, so there is no signal to suppress. A constant
-// rather than a #define of MSG_NOSIGNAL itself, because defining a system
+// Windows has no SIGPIPE to suppress. A Mac has the signal and, on most of
+// its SDKs, not this flag, so SockStartup() below ignores the signal itself.
+// A constant rather than a #define of MSG_NOSIGNAL, because defining a system
 // macro from our own header is how two headers come to disagree later.
 inline constexpr int kSendFlags = 0;
 #endif
@@ -118,6 +121,12 @@ inline constexpr int kSendFlags = 0;
  * that main() has to remember to touch. Returns false if the library refused
  * to start, so the caller can say that rather than reporting the
  * WSANOTINITIALISED that every later call would produce.
+ *
+ * On Unix there is no library to start, and one thing to settle: writing to
+ * a socket the other end has closed raises SIGPIPE, whose default action
+ * kills the process -- so a pool that restarts would kill its miners rather
+ * than have them reconnect. Ignored here, where every path that opens a
+ * socket passes, and send() then returns an error as it does on Windows.
  */
 inline bool SockStartup()
 {
@@ -130,7 +139,11 @@ inline bool SockStartup()
     static Winsock once;
     return once.rc == 0;
 #else
-    return true;
+    static const bool once = [] {
+        std::signal(SIGPIPE, SIG_IGN);
+        return true;
+    }();
+    return once;
 #endif
 }
 

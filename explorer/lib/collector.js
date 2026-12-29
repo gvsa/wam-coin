@@ -138,7 +138,7 @@ class Collector {
                 updatedAt: Date.now(),
                 staleSeconds: 0,
                 chain: this._chain(chainInfo, mining, netInfo),
-                supply: this._supply(height, supplyRpc),
+                supply: this._supply(height, supplyRpc, chainInfo.mediantime),
                 emission: this._emission(height, supplyRpc),
                 treasury: this._treasury(height, devfeeRpc),
                 randomx: this._randomx(height, randomxRpc),
@@ -200,7 +200,7 @@ class Collector {
         };
     }
 
-    _supply(height, supplyRpc) {
+    _supply(height, supplyRpc, medianTime) {
         // Prefer the node's own answer; it is computed by consensus code.
         if (supplyRpc) {
             const v = supplyRpc.founder_vesting || null;
@@ -221,7 +221,7 @@ class Collector {
                         unlockTime: t.unlock_time,
                         unlocked: t.unlocked
                     }))
-                } : this._localVesting()
+                } : this._localVesting(medianTime)
             };
         }
 
@@ -233,17 +233,21 @@ class Collector {
             premine: GENESIS_PREMINE_WAM * COIN,
             miningAllocation: (MAX_MONEY_WAM - GENESIS_PREMINE_WAM) * COIN,
             percentMined: 100 * this._localCirculating(height) / (MAX_MONEY_WAM * COIN),
-            vesting: this._localVesting()
+            vesting: this._localVesting(medianTime)
         };
     }
 
-    _localVesting() {
-        const now = Math.floor(Date.now() / 1000);
+    /**
+     * The same rule GetVestedPremine applies in the node: a tranche is open
+     * once the chain's median time is past its date. It read this machine's
+     * clock, which reaches the date before the chain does.
+     */
+    _localVesting(medianTime) {
         const schedule = PREMINE_UNLOCK_TIMES.map((t, i) => ({
             tranche: i + 1,
             amount: PREMINE_TRANCHE_AMOUNT_WAM * COIN,
             unlockTime: t,
-            unlocked: t === 0 || now >= t
+            unlocked: t === 0 || medianTime > t
         }));
         const unlocked = schedule.filter((t) => t.unlocked).length
                        * PREMINE_TRANCHE_AMOUNT_WAM * COIN;

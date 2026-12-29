@@ -546,27 +546,15 @@ def main() -> int:
     # author is not recognised is read as somebody else's statement and
     # LEFT ALONE, so the rule simply stops being applied to our own text.
     #
-    # The project has had four author identities, not one, because three
-    # GitHub accounts have been BANNED and each ban moved the address commits
-    # were authored with. None of the three was lost or abandoned: the
-    # addresses are all still ours and still read. It is the accounts that
-    # were taken, which is why the addresses cannot simply be reused -- a
-    # banned account still holds its verified email, so GitHub will not let a
-    # live account claim it back.
-    #
-    # 561 commits in this history are wam.coin.official@proton.me and 297 are
-    # wamcoin.core@gmail.com, so this constant was already wrong about the
-    # majority of the repository before it was changed again: every line last
-    # written under an older identity was escaping the rule.
-    #
-    # It is a set now, it keeps every identity this project has ever used,
-    # and nothing is ever removed from it -- a retired address still authored
-    # the lines it authored, and git blame will keep naming it for ever.
+    # The project has had four author addresses, not one, and all of them are
+    # still ours. So this is a set, and nothing is ever removed from it: a
+    # retired address still authored the lines it authored, and git blame will
+    # keep naming it for ever.
     PROJECT_AUTHORS = {
-        "wamcoin@proton.me",            # wamcore-dev, live, from 7 Dec 2026
-        "wamcoin.core@gmail.com",       # wamcoin-core-dev, banned 29 Oct 2026
-        "wam.coin.official@proton.me",  # wam-coin-official, banned
-        "wamcoin.core@proton.me",       # wamcoin-core, banned
+        "wamcoin.core@gmail.com",       # today's
+        "wamcoin@proton.me",
+        "wam.coin.official@proton.me",
+        "wamcoin.core@proton.me",
     }
 
     # A GENERATED PAGE HAS NO AUTHOR OF ITS OWN.
@@ -773,6 +761,53 @@ def main() -> int:
                         bad(f"{rel}:{ln} says {n} of the founder tranches "
                             f"are locked (\"{frag}\"); consensus locks all "
                             f"{tranches}")
+
+    # ---- 6b. the reserve is a SCHEDULE, and not a duration -----------------
+    #
+    # The section above asks how many tranches are locked. It deliberately
+    # refuses to read a number with a unit after it, because "locked 5 YEARS"
+    # is a duration and not a count of tranches -- and that refusal is right
+    # for the question it is asking.
+    #
+    # So nothing asked the other question. Five published documents said the
+    # founder reserve is "locked 5 years" while the table beside them listed
+    # five unlock dates beginning 2027-09-15, one year after launch. A reader
+    # takes "locked 5 years" to mean nothing moves for five years, and
+    # 400,000 WAM becomes spendable after one.
+    #
+    # Reported by mehmet, 13 December 2026.
+    #
+    # THERE IS NO TRUE SENTENCE OF THIS SHAPE, WHICH IS WHY IT CAN BE REFUSED
+    # OUTRIGHT.
+    #
+    # The reserve is not locked for a period. It is released on a schedule,
+    # and the only honest way to write that is the schedule: five tranches of
+    # 400,000, 2027 to 2031. Any duration at all is a claim the chain does
+    # not make -- "locked 5 years" is wrong about the first tranche, "locked
+    # 1 year" is wrong about the last -- so this does not compare the number
+    # against anything. It refuses the construction.
+    #
+    # Narrow deliberately: a lock word, then at most two words, then a number
+    # and a unit of time. "The schedule spans 5 years" has no lock word and
+    # is true. "Locked until 2031-09-15" has no duration. "All five tranches
+    # are locked" is the count, which section 6 owns.
+    LOCK_DURATION = re.compile(
+        r"(?:" + LOCKED_WORD + r")"
+        r"(?:\s+\w+){0,2}\s+"
+        r"(?:\d+|" + "|".join(map(re.escape, COUNT_WORD)) + r")\s*"
+        r"(?:-\s*)?(?:years?|yrs?|months?|سنوات|سنة|شهر(?:اً|ا)?)",
+        re.I)
+    for rel in files():
+        for ln, sent in _sentences(_read(ROOT / rel)):
+            if not re.search(RESERVE_WORD, sent, re.I):
+                continue
+            m = LOCK_DURATION.search(sent)
+            if m:
+                bad(f"{rel}:{ln} gives the founder reserve a LOCK DURATION "
+                    f"(\"{m.group(0).strip()}\"). It does not have one: it is "
+                    f"released on a schedule, and the first tranche unlocks "
+                    f"one year after launch. Write the schedule -- five "
+                    f"tranches of 400,000, 2027 to 2031 -- or write nothing.")
 
     # ---- 7. the premine is not at the treasury address ---------------------
     #

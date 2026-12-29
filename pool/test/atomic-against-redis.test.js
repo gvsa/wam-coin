@@ -252,6 +252,8 @@ function keyset() {
         pow: `${p}:round:pow`,
         pplns: `${p}:pplns`,
         hashrate: `${p}:hashrate`,
+        winners: `${p}:blocks:winners`,
+        proofs: `${p}:pow:credited`,
         poolfees: `${p}:poolfees`,
         done: `${p}:payments:done`,
         paid: `${p}:paid`,
@@ -448,18 +450,86 @@ function isError(v, what) {
 
     // ---- the share credit, and the money going out ------------------------
 
+    const MEMORY = 100;
+    const credit = (k, proof, block, now) => r.script('wamCreditShare',
+        [k.pow, k.round, k.pplns, k.hashrate, k.winners, k.proofs],
+        [proof, ADDR, '4', `entry-${proof}-${now}`, '100', String(now), block,
+         String(MEMORY)]);
+
     await test('a refused share credit takes no claim on the proof', async () => {
         const k = keyset();
         await r.cmd('SET', k.pplns, 'not-a-list');
 
-        const said = await r.script('wamCreditShare',
-            [k.pow, k.round, k.pplns, k.hashrate],
-            [HASH, ADDR, '0.0000077', 'entry', '100', String(Date.now())]);
+        const said = await credit(k, HASH, HASH, 1000);
         isError(said, 'wamCreditShare with a wrong-typed pplns');
+        assert.strictEqual(await r.cmd('EXISTS', k.winners), 0,
+            'the block remembers a share that nobody was credited for');
+        assert.strictEqual(await r.cmd('EXISTS', k.proofs), 0,
+            'the proof is remembered and the work was not credited');
 
         assert.strictEqual(await r.cmd('SISMEMBER', k.pow, HASH), 0,
             'the proof is claimed and the work was not credited; the miner is '
             + 'told to resubmit and the resubmission answers 0 forever');
+    });
+
+    await test('the share that found a block is credited once, whatever round it is',
+               async () => {
+        const k = keyset();
+        const share = (proof, block) => credit(k, proof, block, 1000);
+
+        assert.strictEqual(await share('p1', HASH), 1);
+        // another block closes the round, and nothing else is left to refuse it
+        await r.cmd('DEL', k.round, k.pow, k.proofs);
+
+        assert.strictEqual(await share('p1', HASH), 0,
+            'the same share was credited to a second round');
+        assert.strictEqual(await r.cmd('EXISTS', k.round), 0);
+        assert.strictEqual(await r.cmd('EXISTS', k.pow), 0);
+        assert.strictEqual(await r.cmd('LLEN', k.pplns), 1);
+
+        // and a share that found nothing is only ever judged by its proof
+        assert.strictEqual(await share('p2', ''), 1);
+        assert.strictEqual(await share('p3', ''), 1);
+        assert.strictEqual(await r.cmd('HGET', k.round, ADDR), '8');
+        assert.strictEqual(await r.cmd('SCARD', k.winners), 1);
+    });
+
+    // Reported by Sayuri Jo, 8 December 2026: the proofs went with the round
+    // and the window kept the shares they had been counted for.
+    await test('a proof is counted once, and the block that closes its round changes nothing',
+               async () => {
+        const k = keyset();
+        assert.strictEqual(await credit(k, 'p1', '', 1000), 1);
+        assert.strictEqual(await r.script('wamRecordBlock',
+            [k.pending, k.round, k.pow, k.poolfees], [HASH, RECORD, '0']), 1);
+        assert.strictEqual(await r.cmd('EXISTS', k.pow), 0,
+            'the round is still open, so this says nothing about the next one');
+
+        assert.strictEqual(await credit(k, 'p1', '', 1001), 0,
+            'one unit of work was credited in two rounds');
+        assert.strictEqual(await r.cmd('LLEN', k.pplns), 1);
+        assert.strictEqual(await r.cmd('EXISTS', k.round), 0);
+        assert.strictEqual(await credit(k, 'p2', '', 1001), 1,
+            'honest work after the block was refused');
+    });
+
+    await test('the memory of proofs is emptied by the clock', async () => {
+        const k = keyset();
+        await credit(k, 'p1', '', 1000);
+        await credit(k, 'p2', '', 1000 + MEMORY - 1);
+        assert.strictEqual(await r.cmd('ZCARD', k.proofs), 2);
+        await credit(k, 'p3', '', 1000 + MEMORY);
+        assert.deepStrictEqual(await r.cmd('ZRANGE', k.proofs, '0', '-1'), ['p2', 'p3']);
+    });
+
+    await test('a memory of proofs that is not one refuses, and claims nothing',
+               async () => {
+        const k = keyset();
+        await r.cmd('SET', k.proofs, 'not-a-sorted-set');
+        isError(await credit(k, 'p1', '', 1000), 'a wrong-typed memory of proofs');
+        for (const key of [k.pow, k.round, k.pplns, k.hashrate]) {
+            assert.strictEqual(await r.cmd('EXISTS', key), 0, `${key} was written`);
+        }
     });
 
     await test('a refused payment commit keeps the marker that pauses the pool',
@@ -480,6 +550,76 @@ function isError(v, what) {
             + 'from the same balances, and pays it a second time');
         assert.strictEqual(await r.cmd('SISMEMBER', k.done, TXID), 0,
             'the txid was recorded as committed by a commit that did not run');
+    });
+
+    // ---- the claim on a batch, and the commit that follows it --------------
+    //
+    // Reported by Pixel, 16 December 2026: a batch decided before the right to
+    // pay it was held, paid a second time out of the pool's own wallet, and
+    // deducted a second time into a negative balance. stale-batch.test.js
+    // drives the race through the pool; these are the two scripts that end it.
+
+    await test('a batch that is still owed is claimed, and only once', async () => {
+        const k = keyset();
+        await r.cmd('HSET', k.balances, ADDR, '200000000', OTHER, '100000000');
+        const argv = ['the-intent', ADDR, '200000000', OTHER, '100000000'];
+
+        assert.deepStrictEqual(
+            await r.script('wamClaimPayment', [k.inflight, k.balances], argv), [1, '']);
+        assert.strictEqual(await r.cmd('GET', k.inflight), 'the-intent');
+
+        assert.deepStrictEqual(
+            await r.script('wamClaimPayment', [k.inflight, k.balances],
+                           ['another-run', ...argv.slice(1)]), [0, ''],
+            'two processes hold the right to pay one batch');
+        assert.strictEqual(await r.cmd('GET', k.inflight), 'the-intent',
+            'the second run overwrote the marker of a payment in the air');
+    });
+
+    await test('a batch somebody has since been paid from claims nothing', async () => {
+        const k = keyset();
+        await r.cmd('HSET', k.balances, ADDR, '200000000', OTHER, '0');
+
+        assert.deepStrictEqual(
+            await r.script('wamClaimPayment', [k.inflight, k.balances],
+                           ['stale', ADDR, '200000000', OTHER, '100000000']),
+            [-1, OTHER],
+            'a batch built from balances that have been paid was claimed, and '
+            + 'the next thing that happens to it is a broadcast');
+        assert.strictEqual(await r.cmd('EXISTS', k.inflight), 0,
+            'a run that may not pay left a marker that pauses the pool');
+    });
+
+    await test('no commit takes a balance below zero', async () => {
+        const k = keyset();
+        await r.cmd('SET', k.inflight, TXID);
+        await r.cmd('HSET', k.balances, ADDR, '100000000');
+
+        const said = await r.script('wamCommitPayment',
+            [k.done, k.balances, k.paid, k.payments, k.inflight, k.postponed],
+            [TXID, RECORD, '100', ADDR, '200000000']);
+        isError(said, 'wamCommitPayment for more than is owed');
+        assert.strictEqual(await r.cmd('HGET', k.balances, ADDR), '100000000',
+            'a negative balance is below every payout threshold, so that miner '
+            + 'is never paid again and nothing says why');
+        assert.strictEqual(await r.cmd('EXISTS', k.inflight), 1);
+        assert.strictEqual(await r.cmd('SISMEMBER', k.done, TXID), 0);
+    });
+
+    await test('and a commit sent twice is applied once, without complaint', async () => {
+        const k = keyset();
+        const keys = [k.done, k.balances, k.paid, k.payments, k.inflight, k.postponed];
+        const argv = [TXID, RECORD, '100', ADDR, '200000000'];
+        await r.cmd('SET', k.inflight, TXID);
+        await r.cmd('HSET', k.balances, ADDR, '200000000');
+
+        assert.strictEqual(await r.script('wamCommitPayment', keys, argv), 1);
+        assert.strictEqual(await r.script('wamCommitPayment', keys, argv), 0,
+            'ioredis sends a command again when its reply is lost. A refusal '
+            + 'here reads as "nothing was applied" about books that are straight');
+        assert.strictEqual(await r.cmd('HGET', k.balances, ADDR), '0');
+        assert.strictEqual(await r.cmd('HGET', k.paid, ADDR), '200000000');
+        assert.strictEqual(await r.cmd('EXISTS', k.inflight), 0);
     });
 
     // ---- the one that is deliberately the other way round -----------------

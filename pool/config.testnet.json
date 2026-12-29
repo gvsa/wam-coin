@@ -46,7 +46,10 @@
 
   "maxConnections": 5000,
   "maxMessagesPer10s": 240,
+  "maxMessagesPer10sPerAddress": 960,
   "banDurationMs": 600000,
+  "strikeWindowMs": 600000,
+  "sendLimitBytes": 262144,
   "exposeMinerIps": false,
 
   "blockRefreshInterval": 1000,

@@ -27,24 +27,16 @@
 
  IT HAPPENED AGAIN, AND THIS CHECK DID NOT STOP IT EITHER
 
- On 2026-11-30 a new GitHub home was created after the third suspension, and
- the same ruleset went onto it that same afternoon: changes to main must
- arrive through a pull request. It refused every mirror push from then on,
- and nobody saw -- because this check had been printing a yellow line for
- days about a FOURTH remote, wamcoin-Project/wam-coin on the suspended
- account, which answers "Repository not found" and always will. Exit 2 every
- run, for a reason nobody could act on. An alarm that cannot be satisfied
- stops being read, and a real failure then has somewhere to hide: five
- commits, one of them the guard that stops this project running anything on
- a machine it does not own.
+ In December 2026 the same ruleset refused every mirror push for days, and
+ nobody saw -- because this check had been printing a yellow line all that
+ time about a FOURTH remote, one that no longer existed. Exit 2 every run,
+ for a reason nobody could act on. An alarm that cannot be satisfied stops
+ being read, and a real failure then has somewhere to hide: five commits.
 
- So the yellow was not noise around the signal. It WAS the hiding place.
-
- The dead remote was removed on 2026-12-04 -- removing a remote gives up no
- name and no account, it drops a pointer that cannot answer. The rule on the
- new home was cut to the two that protect history, no deletion and no force
- push, and the one that had only ever blocked us was dropped. A mirror
- nobody may write to is not a mirror.
+ So a remote that is gone is removed, which gives up no name and only drops a
+ pointer that cannot answer. And the rules on a mirror are the two that
+ protect history, no deletion and no force push. A mirror nobody may write to
+ is not a mirror.
 
  What it costs: a reader who clones the mirror gets an older tree while
  everything he was shown says the three are the same. He then verifies a

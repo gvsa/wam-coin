@@ -31,7 +31,7 @@
 #
 #  A HOST THAT CANNOT BE REACHED IS REPORTED, NOT FATAL
 #
-#  If France is down at renewal time, the certificate on this host is still
+#  If another host is down at renewal time, the certificate on this one is still
 #  renewed and still served. The failure is logged loudly and the next
 #  renewal will deliver it. Refusing to renew here because another machine is
 #  unreachable would turn one host's outage into two.

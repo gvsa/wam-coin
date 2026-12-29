@@ -70,7 +70,7 @@ unlisted_in() {
     local dir="$1"
     ( cd "$dir" || return 1
       local listed NL f
-      listed="$(sed 's/^[^ ]*  *[*]\?//' SHA256SUMS)"
+      listed="$(sed -E 's/^[^ ]* +[*]?//' SHA256SUMS)"
       NL=$'\n'
       while IFS= read -r -d '' f; do
           f="${f#./}"
@@ -85,7 +85,7 @@ unlisted_in() {
           elif ! printf '%s\n' "$listed" | grep -qxF -- "$f"; then
               printf '%s\n' "$f"
           fi
-      done < <(find . -type f -print0 2>/dev/null) )
+      done < <(find . ! -type d -print0 2>/dev/null) )
 }
 
 work="$(mktemp -d)"
@@ -140,14 +140,87 @@ plant_and_check "one in a subdirectory" "sub/$GENUINE"
 plant_and_check "a name whose second line is a listed name" \
                 "$(printf 'evil-payload.exe\n%s' "$GENUINE")"
 
+# ---- the shapes `-type f` is not true of -------------------------------
+#
+# A symbolic link is not a file to find(1), and the banner claims every file.
+#
+# THE LINK HAS TO BE A LINK, AND ON SOME MACHINES ln -s MAKES A COPY.
+#
+# MSYS and Git for Windows copy the target unless winsymlinks:nativestrict is
+# set, so `ln -s` succeeds and leaves a REGULAR FILE -- which -type f matches,
+# so the case passes against the defect it exists to catch. A check that
+# cannot fail is worse than no check, so the link is read back before
+# anything is concluded from it.
+plant_link() {
+    local label="$1" name="$2" target="$3"
+    rm -f -- "$work/$name"
+    if ! ln -s -- "$target" "$work/$name" 2>/dev/null || [ ! -L "$work/$name" ]; then
+        printf '  %s!!%s    %s -- this filesystem makes a copy, not a link,\n' \
+               $'\033[33m' "$OFF" "$label"
+        printf '        so the case would pass whatever the script does\n'
+        rm -f -- "$work/$name"
+        return
+    fi
+    if [ -n "$(unlisted_in "$work")" ]; then
+        ok "found: $label"
+    else
+        no "NOT found: $label" \
+           "find -type f is false for a symbolic link, so this was never" \
+           "looked at, and the banner says the release is unmodified"
+    fi
+    rm -f -- "$work/$name"
+}
+
+plant_link "a symbolic link named like a binary" wamd /bin/sh
+plant_link "a dangling symbolic link" ghost.tar.gz /nonexistent/elsewhere
+
+if command -v mkfifo >/dev/null 2>&1; then
+    rm -f -- "$work/pipe.tar.gz"
+    if mkfifo "$work/pipe.tar.gz" 2>/dev/null; then
+        if [ -n "$(unlisted_in "$work")" ]; then
+            ok "found: a FIFO in the release directory"
+        else
+            no "NOT found: a FIFO in the release directory" \
+               "the same claim and the same answer: this project ships" \
+               "regular files and nothing else"
+        fi
+        rm -f -- "$work/pipe.tar.gz"
+    fi
+fi
+
+# And the honest directory must still be accepted after all of that.
+if [ -n "$(unlisted_in "$work")" ]; then
+    no "the fixture was left dirty, so the checks above prove nothing" \
+       "found: $(unlisted_in "$work" | tr '\n' ' ')"
+else
+    ok "and the honest directory is still accepted when they are gone"
+fi
+
 # ---------------------------------------------------------------------------
 # 2. And the script must not have drifted away from the model.
 # ---------------------------------------------------------------------------
-if grep -q 'find \. -type f -print0' "$SCRIPT"; then
-    ok "$SCRIPT walks every file at any depth"
+if grep -q 'find \. ! -type d -print0' "$SCRIPT"; then
+    ok "$SCRIPT walks every entry at any depth"
 else
-    no "$SCRIPT no longer walks with find -print0" \
+    no "$SCRIPT no longer walks with find ! -type d -print0" \
        "the model above tests a predicate the script does not have"
+fi
+
+if grep -q 'find \. -type f -print0' "$SCRIPT"; then
+    no "$SCRIPT is back to -type f, which is not true of a symbolic link" \
+       "a link named wamd or libssl.so.3, under a name the list does not" \
+       "carry, is skipped and the banner says every file is accounted for"
+else
+    ok "and not with -type f, which skips a symbolic link"
+fi
+
+if grep -q 'Get-ChildItem -LiteralPath $Directory -File -Recurse' \
+        scripts/verify_release.ps1; then
+    no "verify_release.ps1 is back to -File" \
+       "-File drops a directory symbolic link and a junction, and -Recurse" \
+       "does not descend into one either"
+else
+    ok "and the Windows verifier does not drop a junction"
 fi
 
 if grep -qE 'for f in wam-coin-\*|for f in .*wam-qt-\*' "$SCRIPT"; then

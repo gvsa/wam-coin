@@ -28,10 +28,12 @@
 #include "platform.h"
 #include "sha256.h"   // BuildHeader folds the merkle branch
 
+#include <algorithm>   // ReconnectBackoff clamps with std::min
 #include <array>
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <chrono>
@@ -45,6 +47,8 @@
 #include "util.h"
 
 namespace wam {
+
+struct TemplateTx;      // solo_template.h
 
 struct StratumJob {
     std::string jobId;
@@ -66,6 +70,15 @@ struct StratumJob {
 
     int64_t     height = 0;         // read out of the coinbase, see below
     bool        valid  = false;
+
+    // The transactions merkleBranch commits to, when this miner built the job
+    // itself. Null for a pool's job, because the pool assembles the block.
+    //
+    // SHARED, SO THAT THEY LIVE EXACTLY AS LONG AS SOMEBODY CAN SOLVE THE JOB.
+    // Every worker holds its own copy of the job, and the last one to move on
+    // is the one that frees them. SoloSession::Submit says what was tried
+    // before this, and what each of those cost.
+    std::shared_ptr<const std::vector<TemplateTx>> txs;
 };
 
 /**
@@ -146,6 +159,84 @@ void BuildHeader(const StratumJob& job, const Bytes& extranonce2, uint8_t header
     WriteLE32(header + 72, job.nbits);
     WriteLE32(header + 76, 0);                  // nonce, filled per attempt
 }
+
+/**
+ * How long to wait before dialling the pool again.
+ *
+ * A CONNECTION THAT WAS MERELY ACCEPTED WAS TREATED AS A SUCCESS.
+ *
+ * The I/O loop used to reset the delay to one second on any connect that got
+ * past TCP and was not refused at mining.authorize. That is not the same as a
+ * working session. A pool that accepts the socket and closes it -- because it
+ * is restarting, because it is saturated, or because it has banned the
+ * address, which closes the socket after accepting it -- was therefore
+ * reconnected to as fast as TCP allowed, for as long as it kept doing that.
+ *
+ * It is the same failure the auth-refusal branch was written for on
+ * 2026-09-14, found then by the operator of a 500-miner pool who rehearsed
+ * against us and had to throttle his own clients; it simply came through a
+ * different door. The branch that was fixed asks the pool's ANSWER, and a
+ * pool that never answers was never asked.
+ *
+ * So the question is not "did we connect" but "did the connection last long
+ * enough to have been worth anything". A session that outlives
+ * kGoodSessionMs earns a reset. A shorter one doubles the wait, and -- this
+ * is the second half of the fault -- the wait is now served BEFORE dialling
+ * again, which a post-success drop never did at all.
+ *
+ * Reported by mpit, 10 December 2026.
+ *
+ * Here rather than in main.cpp so the decision can be read back in a test:
+ * the failure is a rule, not arithmetic, and four copies of
+ * `delay = min(delay * 2, 60000)` is how a rule gets one copy wrong.
+ */
+class ReconnectBackoff {
+public:
+    /** A session shorter than this proves nothing. */
+    static constexpr int64_t kGoodSessionMs = 30000;
+    static constexpr int64_t kFirstDelayMs  = 1000;
+    static constexpr int64_t kMaxDelayMs    = 60000;
+
+    /** How long to wait before the next attempt. */
+    int64_t Delay() const { return m_delay; }
+
+    /** The next attempt should not wait at all. */
+    bool Immediate() const { return m_immediate; }
+
+    /** A connect that did not even reach the pool. */
+    void ConnectFailed() { m_immediate = false; Double(); }
+
+    /** The pool answered mining.authorize with a refusal. */
+    void AuthRefused() { m_immediate = false; Double(); }
+
+    /**
+     * A session has ended. `lastedMs` is how long it was up.
+     *
+     * A long session is the only evidence that the pool is worth dialling
+     * without a pause, so it is the only thing that resets the delay.
+     */
+    void SessionEnded(int64_t lastedMs)
+    {
+        if (lastedMs >= kGoodSessionMs) {
+            m_delay = kFirstDelayMs;
+            m_immediate = true;
+            return;
+        }
+        m_immediate = false;
+        Double();
+    }
+
+private:
+    void Double()
+    {
+        m_delay = m_delay < kMaxDelayMs
+                    ? std::min<int64_t>(m_delay * 2, kMaxDelayMs)
+                    : kMaxDelayMs;
+    }
+
+    int64_t m_delay     = kFirstDelayMs;
+    bool    m_immediate = true;     // the first attempt of a run waits for nothing
+};
 
 class StratumClient {
 public:
@@ -418,8 +509,8 @@ public:
         // A machine that was suspended cannot measure how long it was gone,
         // and the silence watchdog above is blind to it.
         //
-        // The founder's miner runs inside WSL on a laptop. On 25 August that
-        // laptop slept from 07:19 to 11:05. The VM was paused by Windows
+        // One of the test network's miners ran inside WSL on a laptop. On 25
+        // August it slept from 07:19 to 11:05. The VM was paused by Windows
         // without the guest kernel recording a suspend, so steady_clock did
         // not advance -- CLOCK_MONOTONIC and CLOCK_BOOTTIME were still equal
         // afterwards, and the process printed nothing for three hours and

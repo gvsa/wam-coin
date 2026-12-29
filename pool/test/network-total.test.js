@@ -51,7 +51,8 @@ async function test(name, fn) {
  * blocksFound are heights this pool found; tip and maturity decide the window
  * the counted share is taken over, the same way the live path does.
  */
-function makeApi({ poolHashrate, estimate, blocksFound, tip = 1000, maturity = 100 }) {
+function makeApi({ poolHashrate, estimate, blocksFound, tip = 1000, maturity = 100,
+                  offChain = [] }) {
     const api = new ApiServer({
         config: { netVersions: ADDRESS_VERSIONS.testnet, coinbaseMaturity: maturity },
         logger: quiet,
@@ -64,7 +65,14 @@ function makeApi({ poolHashrate, estimate, blocksFound, tip = 1000, maturity = 1
                 // blocks:pending holds: every block this pool found that has
                 // not yet matured, so exactly the pool's blocks inside the
                 // last `maturity` blocks of chain.
-                pendingBlocks: blocksFound.map((h) => ({ height: h }))
+                pendingBlocks: blocksFound.map((h) => ({
+                    height: h,
+                    // A block the node reports off the active chain is HELD
+                    // in blocks:pending now rather than orphaned out of it on
+                    // the first sighting, so this list carries side branches
+                    // the chain does not.
+                    offChainSince: offChain.includes(h) ? 1766000000000 : null
+                }))
             }),
             getHashrateStats: async () => ({ poolHashrate, workers: {} })
         },
@@ -140,6 +148,36 @@ function makeApi({ poolHashrate, estimate, blocksFound, tip = 1000, maturity = 1
         const s = await api._stats();
         assert.strictEqual(s.pool.poolSharePercent, 100);
         assert.strictEqual(s.pool.shareBasis, 'counted');
+    });
+
+    await test('a block held off the active chain is not counted as ours',
+               async () => {
+        // The count is "F of the last N blocks are ours". A block at
+        // confirmations -1 is on a SIDE BRANCH: the active chain has a
+        // different block at that height, so counting it inflates the share
+        // and deflates the network figure built from it.
+        //
+        // Blocks are now held in blocks:pending until the chain has buried
+        // them -- they used to be orphaned out of it on the first -1, which
+        // removed them from this list by accident.
+        const heights = [];
+        for (let i = 0; i < 50; i++) heights.push(1000 - i);
+        const api = makeApi({
+            poolHashrate: 400000, estimate: 100000, blocksFound: heights,
+            offChain: [1000, 999, 998, 997, 996]
+        });
+        const s = await api._stats();
+        assert.strictEqual(s.pool.poolSharePercent, 45,
+            'five side branches were counted as blocks of the chain they are '
+            + 'not on, so the share reads 50% of a hundred blocks the pool did '
+            + 'not find fifty of');
+
+        // And the same fifty heights with none of them off the chain, so the
+        // five are the only difference between these two readings.
+        const all = makeApi({
+            poolHashrate: 400000, estimate: 100000, blocksFound: heights
+        });
+        assert.strictEqual((await all._stats()).pool.poolSharePercent, 50);
     });
 
     await test('an idle pool does not invent a network', async () => {

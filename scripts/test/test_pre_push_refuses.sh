@@ -43,8 +43,8 @@
 #  are run the way the real path runs.
 #
 #  Nothing is pushed. The hook is invoked exactly as git invokes it: remote
-#  name in $1, URL in $2, refs on stdin. The workflow it edits is restored by
-#  a trap, so an interrupt in the middle does not leave the tree planted.
+#  name in $1, URL in $2, refs on stdin. What is planted is planted in a commit
+#  that no branch names; the working tree is not touched.
 #
 #      exit 0  the hook allows what it must and refuses what it must
 #      exit 1  it does not
@@ -73,10 +73,13 @@ done
 GRN=$'\033[32m'; RED=$'\033[31m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 pass=0; fail=0
 
-BACKUP="$(mktemp)"
-cp "$WF" "$BACKUP"
-restore() { cp "$BACKUP" "$WF"; rm -f "$BACKUP"; }
-trap restore EXIT INT TERM
+PLANTED="$(mktemp)"
+# The hook counts a day's pushes to GitHub. These are not pushes, so they are
+# counted somewhere else and the real count is left alone.
+export WAM_GITHUB_LOG="$(mktemp)"
+# Nor does proving the hook need a dozen requests to GitHub in one minute.
+export WAM_CI_OFFLINE=1
+trap 'rm -f "$PLANTED" "$WAM_GITHUB_LOG"' EXIT
 
 SHA="$(git rev-parse HEAD)"
 
@@ -88,13 +91,18 @@ SHA="$(git rev-parse HEAD)"
 # It exists because of a finding of 10 December 2026: the hook judged the
 # checkout and never read the refs git hands it, so a push of any ref that
 # was not the checkout was waved through on somebody else's clean tree. The
-# hook asks the commit now, and this file planted its cases in the WORKING
-# TREE only -- which is exactly the blind spot the report named, and which
-# made this test pass against a hook that could be walked around.
+# hook asks the commit now, and the cases below are in a commit and nowhere
+# else, so a hook that goes back to reading the checkout fails here.
 hook_rc() {
     rc_sha="${3:-$SHA}"
     printf 'refs/heads/main %s refs/heads/main %s\n' "$rc_sha" "$SHA" \
         | WAM_SHIP=1 bash "$HOOK" "$1" "$2" >/dev/null 2>&1
+    echo $?
+}
+
+# The same, with the ref line written out, for what a push does to a ref.
+line_rc() {
+    printf '%s\n' "$2" | WAM_SHIP=1 bash "$HOOK" github "$1" >/dev/null 2>&1
     echo $?
 }
 
@@ -114,7 +122,7 @@ while IFS='|' read -r label name url; do
             "the hook refused a clean tree (exit $rc) -- it will be bypassed by habit"
     fi
 done <<'REMOTES'
-to the GitHub mirror|github|https://github.com/wamcore-dev/wam-blockchain-core.git
+to the GitHub mirror|github|https://github.com/example/wam-blockchain-core.git
 to the GitLab deploy remote|origin|https://gitlab.com/WAMCoin/wam-blockchain-core.git
 to the gitea mirror|gitea|https://gitea.com/wamcoin/wam-blockchain-core.git
 REMOTES
@@ -124,19 +132,19 @@ REMOTES
 # Planted inside a real `run:` block, because that is where one would really
 # appear and because the guards skip comments and quoted regions.
 plant() {
-    cp "$BACKUP" "$WF"
-    PLANT_LINE="$1" "$PY" - <<'PY'
-import os
-p = ".github/workflows/platform-build.yml"
-marker = '          file -bL "$QT"'
-s = open(p, encoding="utf-8").read()
-if marker not in s:
-    raise SystemExit("marker gone; this test needs updating")
-open(p, "w", encoding="utf-8", newline="\n").write(
-    s.replace(marker, "          " + os.environ["PLANT_LINE"] + "\n" + marker, 1))
+    # The first line of the first `run:` block, whatever that block does. This
+    # used to look for one line of the workflow, and when that line went, every
+    # case below was tried on a file with nothing planted in it.
+    PLANT_LINE="$1" "$PY" - "$WF" > "$PLANTED" <<'PY' || return 1
+import os, re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"^( *)run: \|\n( +)", s, re.M)
+if not m:
+    raise SystemExit("no run: block in the workflow")
+sys.stdout.buffer.write((s[:m.start(2)] + m.group(2) + os.environ["PLANT_LINE"]
+                         + "\n" + s[m.start(2):]).encode("utf-8"))
 PY
-    # AND A COMMIT THAT CARRIES IT.
-    #
+    grep -qF -- "$1" "$PLANTED" || return 1
     # Built with plumbing on purpose: hash-object, a throwaway index, and
     # commit-tree. Nothing is checked out, HEAD does not move, no branch is
     # created and the working tree is not disturbed -- a test that moves the
@@ -144,7 +152,7 @@ PY
     # day it is interrupted.
     PLANT_IDX="$(git rev-parse --git-dir)/test-plant-index"
     rm -f "$PLANT_IDX"
-    plant_blob="$(git hash-object -w "$WF")" || return 1
+    plant_blob="$(git hash-object -w "$PLANTED")" || return 1
     GIT_INDEX_FILE="$PLANT_IDX" git read-tree HEAD || return 1
     GIT_INDEX_FILE="$PLANT_IDX" git update-index --add \
         --cacheinfo 100644,"$plant_blob",".github/workflows/platform-build.yml" \
@@ -162,7 +170,7 @@ while IFS='|' read -r label line; do
         bad "$label" "could not plant the line"
         continue
     fi
-    rc="$(hook_rc github https://github.com/wamcore-dev/wam-blockchain-core.git \
+    rc="$(hook_rc github https://github.com/example/wam-blockchain-core.git \
           "$PLANTED_SHA")"
     if [ "$rc" -ne 0 ]; then
         ok "refused: $label"
@@ -177,8 +185,38 @@ the miner, mining|./bin/wam-miner --solo --threads 4
 a third-party miner|xmrig -o pool.example.com:3333
 PLANTS
 
-restore
-trap - EXIT INT TERM
+# ---- and what is on GitHub is not undone, WAM_SHIP or not -------------------
+#
+# The rules are proved one by one in test_github_account_guards.py. What is
+# asked here is that the hook reaches them, on the path ship.sh takes.
+HUB=https://github.com/example/wam-blockchain-core.git
+ZERO=0000000000000000000000000000000000000000
+OLD="$(git rev-parse HEAD~1)"
+for c in "a tag deleted|(delete) $ZERO refs/tags/v0.0.1 $OLD" \
+         "a tag moved|refs/tags/v0.0.1 $SHA refs/tags/v0.0.1 $OLD" \
+         "main taken back a commit|refs/heads/main $OLD refs/heads/main $SHA"; do
+    rc="$(line_rc "$HUB" "${c#*|}")"
+    if [ "$rc" -ne 0 ]; then ok "refused: ${c%%|*}"
+    else bad "refused: ${c%%|*}" "the hook let it reach GitHub"; fi
+done
+rc="$(line_rc "$HUB" "refs/heads/main $SHA refs/heads/main $OLD")"
+if [ "$rc" -eq 0 ]; then ok "and main moving forward goes out"
+else bad "and main moving forward goes out" "the hook refused ordinary work (exit $rc)"; fi
+
+# ---- and a release nobody attacked or read does not leave, for anywhere -----
+#
+# Both are asked before either refuses, so both have to be heard here.
+WAM_LAB="$(mktemp -d)"; export WAM_LAB; mkdir "$WAM_LAB/experiments"
+for url in https://gitlab.com/WAMCoin/wam-coin.git "$HUB"; do
+    out="$(printf '%s\n' "refs/tags/v9.9.9 $SHA refs/tags/v9.9.9 $ZERO" \
+           | WAM_SHIP=1 bash "$HOOK" x "$url" 2>&1)"; rc=$?
+    for c in "nobody attacked|says it was attacked" "whose message nobody read|not an annotated tag"; do
+        if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF -- "${c#*|}"; then
+            ok "refused: a release tag ${c%%|*}, to ${url#https://}"
+        else bad "refused: a release tag ${c%%|*}" "the hook did not ask about v9.9.9 (exit $rc)"; fi
+    done
+done
+rm -rf "$WAM_LAB"; unset WAM_LAB
 
 printf '\n'
 if [ "$fail" -gt 0 ]; then

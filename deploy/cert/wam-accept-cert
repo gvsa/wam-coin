@@ -24,9 +24,24 @@
 #
 #  With this as the forced command, a key stolen from the ACME host can
 #  deliver a certificate to this one and do nothing else. No shell, no port
-#  forward, no other path. The worst it can do is install a bad certificate,
-#  which breaks TLS visibly and destroys nothing -- and this script refuses
-#  one that is not a certificate, or whose private key does not match it.
+#  forward, no other path.
+#
+#  WHAT IT INSTALLS, AND WHAT IT REFUSES
+#
+#  Only what a visitor's browser would accept: signed by an authority this
+#  system trusts, for every name served here, in date, with its own private
+#  key. It used to look for the name in the text of the certificate. One that
+#  nobody but its maker signed carries any name and any date, and once one good
+#  for ten years was in, every real renewal ended sooner and was turned away as
+#  the older of the two.
+#
+#  So the installed certificate is asked the same questions before it may keep
+#  anything out, "older" means issued earlier, and a refusal is never exit 0:
+#  the sending side reads that as accepted.
+#
+#  It cannot tell a real certificate that should not have been issued from one
+#  that should. Whoever holds the ACME host can have one made, and every
+#  browser would take it too.
 #
 #  WHY THE CERTIFICATE IS COPIED AT ALL
 #
@@ -45,82 +60,101 @@
 set -uo pipefail
 
 DEST=/etc/ssl/wamcoin.org
-STAGE="$(mktemp -d /tmp/wamcert.XXXXXX)"
+NAMES="wamcoin.org www.wamcoin.org"
+TRUSTED=/etc/ssl/certs/ca-certificates.crt
+MOST=262144     # bytes, packed and unpacked. The real two are under 10,000.
+
+STAGE="$(mktemp -d /tmp/wamcert.XXXXXX)" || exit 2
 trap 'rm -rf "$STAGE"' EXIT
 
-log() { printf '%s wam-accept-cert: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >&2; }
+log()    { printf '%s wam-accept-cert: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >&2; }
+refuse() { log "$1 -- nothing was changed"; exit 2; }
 
-# Read the tar from stdin into a staging directory. Nothing is written to
-# DEST until every check below has passed.
-if ! tar -xzf - -C "$STAGE" 2>/dev/null; then
-    log "the input was not a readable tar -- nothing was changed"
-    exit 2
-fi
+# why_not <fullchain> <key>: the reason a visitor would not accept this pair,
+# and nothing at all when there is none.
+why_not() {
+    local name said
+    openssl x509 -in "$1" -noout >/dev/null 2>&1 || { echo "it is not a certificate"; return; }
+    for name in $NAMES; do
+        said="$(openssl verify -purpose sslserver -verify_hostname "$name" \
+                    -no-CApath -no-CAstore -CAfile "$TRUSTED" \
+                    -untrusted "$1" "$1" 2>&1)" && continue
+        said="$(printf '%s\n' "$said" | sed -n 's/^error [0-9]* at [^:]*: *//p' | head -1)"
+        echo "no browser would take it for $name: ${said:-openssl verify failed}"
+        return
+    done
+    # A mismatched pair makes nginx refuse to start, which on a reload means the
+    # old configuration keeps running and the operator never finds out until a
+    # restart.
+    [ "$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null)" = \
+      "$(openssl pkey -in "$2" -passin pass: -pubout 2>/dev/null)" ] \
+        || echo "the private key does not belong to it"
+}
+issued()      { date -d "$(openssl x509 -in "$1" -noout -startdate | cut -d= -f2)" +%s; }
+fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256; }
+
+# The two files by name, into a staging directory, and never more bytes than a
+# certificate has, however small they were packed. Nothing is written to DEST
+# until every check below has passed.
+head -c "$MOST" | gzip -dc 2>/dev/null | head -c "$MOST" \
+    | tar -xf - -C "$STAGE" fullchain.pem privkey.pem 2>/dev/null \
+    || refuse "the input was not a tar of the two files, or was far too big to be one"
 
 FULL="$STAGE/fullchain.pem"
 KEY="$STAGE/privkey.pem"
-
 for f in "$FULL" "$KEY"; do
-    if [ ! -s "$f" ]; then
-        log "missing or empty: $(basename "$f") -- nothing was changed"
-        exit 2
-    fi
+    [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] \
+        || refuse "${f##*/} is missing, empty or not a plain file"
 done
 
-# Is it a certificate at all, and is it for this domain?
-if ! openssl x509 -in "$FULL" -noout >/dev/null 2>&1; then
-    log "fullchain.pem is not a certificate -- nothing was changed"
-    exit 2
-fi
-if ! openssl x509 -in "$FULL" -noout -text | grep -q 'wamcoin\.org'; then
-    log "the certificate does not mention wamcoin.org -- nothing was changed"
-    exit 2
-fi
-
-# Does the private key belong to it? A mismatched pair makes nginx refuse to
-# start, which on a reload means the old configuration keeps running and the
-# operator never finds out until a restart.
-cert_pub="$(openssl x509 -in "$FULL" -noout -pubkey 2>/dev/null | openssl md5)"
-key_pub="$(openssl pkey -in "$KEY" -pubout 2>/dev/null | openssl md5)"
-if [ -z "$cert_pub" ] || [ "$cert_pub" != "$key_pub" ]; then
-    log "the private key does not match the certificate -- nothing was changed"
-    exit 2
-fi
+no="$(why_not "$FULL" "$KEY")"
+[ -z "$no" ] || refuse "$no"
 
 # Never go backwards. A replay of an older certificate, or a mistake on the
-# sending side, must not shorten the life of what is installed.
+# sending side, must not replace a newer one. What is installed has a say in
+# that only while a visitor would accept it.
 if [ -s "$DEST/fullchain.pem" ]; then
-    new_end="$(date -d "$(openssl x509 -in "$FULL" -noout -enddate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
-    old_end="$(date -d "$(openssl x509 -in "$DEST/fullchain.pem" -noout -enddate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
-    if [ "$new_end" -le "$old_end" ]; then
-        log "the offered certificate expires no later than the installed one -- keeping what is here"
+    no="$(why_not "$DEST/fullchain.pem" "$DEST/privkey.pem")"
+    if [ -n "$no" ]; then
+        log "the installed one does not count: $no"
+    elif [ "$(fingerprint "$FULL")" = "$(fingerprint "$DEST/fullchain.pem")" ]; then
+        log "that certificate is installed already"
         exit 0
+    elif [ "$(issued "$FULL")" -lt "$(issued "$DEST/fullchain.pem")" ]; then
+        refuse "it was issued before the one installed here"
     fi
 fi
 
-mkdir -p "$DEST"
-install -m 644 "$FULL" "$DEST/fullchain.pem.new"
-install -m 600 "$KEY"  "$DEST/privkey.pem.new"
+NEW_FULL="$DEST/fullchain.pem.new"
+NEW_KEY="$DEST/privkey.pem.new"
+if ! { mkdir -p "$DEST" && install -m 644 "$FULL" "$NEW_FULL" && install -m 600 "$KEY" "$NEW_KEY"; }; then
+    rm -f "$NEW_FULL" "$NEW_KEY"
+    refuse "it could not be written to $DEST"
+fi
 
 # nginx is asked whether it accepts the pair BEFORE either file replaces the
-# one in use, by testing a configuration that points at the new names.
-TESTCONF="$(mktemp /tmp/wamnginx.XXXXXX.conf)"
-sed -e "s#$DEST/fullchain.pem#$DEST/fullchain.pem.new#" \
-    -e "s#$DEST/privkey.pem#$DEST/privkey.pem.new#" \
-    /etc/nginx/sites-available/wamcoin.org > "$TESTCONF"
-cp /etc/nginx/sites-available/wamcoin.org "$DEST/.wamcoin.org.bak"
-cp "$TESTCONF" /etc/nginx/sites-available/wamcoin.org
-if ! nginx -t >/dev/null 2>&1; then
-    cp "$DEST/.wamcoin.org.bak" /etc/nginx/sites-available/wamcoin.org
-    rm -f "$DEST/fullchain.pem.new" "$DEST/privkey.pem.new" "$TESTCONF"
-    log "nginx rejected the new certificate -- the old one is still serving"
-    exit 2
+# one in use, with a configuration of its own. This used to rewrite the site's
+# file for as long as the question took, and a host that went down in that
+# moment would have come back pointing at files that are not there.
+cat > "$STAGE/nginx.conf" <<CONF
+pid $STAGE/pid;
+events {}
+http {
+    access_log off;
+    server {
+        listen unix:$STAGE/socket ssl;
+        ssl_certificate $NEW_FULL;
+        ssl_certificate_key $NEW_KEY;
+    }
+}
+CONF
+if ! nginx -t -q -c "$STAGE/nginx.conf" >/dev/null 2>&1; then
+    rm -f "$NEW_FULL" "$NEW_KEY"
+    refuse "nginx cannot use it"
 fi
-cp "$DEST/.wamcoin.org.bak" /etc/nginx/sites-available/wamcoin.org
-rm -f "$TESTCONF"
 
-mv "$DEST/fullchain.pem.new" "$DEST/fullchain.pem"
-mv "$DEST/privkey.pem.new"   "$DEST/privkey.pem"
+mv "$NEW_FULL" "$DEST/fullchain.pem"
+mv "$NEW_KEY"  "$DEST/privkey.pem"
 
 if nginx -t >/dev/null 2>&1 && systemctl reload nginx; then
     log "installed, valid until $(openssl x509 -in "$DEST/fullchain.pem" -noout -enddate | cut -d= -f2)"

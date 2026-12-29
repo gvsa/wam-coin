@@ -79,31 +79,22 @@ done
         "${0##*/}" >&2; exit 2; }
 [ -d "$FROM" ] || die "no such directory: $FROM"
 
-# PRETTY is the platform as it appears in a sentence a stranger reads. The
-# first version of RELEASE.txt interpolated $PLATFORM directly and told people
-# their binary had been tested "on a windows runner", which reads like a typo
-# in the one file whose whole job is to be believed.
 case "$PLATFORM" in
     windows)      TRIPLET="x86_64-w64-mingw32"; WANT="PE32+";  ARCHIVE="zip"
-                  STRIP="x86_64-w64-mingw32-strip"; PRETTY="Windows"
-                  HOW="cross-compiled on Linux by the platform-build workflow"
-                  MINER_HOW="cross-compiled on Linux, which cannot run it, so
---self-test was run on a Windows machine afterwards" ;;
+                  STRIP="x86_64-w64-mingw32-strip" ;;
     macos-arm64)  TRIPLET="arm64-apple-darwin"; WANT="Mach-O"; ARCHIVE="tar.gz"
-                  STRIP="strip"; PRETTY="macOS (Apple Silicon)"
-                  HOW="compiled natively on a macOS runner by the
-platform-build workflow, not cross-compiled from anything"
-                  MINER_HOW="compiled on that same machine, so it ran its
-own --self-test there, during the build" ;;
+                  STRIP="strip" ;;
     macos-x86_64) TRIPLET="x86_64-apple-darwin"; WANT="Mach-O"; ARCHIVE="tar.gz"
-                  STRIP="strip"; PRETTY="macOS (Intel)"
-                  HOW="compiled natively on a macOS runner by the
-platform-build workflow, not cross-compiled from anything"
-                  MINER_HOW="compiled on that same machine, so it ran its
-own --self-test there, during the build" ;;
+                  STRIP="strip" ;;
     *) die "platform must be windows, macos-arm64 or macos-x86_64 (got '$PLATFORM')" ;;
 esac
 case "$VERSION" in v*) ;; *) VERSION="v$VERSION" ;; esac
+
+# GNU strip does not know a Mac program. LLVM's does, and signs what it changed.
+if [ "$WANT" = "Mach-O" ] && [ "$(uname -s)" != "Darwin" ]; then
+    STRIP="llvm-strip"
+    command -v "$STRIP" >/dev/null 2>&1 || STRIP="${LLVM_BIN:-/usr/lib/llvm-18/bin}/llvm-strip"
+fi
 
 echo
 echo "=================================================================="
@@ -250,10 +241,10 @@ ok "bin/ holds $(find "$NODE/bin" -type f | wc -l | tr -d ' ') file(s)"
 # because nothing in the Windows path did the same. On a connection carrying
 # 16 KB/s that is three and a half hours to download a node.
 #
-# build_windows.sh now strips before the consensus gate runs, so binaries that
-# came through the workflow arrive here already stripped and this is a no-op
-# that says so. It stays because this script also accepts a directory somebody
-# built by hand.
+# The build scripts strip as well. It stays because this script also accepts a
+# directory somebody built by hand, and it rewrites a few bytes of the header
+# even when there is nothing to remove, which is why the trials of a release
+# run on what comes out of the archives and not on what went in.
 BEFORE_KB=$(du -sk "$NODE/bin" | cut -f1)
 if command -v "$STRIP" >/dev/null 2>&1; then
     "$STRIP" "$NODE/bin"/* 2>/dev/null || true
@@ -346,22 +337,9 @@ if [ -n "$GUISRC" ]; then
     cp "$GUISRC" "$WAL/bin/"
     command -v "$STRIP" >/dev/null 2>&1 && "$STRIP" "$WAL/bin"/* 2>/dev/null || true
     [ -f "$REPO/COPYING" ] && cp "$REPO/COPYING" "$WAL/"
-    cat > "$WAL/README.txt" <<WALLETEOF
-WAM Coin graphical wallet $VERSION -- $TRIPLET
-
-  bin/${GUISRC##*/}       the wallet, with a window
-
-It is the same node underneath: the wallet starts one, keeps the chain in the
-same data directory, and can be used instead of wamd, not beside it. Do not
-run both against one data directory at the same time.
-
-Nothing else is needed. If you already run wamd, stop it first.
-
-Verify what you downloaded before running it:
-  sha256sum --ignore-missing -c SHA256SUMS
-  gpg --verify SHA256SUMS.asc SHA256SUMS
-The fingerprint to check it against is at https://wamcoin.org/security/
-WALLETEOF
+    bash "$REPO/scripts/release_note.sh" --platform "$PLATFORM" \
+        --version "$VERSION" --part wallet > "$WAL/README.txt" \
+        || die "release_note.sh failed for the wallet. Nothing was packaged."
     ok "wallet packaged separately, as on Linux"
 else
     # Not a warning. Most runs of this workflow are about the node, and the
@@ -372,6 +350,16 @@ fi
 # ---------------------------------------------------------------------------
 echo
 echo "${BLD}3. archives${OFF}"
+
+# shellcheck source=lib/python.sh
+. "$REPO/scripts/lib/python.sh" || die "Python is needed to read these files"
+
+# Asked last, of what goes into the archives: a Mac kills a program whose bytes
+# are not the ones that were signed, and strip has just been at every one.
+case "$PLATFORM" in macos-*)
+    "$PY" "$REPO/scripts/check_macos_files.py" "$STAGE" \
+        || die "a file here would not start on a stranger's Mac. Nothing was packaged." ;;
+esac
 
 made=()
 pack() {   # pack <stage subdir> <archive base name>
@@ -391,15 +379,24 @@ pack "wam-coin-$VERSION"  "wam-coin-$VERSION-$TRIPLET"
 [ -n "$GUISRC" ]   && pack "wam-qt-$VERSION"    "wam-qt-$VERSION-$TRIPLET"
 
 for a in "${made[@]}"; do
-    sz=$(stat -c%s "$OUT/$a" 2>/dev/null || echo 0)
+    sz=$(wc -c < "$OUT/$a" | tr -d ' ')
     ok "$(printf '%-46s %s' "$a" "$(( sz / 1024 )) KB")"
 done
+
+# Do they name whoever built them? Archives made on a Mac are asked by whoever
+# signs them: that Mac is usually somebody else's, and a question that can wait
+# must not cost us the files.
+if [ "$(uname -s)" != "Darwin" ]; then
+    ( cd "$OUT" && "$PY" "$REPO/scripts/check_builder_name.py" "${made[@]}" ) \
+        || die "an archive names the person who built it"
+fi
 
 # ---------------------------------------------------------------------------
 echo
 echo "${BLD}4. the lines to add to SHA256SUMS${OFF}"
 echo
-( cd "$OUT" && sha256sum "${made[@]}" ) | sed 's/^/    /'
+SUM="sha256sum"; command -v sha256sum >/dev/null 2>&1 || SUM="shasum -a 256"
+( cd "$OUT" && $SUM "${made[@]}" ) | sed 's/^/    /'
 echo
 echo "        Append these to the release's SHA256SUMS, then sign that file"
 echo "        with the offline key -- this script cannot and must not:"

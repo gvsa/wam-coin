@@ -76,29 +76,11 @@ step() { printf '\n%s%s%s\n' "$BLD" "$*" "$OFF"; }
 # request that does not exist yet -- verify_target says so and continues,
 # rather than checking a number that describes something else.
 #
-# It was opened the same day as GLEECBTC/coins#2085, so the column is filled
-# again and verify_target has something true to check: that #2085 really reads
-# wamcoin-Project/coins:add-third-electrum before anything is pushed there. A
-# corrected file reaches the review by running this script again, which is the
-# whole reason it exists.
-# 2026-12-03: EVERY PULL REQUEST NUMBER IN THIS TABLE WAS 404 ON THE SAME DAY.
-#
-# All seven were opened by wamcoin-core, and GitHub hides what a suspended
-# account wrote. The account was suspended on 2026-11-30 -- a node of ours
-# syncing the chain from a hosted runner -- so every submission this project
-# has ever made to a venue stopped resolving at once, measured one by one.
-#
-# What survived is what was MERGED: the SLIP-0044 and SLIP-0173 entries are
-# in satoshilabs/slips, and the third electrum server is in GLEECBTC/coins
-# as cipig's own merge commit cd237ef. A merge is a commit in their history
-# and does not care who opened the door. An open pull request is a page the
-# author owns, and it went with him.
-#
-# So the numbers are cleared rather than kept: a column pointing at a 404 is
-# worse than an empty one, which verify_target already reads as "there is no
-# pull request yet" and continues. They fill again as each is re-opened from
-# wam-coin, and the fork column now names forks under that organisation --
-# the old ones are under the suspended org and are gone too.
+# 2026-12-03: the pull request column is empty in every row. A pull request
+# that was merged is a commit in their history and stays; one that was open is
+# a page its author owns, and ours no longer answer. A column pointing at a
+# 404 is worse than an empty one, which verify_target reads as "there is no
+# pull request yet" and continues. The numbers fill again as each is re-opened.
 venues() {
     cat <<'V'
 slips          satoshilabs/slips                          slips                           add-wam-coin

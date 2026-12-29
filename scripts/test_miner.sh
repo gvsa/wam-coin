@@ -118,9 +118,10 @@ mkdir -p "$OUT"
 # job takes it back -- including the half that costs us. The bound the third
 # report broke was stated in a commit message and asserted nowhere, which is
 # exactly how it stayed false.
-TESTS=(address_test fuzz_solo_template plaintext_test rpc_limits_test
+TESTS=(address_test fuzz_solo_template one_line_test plaintext_test
+       reconnect_backoff_test rpc_limits_test
        seed_anchor_test seed_flap_test seed_future_epoch_test
-       seed_no_veto_test solo_jobs_test
+       seed_no_veto_test solo_jobs_test solo_memory_test
        solo_template_test stratum_bounds_test stratum_hostile_test
        stratum_state_test tls_test webui_test)
 
@@ -249,44 +250,46 @@ fi
 if [ -z "$policy_unchecked" ]; then
     ADDR=WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE
 
-    # A TIMEOUT, AND AN EXPECTATION THAT DEPENDS ON THE BUILD.
+    # NOBODY BELOW HANDS OUT WORK, AND THAT HAS TO STAY TRUE.
     #
-    # This ran the miner against the live pool with NO TIMEOUT and expected
-    # exit 2. On a build without libssl that is right: the miner refuses the
-    # scheme and exits. On a build WITH libssl it connects, authorises, and
-    # MINES -- and this file hangs until something kills it.
-    #
-    # It had never been seen, because the whole section was skipped on every
-    # machine that ran it. The binary is built in one WSL distribution and
-    # this script re-executes in another, where it will not start, so the
-    # refusals were reported as "not checked at all" and nothing reached
-    # this line. The first run that got here hung for nine minutes.
-    #
-    # Found while verifying v0.1.15 -- a test nobody had run, guarding a
-    # refusal nobody had watched.
+    # This is the real miner. A pool that answered it would have it mining, on
+    # the computer of whoever runs this file and without their having asked.
+    # So it is only ever sent to a listener of our own on this machine, or to
+    # a name that cannot belong to anybody. test_miner_suite_complete.sh holds
+    # every script here to the same.
     if ./miner/wam-miner --help 2>&1 | grep -q "stratum+ssl:// is available"; then
-        tls_built=1
-    else
-        tls_built=0
-    fi
-
-    out="$(timeout 20 ./miner/wam-miner -o stratum+ssl://pool.wamcoin.org:3336 \
-                      -u "$ADDR" 2>&1)"
-    rc=$?
-    if [ "$tls_built" -eq 1 ]; then
-        # Built with TLS: it must NOT refuse, and must not fall back to the
-        # clear. Reaching the pool is the proof; the timeout ends it.
-        if [ "$rc" -eq 2 ]; then
-            printf '  %sFAIL%s  stratum+ssl:// was refused by a TLS build\n' "$RED" "$OFF"
-            printf '          %s\n' "$(printf '%s' "$out" | head -1)"
-            failed=$((failed + 1))
-        elif printf '%s' "$out" | grep -qiE "in the clear|downgrad"; then
-            printf '  %sFAIL%s  stratum+ssl:// fell back to cleartext\n' "$RED" "$OFF"
-            failed=$((failed + 1))
+        # Built with TLS, the first byte it sends has to open a TLS handshake
+        # (16) and not a line of JSON (7b). That is asked of the wire, where a
+        # miner that fell back cannot say otherwise.
+        . "$HERE/scripts/lib/python.sh" 2>/dev/null
+        first=""
+        if [ -n "${PY:-}" ]; then
+            "$PY" -c 'import socket
+s = socket.create_server(("127.0.0.1", 0)); s.settimeout(15)
+print(s.getsockname()[1], flush=True)
+try:
+    c, _ = s.accept(); c.settimeout(5); print(c.recv(1).hex() or "nothing", flush=True)
+except OSError:
+    print("nothing", flush=True)' > "$OUT/heard" &
+            listener=$!
+            for _ in $(seq 1 50); do [ -s "$OUT/heard" ] && break; sleep 0.1; done
+            timeout 20 ./miner/wam-miner -o "stratum+ssl://127.0.0.1:$(head -1 "$OUT/heard")" \
+                       -u "$ADDR" > "$OUT/heard.miner" 2>&1 &
+            miner=$!
+            wait "$listener"; kill "$miner" 2>/dev/null; wait "$miner" 2>/dev/null
+            first="$(sed -n 2p "$OUT/heard")"
+        fi
+        if [ -z "$first" ]; then
+            policy_unchecked="no Python here to listen to what the miner sends"
+        elif [ "$first" = 16 ]; then
+            printf '  %sok%s    stratum+ssl:// opens with a TLS handshake\n' "$GRN" "$OFF"
         else
-            printf '  %sok%s    stratum+ssl:// is honoured by a TLS build\n' "$GRN" "$OFF"
+            printf '  %sFAIL%s  stratum+ssl:// opened with %s, which is not TLS\n' "$RED" "$OFF" "$first"
+            failed=$((failed + 1))
         fi
     else
+        out="$(timeout 20 ./miner/wam-miner -o stratum+ssl://127.0.0.1:1 -u "$ADDR" 2>&1)"
+        rc=$?
         if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q "speaks no TLS"; then
             printf '  %sok%s    stratum+ssl:// is refused, not downgraded\n' "$GRN" "$OFF"
         else
@@ -297,8 +300,8 @@ if [ -z "$policy_unchecked" ]; then
         fi
     fi
 
-    # Timeout for the same reason: if this ever stops refusing, it tries to
-    # reach 203.0.113.9 and waits, and the file hangs instead of failing.
+    # A timeout, because if this ever stops refusing it tries to reach
+    # 203.0.113.9 and waits, and the file hangs instead of failing.
     out="$(timeout 20 ./miner/wam-miner --solo --rpc 203.0.113.9:9554 --rpcuser u \
                              --rpcpassword p -u "$ADDR" 2>&1)"
     rc=$?
@@ -311,8 +314,8 @@ if [ -z "$policy_unchecked" ]; then
         failed=$((failed + 1))
     fi
 
-    for args in "-o stratum+tcp://pool.wamcoin.org:3333 -u $ADDR" \
-                "--solo --rpc 192.168.1.10:9554 --rpcuser u --rpcpassword p -u $ADDR"; do
+    for args in "-o stratum+tcp://pool.invalid:3333 -u $ADDR" \
+                "--solo --rpc nobody-has-this-name.local:9554 --rpcuser u --rpcpassword p -u $ADDR"; do
         # shellcheck disable=SC2086
         out="$(timeout 8 ./miner/wam-miner $args 2>&1)"
         rc=$?

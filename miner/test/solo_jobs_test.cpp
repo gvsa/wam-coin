@@ -28,9 +28,9 @@
 //  The unit test beside this one proves the comparison that decides when work
 //  is new. This one proves the consequence against a real node: poll many
 //  times with an idle mempool and the job must not change; mine a block and
-//  the previous tip's job must still be submittable, because a block solved
+//  the previous tip's job must still reach the node, because a block solved
 //  against the tip that just moved is a competitor at the same height and has
-//  won races before; mine another and the one before that may go.
+//  won races before.
 //
 //  It needs a node because the failure was never in the arithmetic. Every
 //  step agreed with itself. It was in what the miner chose to forget.
@@ -87,8 +87,25 @@ int main(int argc, char** argv)
         std::printf("  FAIL  could not reach the node: %s\n", error.c_str());
         return 1;
     }
-    const std::string first = solo.Current().job.jobId;
-    std::printf("  ..    first job %s\n", first.c_str());
+    StratumJob first = solo.Current().job;           // what a worker copies
+    std::printf("  ..    first job %s\n", first.jobId.c_str());
+
+    // What the node says to a block solved on `job`. The nonce is not a
+    // solution, so "high-hash" is the good answer: the node had the whole
+    // block, found nothing wrong with it but its proof of work, and said so.
+    // Refusing to SEND it is the failure, and that arrives as a throw.
+    auto send = [&](const StratumJob& job) -> std::string {
+        const Bytes en2(size_t(job.extranonce2Size), 0);
+        try { return solo.Submit(job, en2, 0, nullptr); }
+        catch (const std::exception& e) {
+            return std::string("NOT SENT: ") + e.what();
+        }
+    };
+    auto sent = [](const std::string& reason) {
+        std::printf("  ..    the node answered: %s\n",
+                    reason.empty() ? "accepted" : reason.c_str());
+        return reason.rfind("NOT SENT", 0) != 0;
+    };
 
     // TWENTY POLLS, NOTHING HAPPENING. Before the fix this minted twenty job
     // ids and remembered eight of them.
@@ -99,12 +116,10 @@ int main(int argc, char** argv)
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    Ok(solo.Current().job.jobId == first,
+    Ok(solo.Current().job.jobId == first.jobId,
        "twenty polls with an idle mempool are still one job");
-    Ok(solo.KnowsJob(first),
-       "and a solution for it could still be turned into a block");
-    Ok(solo.IssuedCount() == 1,
-       "one job is remembered, not twenty");
+    Ok(solo.Current().job.txs == first.txs,
+       "and one copy of the block, not twenty");
 
     // A BLOCK ARRIVES. New work, new id -- and the old one survives, because
     // a worker may still be on it and its block would be a competitor.
@@ -114,13 +129,13 @@ int main(int argc, char** argv)
         std::printf("  FAIL  refresh after a block failed: %s\n", error.c_str());
         return 1;
     }
-    const std::string second = solo.Current().job.jobId;
-    Ok(second != first, "a new tip is a new job");
-    Ok(solo.KnowsJob(first),
-       "the job from the tip that just moved is still submittable");
+    Ok(solo.Current().job.jobId != first.jobId, "a new tip is a new job");
+    Ok(sent(send(first)),
+       "a block solved on the tip that just moved is still sent");
 
-    // ANOTHER BLOCK. Now the first is two generations back: a block built on
-    // a grandparent cannot compete with anything, so it may be forgotten.
+    // ANOTHER BLOCK, and the worker is still on the first. It can no longer
+    // win anything, and that is the node's judgement to make: this miner keeps
+    // the job for as long as somebody holds it, not for a number of tips.
     rpc.Call("generatetoaddress",
              "[1,\"wamrt1q9uynnmupf5jl920vgztyef0v3esfjvdzfxfhyt\"]");
     if (!solo.Refresh(error)) {
@@ -128,10 +143,12 @@ int main(int argc, char** argv)
                     error.c_str());
         return 1;
     }
-    Ok(solo.KnowsJob(second),
-       "the previous tip's job is still submittable");
-    Ok(!solo.KnowsJob(first),
-       "the job two tips back is dropped, because it can no longer be mined");
+    Ok(sent(send(first)),
+       "and two tips later it is still a whole block, while he holds it");
+
+    std::weak_ptr<const std::vector<TemplateTx>> body = first.txs;
+    first.txs.reset();                                   // he moves on
+    Ok(body.expired(), "and it is freed when he moves on");
 
     std::printf("\n  %d checks, %d failure(s)\n\n", checks, failures);
     return failures ? 1 : 0;
