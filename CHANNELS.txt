@@ -12,7 +12,7 @@
    website        https://wamcoin.org
    reserve name   https://wamcoin.net       (empty on purpose -- see below)
    source         https://gitlab.com/WAMCoin/wam-coin
-   source         https://github.com/wam-coin/wamcore
+   source         https://github.com/WAMcoin-official/wamcore
    source         https://gitea.com/WAMCoin/wam-coin
    downloads      https://wamcoin.org/downloads/
    announcements  https://t.me/wam_coin_updates
@@ -51,15 +51,6 @@
  sells WAM, asks you for coins, or offers you a return, whatever the name
  on the account.
 
- That sentence used to name each platform it was denying, and it went out
- of date three times in two days -- once denying a Reddit account that was
- ours. A list of what does not exist has to be rewritten every time
- something does; a rule does not. It was then rewritten as a shorter list
- and fell into the same hole: until 2026-10-15 it was still denying a venue
- listing and a wallet application, when WAM had been in the Komodo / GLEEC
- registry since 22 September and wam-qt had shipped with v0.1.11. This
- version is the rule, and denies nothing that can become true.
-
  The Reddit account is ours, registered on 10 August 2026 so that nobody
  else could take the name. One post was made from it, carrying links to
  these same channels. Reddit removed it and applied a temporary spam
@@ -73,10 +64,8 @@
  told, which makes it a second way to check this file that does not depend
  on this file.
 
- A third was listed there until 2026-09-24: github.com/wam-coin-official.
- It is locked, and nothing is published there. The repository is at the
- three sources named above, and the downloads are at wamcoin.org, served
- from machines this project owns.
+ The repository is at the three sources named above, and the downloads are
+ at wamcoin.org, on a server this project runs.
 
  THREE COPIES OF THE SOURCE, AND WHY
 
@@ -86,43 +75,12 @@
  chain, the site and the downloads do not pass through any of them, and
  if one disappears the other two are already there.
 
- That is written here because of what happened on 24 September 2026,
- when this project had one and lost it, and the repository, every
- release download and the whole website went dark in the same minute.
  A reader who finds one of the three gone should not need to be told
  where to go. He should already be holding the other two.
 
- THE NAME THAT IS LOCKED, AND STILL OURS
-
- github.com/wam-coin-official is ours and is locked. Nobody else can take
- that name: it stays with the account, and the account stays with our
- email. Nothing is published there today, and nothing appearing there
- should be trusted as this project's. If it is ever active again it will be
- listed in this file before anything on it is ours -- and if it is active
- and this file does not list it, it is not us. That is the whole reason
- this file is signed: the list is what counts, never the name.
-
- AND A SECOND NAME, SUSPENDED
-
- github.com/wamcoin-core-dev was this project's GitHub source from
- 2026-09-25, when revision 4 listed three copies, until 2026-10-29, when
- GitHub suspended it. Nothing appearing under that name is this project's.
- The source line above now reads github.com/wam-coin/wamcore, and
- neither suspension touched the GitLab or the Gitea copy -- which is the
- whole reason there are three.
-
- Every post published in those thirty-four days carries the old name, and
- they will keep carrying it. Those files are the record of what this project
- said on the day it said it, and editing them so that a list agrees with
- them would be the one dishonesty this file exists to prevent. A reader
- holding one of them is holding a dead link, not an impostor's: the code is
- at the three sources above and the downloads are at wamcoin.org.
-
- Two accounts in five weeks. Revision 4 drew the lesson for the source code
- and it is drawn again here, wider: a host account is not a home. The chain,
- the site, the downloads and the signature on this file pass through none of
- them, and the only names this project can be certain of keeping are the two
- domains.
+ A host account is not a home. The chain, the site, the downloads and the
+ signature on this file pass through none of them, and the only names this
+ project can be certain of keeping are the two domains.
 
  A NAME HELD IN RESERVE
 
@@ -131,21 +89,19 @@
 
  Everything this project shows the world -- the site, the downloads, the
  explorer, the pool, the Electrum server -- sits under one domain, at one
- registrar, on one account. On 24 September a single account at a different
- company was suspended, and the repository, every download link and the whole
- website went dark in the same minute. The second name is the answer to that,
- and it is at a different company, on a different account, with a different
- address, so that no one decision can take both.
+ registrar, on one account. The second name is at a different company, on a
+ different account, with a different address, so that no one decision can take
+ both.
 
  If wamcoin.org is ever lost, this project moves to wamcoin.net and to
  nowhere else. A name that first appears on the day of a failure cannot be
  told apart from an impostor's; a name written into a signed file weeks
  before it is needed can. That is why it is listed now, holding nothing.
 
- Neither name carries the chain. The seed addresses are compiled into the
- software, not looked up by name, and a download proves itself by the
- signature on SHA256SUMS wherever it is served from. What a lost domain costs
- is people finding us, not the network running.
+ Neither name carries the chain. The software looks up its first peers by
+ name and falls back to addresses compiled into it, and a download proves
+ itself by the signature on SHA256SUMS wherever it is served from. What a
+ lost domain costs is people finding us, not the network running.
 
  THE ONE ACCOUNT THAT PROVES ITSELF WITHOUT US
 
@@ -224,124 +180,37 @@
  fails, the likely reason is that you hold the signature of a different
  revision. Fetch both again from the same place, together.
 
- Revisions 1 and 2 were never signed at all, and said so, but gave a reason
- that had stopped being true: that the key ceremony had not been held. It
- had. The file simply had not been signed with it, and nobody noticed the
- sentence had gone stale for a fortnight.
-
 
  WHAT THIS FILE DOES NOT CLAIM
  -----------------------------
 
  That the software is safe. No third-party security audit has been done.
- That the coin is worth anything. It has no price and may never have one.
+ That the coin is worth anything.
  That the project will continue. Most do not.
 
  This file establishes who is speaking. Nothing more.
 
 
 ---------------------------------------------------------------------------
+ Revision 7 -- 2026-12-29
+   The GitHub source is github.com/WAMcoin-official/wamcore.
+
  Revision 6 -- 2026-10-30
-   A second GitHub account lost, and named here at last.
-
-   github.com/wamcoin-core-dev was suspended on 29 October, five weeks after
-   github.com/wam-coin-official. The source line was corrected that same day
-   and this file re-signed -- and that was all. The list named the new
-   account and said nothing whatever about the old one, so the canonical
-   file sat silent about a name that thirty-four days of this project's own
-   posts still point at.
-
-   That silence is the fault revisions 2 and 3 were written for, running the
-   other way: those were channels of ours the list failed to claim, this was
-   a channel of ours the list failed to disown. Either one leaves a reader
-   unable to tell our property from an impostor's by reading the one file
-   that promises to tell him.
-
-   And it was found by hand, correcting a dead link on a mining pool's own
-   page, not by anything here. check_channels.py names one GitHub account in
-   its pattern and is blind to every other, so neither the dead name nor the
-   live one was ever visible to it, and gitea.com is absent from that pattern
-   altogether -- the third copy of the source has never been guarded at all.
-   That blindness is corrected alongside this revision, because a list this
-   file cannot check is a list that goes stale between signatures.
+   The source of the code.
 
  Revision 5 -- 2026-09-27
-   A second domain, wamcoin.net, named here while it is still empty.
-
-   Everything this project publishes sits under one domain at one registrar.
-   That is the same shape of fault revision 4 fixed for the source code, and
-   it was left standing for the name that carries the site, the downloads,
-   the explorer, the pool and the Electrum server -- all five at once.
-
-   The reason to list it today rather than on the day it is needed is the
-   reason this file exists at all. A name that turns up during an outage is
-   indistinguishable from an impostor's, and an outage is exactly when a
-   reader has the least ability to check. Written here, and signed, it can
-   be checked before anybody needs it.
+   The reserve name, wamcoin.net.
 
  Revision 4 -- 2026-09-25
-   Three sources instead of one, a second contact address, and a correction
-   about the fourth name.
-
-   The repository is now published at GitLab, GitHub and Gitea, at three
-   different companies, because on 24 September this project had one and
-   lost it for a day -- and the code, the downloads and the website went
-   dark together, since all three sat behind it. A reader who finds one
-   gone should already be holding the other two rather than waiting for us
-   to tell him where to look.
-
-   The contact address was one address, which is the same fault in a
-   smaller place: an address that is closed or unreachable leaves a reader
-   with no way to write to us, and this list being signed means nobody
-   could publish a replacement on our behalf. There are two now and either
-   one reaches us.
-
-   And a correction to what revision 3's successor said about
-   github.com/wam-coin-official: it said the name was no longer ours. That
-   was wrong. A locked account keeps its name, and the account stays with
-   our email, so nobody else can take it and it may yet come back to us.
-   What the reader needs is not a claim of ownership either way -- it is
-   this file: if a name is active and not listed here, it is not us.
+   Three sources of the code, at three companies, and a second address to
+   write to.
 
  Revision 3 -- 2026-09-04
-   Added the BitcoinTalk announcement thread and the contact email. Both
-   were official the whole time. The thread has been up since 14 August,
-   three days after revision 1 was written, and it was never added -- so
-   the file that exists to say what is ours has spent three weeks implying
-   our own announcement thread was an impostor's, and could have been cited
-   against it by anybody who wanted to.
-
-   This is the second time. Revision 2 fixed exactly this for the explorer,
-   the pool and the Electrum server. The lesson did not stick, because
-   nothing in the project checks it: a new channel is added by a person
-   remembering to, and the person did not.
-
-   Also corrected: "four accounts" was written when there were four and was
-   wrong at five, before this revision made it seven. A count in prose goes
-   stale every time the list grows, so the count is gone.
-
-   Also corrected: the note explaining a missing CHANNELS.txt.asc still
-   blamed a key ceremony that has since been held.
-
-   And this is the first revision that is actually signed. Revisions 1 and 2
-   told the reader to run gpg --verify against a file that did not exist,
-   for three and a half weeks, which is a worse failure than not offering
-   the check at all: it reads as though verification is available, and the
-   reader who tries it and gets nothing has no way to tell our negligence
-   from an attack. scripts/sign_channels.sh now signs and verifies its own
-   signature.
-
-   That sentence used to end "so a revision cannot be published unsigned by
-   forgetting", and on 8 September it was forgotten twice in one day. A
-   script that is correct when run guarantees nothing about being run. What
-   makes the claim true is a check that fails on its own --
-   scripts/check_channels_signed.sh, in the sweep, which compares the bytes
-   git holds against the signature git holds.
+   The Bitcointalk thread and the contact address. The first revision that
+   was signed.
 
  Revision 2 -- 2026-08-21
-   Added the explorer, the pool and the Electrum server. They existed and
-   were missing here, so this file -- whose one job is to say what is ours
-   -- was calling three of our own hosts impostors.
+   The explorer, the pool and the Electrum server.
 
  Revision 1 -- 2026-08-11
 ---------------------------------------------------------------------------

@@ -37,10 +37,21 @@
 #  The third is the one that cannot be fooled. A run can succeed and write
 #  nothing; a timer can be perfect and the service broken. A file with a
 #  recent date is evidence.
+#
+#  AND A FOURTH, ABOUT THIS MACHINE AND NOT THE SERVER
+#
+#    * is there a recent copy of that archive HERE
+#
+#  All three above are answered by the server about its own disk, and a server
+#  that stops takes its archives with it. scripts/pull_backups.sh brings the
+#  copies; this says when nobody has run it. A server that does not answer is
+#  judged by what is here, because that is the day the question matters.
 # ===========================================================================
 
 import argparse
+import datetime
 import os
+import re
 import sys
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
@@ -84,6 +95,45 @@ def archive_glob(network):
     if network == "testnet":
         return f"wam-backup-testnet-*.tar.gz.gpg wam-backup-2*.tar.gz.gpg"
     return f"wam-backup-{network}-*.tar.gz.gpg"
+
+
+ARCHIVE = re.compile(r"wam-backup-(?:(mainnet|testnet|regtest)-)?(\d{8}-\d{6})\.tar\.gz\.gpg")
+
+
+def copies_here(host):
+    """{network: (hours old, name)}, the newest archive of each network of this host held on THIS machine.
+
+    The age is the one in the name, which the server wrote when it made the
+    archive. The date of the file is the day it was copied.
+    """
+    shelf = os.path.join(os.environ.get("WAM_BACKUP_LOCAL")
+                         or os.path.join(os.path.expanduser("~"), "wam-backups"), host)
+    newest = {}
+    for name in sorted(os.listdir(shelf)) if os.path.isdir(shelf) else ():
+        m = ARCHIVE.fullmatch(name)
+        if not m or not os.path.getsize(os.path.join(shelf, name)):
+            continue
+        made = datetime.datetime.strptime(m.group(2) + "+0000", "%Y%m%d-%H%M%S%z")
+        hours = (datetime.datetime.now(datetime.timezone.utc) - made).total_seconds() / 3600
+        network = m.group(1) or "testnet"
+        if network not in newest or hours < newest[network][0]:
+            newest[network] = (hours, name)
+    return newest
+
+
+def check_here(host, network, here, max_local_days):
+    """Is there a recent copy of this network's archive on this machine?"""
+    if network not in here:
+        bad(f"{network}: no copy of it on this machine. What it protects is on "
+            f"that server alone: bash scripts/pull_backups.sh {host}")
+        return
+    hours, name = here[network]
+    if hours > max_local_days * 24:
+        bad(f"{network}: the newest copy on this machine is {hours / 24:.0f} "
+            f"days old -- {name}. Everything since is on that server alone: "
+            f"bash scripts/pull_backups.sh {host}")
+    else:
+        ok(f"{network}: and the newest copy on this machine is {hours:.0f}h old")
 
 
 def check_instance(host, network, timer, max_age_hours, backup_dir):
@@ -196,7 +246,7 @@ def check_instance(host, network, timer, max_age_hours, backup_dir):
             f"machine.")
 
 
-def check(host, max_age_hours, backup_dir):
+def check(host, max_age_hours, backup_dir, max_local_days):
     print(f"\n{BLD}{host}{OFF}")
 
     # The units are DISCOVERED, not named here.
@@ -220,6 +270,15 @@ def check(host, max_age_hours, backup_dir):
     if rc == UNREACHABLE:
         warn(f"could not ask which backup timers exist ({out}). That is not "
              f"the same as there being none.")
+        here = copies_here(host)
+        if not here:
+            bad("it does not answer, and there is no copy of it on this "
+                "machine: whatever it held is on that server alone")
+        for network in sorted(here):
+            check_here(host, network, here, max_local_days)
+        if here and "mainnet" not in here:
+            warn("no mainnet archive of it is on this machine. If it made "
+                 "any, they are on that server alone")
         return
 
     timers = {}
@@ -245,6 +304,7 @@ def check(host, max_age_hours, backup_dir):
             network = timer.split("@", 1)[1].rsplit(".timer", 1)[0]
         ok(f"{network}: the timer is armed ({timer})")
         check_instance(host, network, timer, max_age_hours, backup_dir)
+        check_here(host, network, copies_here(host), max_local_days)
 
     # Both the old single unit and a template instance being armed would take
     # two backups a night of the same data under two different names, and the
@@ -263,11 +323,14 @@ def main():
                          "without crying wolf and catches two (default: 36)")
     ap.add_argument("--dir", default="/root/backups",
                     help="where the archives are written (default: /root/backups)")
+    ap.add_argument("--max-local-days", type=int, default=3,
+                    help="how old the newest copy on this machine may be "
+                         "(default: 3)")
     args = ap.parse_args()
 
     print(f"\n{BLD}is there something to restore from{OFF}")
     for h in args.hosts:
-        check(h, args.max_age_hours, args.dir)
+        check(h, args.max_age_hours, args.dir, args.max_local_days)
 
     print()
     if _fails:
@@ -283,7 +346,8 @@ def main():
         # panel over a slow ssh; and not 0, which would say every host has a
         # good archive when one of them was never asked.
         return 2
-    print(f"{GRN}every host has a recent, verified archive{OFF}\n")
+    print(f"{GRN}every host has a recent, verified archive, and a copy of it "
+          f"is on this machine{OFF}\n")
     return 0
 
 

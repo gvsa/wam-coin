@@ -6,21 +6,20 @@
 #                 of them is the newest
 # ===========================================================================
 #
-#  Imported by scripts/check_docs_version.py, which asks whether the versions
-#  our documents tell a reader to fetch still exist, and by
-#  scripts/check_running_version.py, which asks whether our own machines are
-#  running the version we tell him to fetch.
+#  Imported by every check that asks about a release: whether the versions our
+#  documents name still exist, whether our own machines run the newest, whether
+#  a clone is behind it, whether the bot announced it, which files it carries.
 #
 #  WHY IT IS A LIBRARY AND NOT A FUNCTION IN EACH
 #
-#  The two questions share one answer -- "what is the newest release" -- and
+#  Those questions share one answer -- "what is the newest release" -- and
 #  this repository has been bitten three times by the same shape: two copies
 #  of one rule, written to agree and then maintained separately, which is not
 #  agreement, it is coincidence with a deadline. docversion.py exists for
 #  exactly that reason and says so in its own header.
 #
 #  So there is one definition of "newest". If it is ever wrong, it is wrong
-#  in one place and both checks say the same wrong thing, which is a bug
+#  in one place and every check says the same wrong thing, which is a bug
 #  somebody finds. Two definitions drifting apart is a bug nobody finds.
 #
 #  WHY THE DOWNLOAD DIRECTORY AND NOT A TAG, OR AN API
@@ -36,17 +35,38 @@
 #  matters is not whether a release exists on somebody's platform, but whether
 #  the URL the instructions give a reader answers when he fetches it.
 #
-#  /releases/latest is deliberately NOT used either: release.yml marks every
-#  v0.x as a pre-release by convention, so that URL 404s on a project that has
-#  published fourteen of them.
+#  AND WHAT A RELEASE SAYS OF ITSELF, FROM TWO HOMES
+#
+#  The message of a tag is the release note, and the files behind the tag are
+#  what it was built from. Both are read from GitLab, and from Gitea when
+#  GitLab does not answer.
 # ===========================================================================
 
+import json
 import re
 import urllib.request
 
 DOWNLOADS = "https://wamcoin.org/downloads/"
 
+HOMES = (
+    {"tags": "https://gitlab.com/api/v4/projects/WAMCoin%2Fwam-coin"
+             "/repository/tags?per_page=100",
+     "file": "https://gitlab.com/WAMCoin/wam-coin/-/raw/{tag}/{path}"},
+    {"tags": "https://gitea.com/api/v1/repos/WAMCoin/wam-coin/tags?limit=50",
+     "file": "https://gitea.com/WAMCoin/wam-coin/raw/tag/{tag}/{path}"},
+)
+
 _UA = {"User-Agent": "wam-release-index"}
+
+
+def _get(url, timeout):
+    """The text at a URL. A redirect is a failure: a home that wants a sign-in
+    answers 200 with its sign-in page, and that page is not the file."""
+    req = urllib.request.Request(url, headers=_UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        if r.geturl() != url:
+            raise OSError(f"{url} was redirected to {r.geturl()}")
+        return r.read().decode("utf-8", "replace")
 
 
 def published(timeout=25, base=DOWNLOADS):
@@ -78,6 +98,39 @@ def published(timeout=25, base=DOWNLOADS):
 
     newest = max(out, key=key) if out else None
     return out, newest
+
+
+def archives(version, timeout=25, base=DOWNLOADS):
+    """The names in the published SHA256SUMS of a version, or None."""
+    try:
+        text = _get(f"{base}v{version.lstrip('v')}/SHA256SUMS", timeout)
+    except Exception:
+        return None
+    return {line.split(None, 1)[1].lstrip("*").strip()
+            for line in text.splitlines() if len(line.split(None, 1)) == 2}
+
+
+def tag_messages(timeout=25):
+    """{"v0.1.13": what its tag says}, or None if neither home answered."""
+    for home in HOMES:
+        try:
+            tags = json.loads(_get(home["tags"], timeout))
+            found = {t["name"]: t.get("message") or "" for t in tags}
+        except Exception:
+            continue
+        if found:
+            return found
+    return None
+
+
+def file_at(tag, path, timeout=25):
+    """The text of a file as it was at a tag, or None."""
+    for home in HOMES:
+        try:
+            return _get(home["file"].format(tag=tag, path=path), timeout)
+        except Exception:
+            continue
+    return None
 
 
 def key(version):

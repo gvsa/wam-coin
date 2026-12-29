@@ -137,7 +137,12 @@ esac
 #     either one touching the command line.
 #
 # Reported 13 November 2026 with treasury_spend.py, which had the same shape.
-BASE=($CLI $NETFLAG "-datadir=$DATADIR" "-rpcport=$RPCPORT")
+#
+# And the node is on this machine, said here rather than left to the default:
+# an rpcconnect line in the datadir's wam.conf is read by wam-cli too, and the
+# founder key would cross a network, in the clear, to whatever it names. An
+# option on the command line outranks the file.
+BASE=($CLI $NETFLAG "-datadir=$DATADIR" "-rpcconnect=127.0.0.1" "-rpcport=$RPCPORT")
 if [ -n "$RPCUSER" ]; then
     BASE+=("-rpcuser=$RPCUSER")
 fi

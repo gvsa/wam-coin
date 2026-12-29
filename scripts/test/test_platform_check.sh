@@ -8,25 +8,16 @@
 #
 #      bash scripts/test/test_platform_check.sh <dir-with-wamd-wam-cli-wam-miner>
 #
-#  THIS HASHES NOTHING, AND THAT IS THE POINT
+#  IT HASHES NOTHING AND IT CONNECTS TO NOTHING, AND THAT IS THE POINT
 #
-#  It is safe to run anywhere, including on a hosted CI runner, because no
-#  proof of work is computed and no coin is produced. `wam-miner --check`
-#  builds one block from the node's live template and asks the node through
-#  getblocktemplate proposal mode whether it is valid, then exits.
+#  It is safe to run anywhere, including on a hosted machine that is not ours.
+#  No proof of work is computed and no coin is produced: `wam-miner --check`
+#  builds one block from the node's template, asks the node through
+#  getblocktemplate's proposal mode whether it is valid, and exits. And the
+#  node runs with -networkactive=0, on a private chain, and is asked to confirm
+#  that its network is off before anything else is asked of it.
 #
-#  WHY IT EXISTS IN THIS FORM
-#
-#  The version of this that ran --solo mined two regtest blocks, which is a
-#  stronger test and cost the project its GitHub account for a day: the repo,
-#  every release download, raw.githubusercontent.com and wamcoin.org all
-#  returned 404 to the public within the hour. The chain was worthless and the
-#  intent was a correctness proof; neither is visible to an abuse detector,
-#  and GitHub's terms forbid mining on their runners whatever the chain.
-#
-#  So the split is by what a machine can be seen to be doing:
-#
-#    CI, anywhere            --check      builds a block, hashes nothing
+#    a hosted machine        --check      builds a block, hashes nothing
 #    our own hardware        --solo       mines, and proves the whole path
 #
 #  WHAT --check ACTUALLY COVERS
@@ -56,7 +47,8 @@ for f in "$WAMD" "$CLI" "$MINER"; do
     [ -f "$f" ] || { echo "${RED}missing: $f${OFF}"; exit 2; }
 done
 
-DATADIR="$(mktemp -d 2>/dev/null || mktemp -d -t wamchk)/regtest-check"
+HOLDER="$(mktemp -d "${TMPDIR:-/tmp}/wamchk.XXXXXX")" || exit 2
+DATADIR="$HOLDER/regtest-check"
 mkdir -p "$DATADIR"
 
 cleanup() {
@@ -65,6 +57,7 @@ cleanup() {
         for _ in $(seq 1 30); do kill -0 "$NODE_PID" 2>/dev/null || break; sleep 0.5; done
         kill -9 "$NODE_PID" 2>/dev/null
     fi
+    rm -rf "$HOLDER"
 }
 trap cleanup EXIT INT TERM
 
@@ -85,8 +78,8 @@ else
     exit 1
 fi
 
-"$WAMD" -regtest -datadir="$DATADIR" -server=1 -listen=0 -printtoconsole=0 \
-        -fallbackfee=0.0001 >/dev/null 2>&1 &
+"$WAMD" -regtest -datadir="$DATADIR" -networkactive=0 -listen=0 -dnsseed=0 -fixedseeds=0 \
+        -server=1 -printtoconsole=0 -fallbackfee=0.0001 >/dev/null 2>&1 &
 NODE_PID=$!
 
 ready=""
@@ -96,7 +89,15 @@ for _ in $(seq 1 120); do
     sleep 1
 done
 [ -n "$ready" ] || { bad "the node never answered RPC on regtest"; exit 1; }
-ok "a regtest node is running and answering"
+ok "a node of a private chain is running and answering"
+
+if "$CLI" -regtest -datadir="$DATADIR" getnetworkinfo 2>/dev/null \
+        | grep -q '"networkactive": false'; then
+    ok "its network is switched off"
+else
+    bad "its network is NOT switched off, so this stops here"
+    exit 1
+fi
 
 ADDR="$("$CLI" -regtest -datadir="$DATADIR" -named createwallet wallet_name=chk >/dev/null 2>&1; \
         "$CLI" -regtest -datadir="$DATADIR" -rpcwallet=chk getnewaddress 2>/dev/null)"

@@ -35,7 +35,9 @@ Enough to reproduce it. A patch is welcome but not required — a clear
 description of the mechanism is worth more than a proof of concept we cannot
 follow. If you have exploit code, send it; it will not be published.
 
-State whether you want to be credited, and how.
+Give your name. It is required for a payment, and it is all we ask: no identity
+document. Every payment is published with the name of whoever found the fault, so
+that everyone can see where the coins went.
 
 ## What happens next
 
@@ -1823,8 +1825,7 @@ When each is paid, the amount, the reason for the amount and the transaction id
 are published here, and nothing is announced before it exists.
 
 Alongside it, and worth more in most cases: a real answer from someone who
-read your report, credit in the release notes in whatever name you choose, and
-a fix.
+read your report, credit by name in the release notes, and a fix.
 
 For anything that affects consensus or funds, the fix is written and tested
 before it is described publicly. Once it is released, the report is published
@@ -1876,7 +1877,7 @@ To check a download:
 ```
 gpg --import SIGNING-KEY.asc
 gpg --verify SHA256SUMS.asc SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 # the checker and the key come from the repository, not from the host they check
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc

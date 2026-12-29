@@ -10,7 +10,7 @@
 #      bash scripts/check_checkout_current.sh --quiet
 #
 #  exit 0  this checkout builds the newest release, or the check could not
-#          be made (no network, GitHub not answering) and said so
+#          be made (no network, no Python) and said so
 #  exit 1  this checkout is behind, and nothing in between changed consensus
 #  exit 2  this checkout is behind a release that changed a consensus rule,
 #          so the node it builds will be rejected by the network
@@ -37,23 +37,27 @@
 #
 #  HOW IT DECIDES A RELEASE CHANGED CONSENSUS
 #
-#  By the MANDATORY: line in its notes. That marker is not decoration: the
-#  release workflow refuses to publish a tag whose consensus values differ
-#  from the previous tag unless it carries one. So "is there a MANDATORY
-#  release newer than mine" is a question with a reliable answer, asked of
-#  the server rather than of this clone -- which is the point, since a stale
-#  clone's own tags are stale too.
+#  By the MANDATORY: line in the message of its tag, and when there is none,
+#  by the consensus files at both tags. Both are asked of where they are
+#  published and not of this clone: a stale clone's own tags are stale too.
+#  scripts/lib/releases.py knows where that is.
 # ===========================================================================
 
 set -uo pipefail
 
 # An interpreter that is actually Python: `python3` on Windows is a
 # Microsoft Store stub that runs nothing and exits 49.
+#
+# None at all is not a finding about this checkout. It used to leave here with
+# 2, which install.sh reads as "the network will reject the node you build",
+# and a fresh server has no Python yet.
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-. "$SCRIPTS_DIR/lib/python.sh" || exit 2
+if ! . "$SCRIPTS_DIR/lib/python.sh" 2>/dev/null; then
+    echo "  !!    not compared with the newest release: that needs Python 3"
+    exit 0
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO="wam-coin/wamcore"
 QUIET=0
 [ "${1:-}" = "--quiet" ] && QUIET=1
 
@@ -75,58 +79,37 @@ fi
 say "  this checkout builds ${BLD}v${MINE}${OFF}"
 
 # --- what is published ----------------------------------------------------
-#
-# The list endpoint, not /releases/latest: everything below 1.0 is published
-# as a pre-release and that endpoint excludes them, answering 404 for the
-# whole pre-1.0 life of this project. That mistake has been made twice here
-# already, once in the announcement bot.
-JSON="$(curl -fsS --max-time 20 -H 'User-Agent: wam-install-check' \
-        "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null)"
+READ="$("$PY" - "$SCRIPTS_DIR/lib" "$MINE" 2>/dev/null <<'PYEOF'
+import re, sys
+sys.stdout.reconfigure(newline="\n")          # no \r on Windows
+sys.path.insert(0, sys.argv[1])
+import releases
 
-if [ -z "$JSON" ]; then
-    warn "could not reach GitHub to check for a newer release -- continuing"
+mine = releases.key(sys.argv[2])
+_, newest = releases.published()
+print(newest or "")
+
+# Every release after this checkout whose tag declares a consensus change.
+if newest and releases.key(newest) > mine:
+    said = releases.tag_messages() or {}
+    print(",".join(sorted(
+        (tag for tag, message in said.items()
+         if re.fullmatch(r"v[\d.]+", tag)
+         and mine < releases.key(tag) <= releases.key(newest)
+         and re.search(r"^[ \t>*_]*MANDATORY:", message, re.I | re.M)),
+        key=releases.key)))
+PYEOF
+)"
+
+NEWEST_V="$(printf '%s\n' "$READ" | sed -n 1p)"
+MANDS="$(printf '%s\n' "$READ" | sed -n 2p)"
+NEWEST="v$NEWEST_V"
+
+if [ -z "$NEWEST_V" ]; then
+    warn "could not ask wamcoin.org for the newest release -- continuing"
     warn "if this machine has no internet, that is expected"
     exit 0
 fi
-
-READ="$(printf '%s' "$JSON" | "$PY" -c '
-import sys; sys.stdout.reconfigure(newline='\n')  # no \r on Windows
-import json, re, sys
-try:
-    rels = json.load(sys.stdin)
-except Exception:
-    sys.exit(1)
-
-def tup(t):
-    m = re.findall(r"\d+", t or "")
-    return tuple(int(x) for x in m) if m else (0,)
-
-mine = tup(sys.argv[1])
-published = [r for r in rels if not r.get("draft")]
-if not published:
-    sys.exit(1)
-
-newest = max(published, key=lambda r: tup(r["tag_name"]))
-
-# Any release newer than this checkout whose notes declare a consensus
-# change. The workflow will not publish one without the marker.
-mand = [r["tag_name"] for r in published
-        if tup(r["tag_name"]) > mine
-        and re.search(r"^[ \t>*_]*MANDATORY:", r.get("body") or "", re.I | re.M)]
-
-print(newest["tag_name"])
-print(",".join(sorted(mand, key=tup)))
-' "$MINE" 2>/dev/null)"
-
-NEWEST="$(printf '%s' "$READ" | sed -n 1p)"
-MANDS="$(printf '%s'  "$READ" | sed -n 2p)"
-
-if [ -z "$NEWEST" ]; then
-    warn "GitHub answered, but no published release could be read -- continuing"
-    exit 0
-fi
-
-NEWEST_V="${NEWEST#v}"
 
 if [ "$NEWEST_V" = "$MINE" ]; then
     ok "that is the newest published release"
@@ -143,15 +126,13 @@ fi
 echo
 bad "this checkout is v${MINE}. The newest release is ${NEWEST}."
 
-# The marker is the fast answer and it is enforced going forward -- the
-# release workflow refuses to publish a tag whose consensus values moved
-# without one. It was not enforced when v0.1.5 was published, and v0.1.5 is
-# the one release in this project's history that did move them. So when no
-# marker is found, the question is put to the files themselves rather than
-# trusted to have been answered by somebody at the time.
+# The marker is the fast answer, and v0.1.5 changed the rules without one. So
+# when no marker is found, the question is put to the files themselves.
+DERIVED=""
 if [ -z "$MANDS" ]; then
     DERIVED="$("$PY" "$HERE/scripts/consensus_floor.py" \
-                 --compare-remote "v${MINE}" "$NEWEST" 2>/dev/null | head -1)"
+                 --compare-remote "v${MINE}" "$NEWEST" 2>/dev/null \
+               | tr -d '\r' | head -1)"
     if [ "$DERIVED" = "differs" ]; then
         MANDS="derived"
     fi
@@ -169,6 +150,9 @@ if [ -n "$MANDS" ]; then
     else
         printf '        Declared by: %s\n' "$MANDS"
     fi
+elif [ "$DERIVED" != "same" ]; then
+    printf '        Whether a consensus rule changed in between could not be read,\n'
+    printf '        so do not build from it until you know.\n'
 else
     printf '        Nothing in between changed a consensus rule, so a node built\n'
     printf '        from it would still follow the chain. It would carry whatever\n'
@@ -176,9 +160,10 @@ else
     printf '        it would meet the old faults and think they were ours.\n'
 fi
 
+# The address is written out: a clone may have come from a home that is gone.
 echo
 printf '        %sFix it in one command:%s\n\n' "$BLD" "$OFF"
-printf '            git pull --ff-only origin main\n\n'
+printf '            git pull --ff-only https://gitlab.com/WAMCoin/wam-coin.git main\n\n'
 
 [ -n "$MANDS" ] && exit 2
 exit 1

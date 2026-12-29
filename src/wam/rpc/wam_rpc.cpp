@@ -64,7 +64,7 @@ static RPCHelpMan getsupplyinfo()
                 {RPCResult::Type::OBJ, "founder_vesting", "the founder reserve and how much of it has unlocked",
                 {
                     {RPCResult::Type::STR_AMOUNT, "total", "the whole reserve, minted in the genesis block"},
-                    {RPCResult::Type::STR_AMOUNT, "unlocked", "spendable as of the tip's timestamp"},
+                    {RPCResult::Type::STR_AMOUNT, "unlocked", "what the next block could spend, by the chain's median time"},
                     {RPCResult::Type::STR_AMOUNT, "locked", "still held by CHECKLOCKTIMEVERIFY"},
                     {RPCResult::Type::NUM, "tranches", "how many tranches the reserve is split into"},
                     {RPCResult::Type::ARR, "schedule", "one entry per tranche",
@@ -74,7 +74,7 @@ static RPCHelpMan getsupplyinfo()
                             {RPCResult::Type::NUM, "tranche", "1-based index"},
                             {RPCResult::Type::STR_AMOUNT, "amount", "size of this tranche"},
                             {RPCResult::Type::NUM_TIME, "unlock_time", "unix time this tranche unlocks; every founder tranche is locked, so this is never 0 on mainnet"},
-                            {RPCResult::Type::BOOL, "unlocked", "whether the tip's timestamp has passed that time"},
+                            {RPCResult::Type::BOOL, "unlocked", "whether the chain's median time has passed that time"},
                         }},
                     }},
                 }},
@@ -99,13 +99,17 @@ static RPCHelpMan getsupplyinfo()
             const int height = active.Height();
 
             const CBlockIndex* tip = active.Tip();
-            const int64_t nTipTime = tip ? tip->GetBlockTime() : wam::WAM_GENESIS_TIME;
+            const int64_t nMedianTime = tip ? tip->GetMedianTimePast() : wam::WAM_GENESIS_TIME;
 
             const CAmount circulating = wam::GetTotalSupplyAtHeight(height, consensus);
             const CAmount subsidy = wam::GetBlockSubsidy(height, consensus);
             const CAmount devFee = wam::GetDevFeeAmount(subsidy, height);
 
-            const CAmount vested = wam::GetVestedPremine(nTipTime);
+            // This read the tip's own timestamp until 23 December 2026, and
+            // for some ten minutes around an unlock date it would have called
+            // 400,000 WAM spendable while no block could carry the spend.
+            // Reported by Yoga Pebriana, 28 November 2026.
+            const CAmount vested = wam::GetVestedPremine(nMedianTime);
             const CAmount locked = consensus.nGenesisPremine - vested;
 
             // THE FIRST BLOCK THAT PAYS LESS, NOT THE LAST THAT PAYS FULL.
@@ -172,7 +176,7 @@ static RPCHelpMan getsupplyinfo()
                 t.pushKV("tranche", i + 1);
                 t.pushKV("amount", ValueFromAmount(wam::WAM_PREMINE_TRANCHE_AMOUNT));
                 t.pushKV("unlock_time", unlockAt);
-                t.pushKV("unlocked", unlockAt == 0 || nTipTime >= unlockAt);
+                t.pushKV("unlocked", unlockAt == 0 || nMedianTime > unlockAt);
                 schedule.push_back(std::move(t));
             }
             vesting.pushKV("schedule", std::move(schedule));

@@ -31,6 +31,10 @@
 
  scripts/set_version.py            where a train's version lives
  scripts/test/test_announcement_covers_release.py   what ships, by name
+ scripts/sign_release.sh, scripts/check_release_ready.sh   which files a
+                                   release has to hold; they run this file:
+                                       components.py v0.1.18 SHA256SUMS
+                                   names what the list lacks, and exits 1
 
  and anything else that would otherwise hard-code the same answer. The
  lesson is already written in scripts/lib/docversion.py, which exists for
@@ -50,6 +54,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 
 SCHEMA = 1
 
@@ -190,6 +195,13 @@ def archive_names(version, train=None):
             for c in shipped(train) for suffix in c["archives"]]
 
 
+def missing_from(version, sums):
+    """The files of a release that the text of a SHA256SUMS does not name."""
+    listed = {line.split(None, 1)[1].lstrip("*").strip()
+              for line in sums.splitlines() if len(line.split(None, 1)) == 2}
+    return [n for n in archive_names(version) if n not in listed]
+
+
 def recognise_pairs():
     """[(name, words)] -- what each shipped thing is called, for text checks."""
     return [(c["name"], c["recognise"]) for c in COMPONENTS]
@@ -223,3 +235,10 @@ def check(repo):
             problems.append(f"component {c['name']!r} has no word a reader "
                             f"would recognise it by")
     return problems
+
+
+if __name__ == "__main__":
+    _version, _path = sys.argv[1:]
+    _absent = missing_from(_version, pathlib.Path(_path).read_text("utf-8"))
+    print("\n".join(_absent))
+    sys.exit(1 if _absent else 0)

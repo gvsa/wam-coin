@@ -147,12 +147,16 @@ function fakeRedis() {
     return r;
 }
 
-function make(redis, blocks) {
+// `tip` is how high the active chain is. An orphan is a statement about
+// DEPTH now -- a block is held until the chain has passed its height by the
+// maturity -- so a double that cannot answer it holds everything for ever.
+function make(redis, blocks, tip = 1000) {
     return new ShareProcessor(redis, {
         async getBlock(h) {
             if (!blocks[h]) throw new Error('Block not found');
             return blocks[h];
         },
+        async getBlockchainInfo() { return { blocks: tip }; },
         async cmd() { return null; }
     }, {
         redisPrefix: 'wam', rewardMode: 'pplns', coinbaseMaturity: 100
@@ -198,6 +202,62 @@ async function test(name, fn) {
         assert.strictEqual(maturing.length, 0,
             'it was orphaned and left in the maturing list, so the next drain '
             + 'orphans it again');
+    });
+
+    // ---- mpit #1, the stranded half -------------------------------------
+    await test('a stranded block the chain has not buried yet is HELD',
+               async () => {
+        // confirmations -1 says where a block is, not where it will stay.
+        // This list holds the only copy of a stranded block's payout table,
+        // and blocks:orphaned is not read back by anything, so orphaning it
+        // on the first -1 loses the round for good if the side branch wins.
+        const r = fakeRedis();
+        r._lists['wam:blocks:maturing'] = [RECORD(HASH, 10, 101)];
+        // The chain is 50 past it: a reorg this shallow happens.
+        await make(r, { [HASH]: { confirmations: -1 } }, 60).checkPendingBlocks();
+
+        assert.strictEqual((await r.lrange('wam:blocks:orphaned', 0, -1)).length, 0,
+            'it was buried while the answer could still change, and the only '
+            + 'copy of its payout table went with it');
+        assert.strictEqual((await r.lrange('wam:blocks:maturing', 0, -1)).length, 1,
+            'it was taken out of the one list that still holds its payout '
+            + 'table without being orphaned, so it is in no state at all');
+    });
+
+    await test('and a node that cannot say how high the chain is holds it too',
+               async () => {
+        const r = fakeRedis();
+        r._lists['wam:blocks:maturing'] = [RECORD(HASH, 10, 101)];
+        const sp = new ShareProcessor(r, {
+            async getBlock() { return { confirmations: -1 }; },
+            async getBlockchainInfo() { throw new Error('connection refused'); },
+            async cmd() { return null; }
+        }, { redisPrefix: 'wam', rewardMode: 'pplns', coinbaseMaturity: 100 },
+        quiet);
+        await sp.checkPendingBlocks();
+
+        assert.strictEqual((await r.lrange('wam:blocks:maturing', 0, -1)).length, 1,
+            'how deep a side branch is buried is the whole question, and a '
+            + 'node that cannot answer it has not answered it');
+        assert.strictEqual((await r.lrange('wam:blocks:orphaned', 0, -1)).length, 0);
+    });
+
+    await test('a stranded block that comes BACK is credited, not lost',
+               async () => {
+        const r = fakeRedis();
+        r._lists['wam:blocks:maturing'] = [RECORD(HASH, 10, 101)];
+        const blocks = { [HASH]: { confirmations: -1 } };
+        const sp = make(r, blocks, 60);
+        await sp.checkPendingBlocks();           // held
+
+        blocks[HASH] = { confirmations: 101 };   // the side branch won
+        await sp.checkPendingBlocks();
+
+        assert.strictEqual((await r.lrange('wam:blocks:maturing', 0, -1)).length, 0,
+            'it came back and was not credited, so the round that produced it '
+            + 'was deleted for nothing');
+        assert.strictEqual((await r.hgetall('wam:balances'))['Waaa'], '2375000000',
+            'the miners who earned it were paid nothing');
     });
 
     await test('and the pool fee it reversed is reversed exactly once',

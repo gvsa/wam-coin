@@ -34,6 +34,8 @@
 #include <string>
 
 #include "solo_template.h"
+#include "rpc.h"
+#include "solo.h"
 
 using namespace wam;
 
@@ -457,17 +459,259 @@ static void TestSameWork()
     SoloTemplate k = b; k.job.merkleBranch.push_back({});
     Is(SameWork(a, k), false, "a changed merkle branch is new work");
 
-    SoloTemplate l = b; l.txs.push_back(TemplateTx{});
+    SoloTemplate l = b;
+    l.job.txs = std::make_shared<const std::vector<TemplateTx>>(1);
     Is(SameWork(a, l), false, "a changed transaction set is new work");
 }
 
 // ---------------------------------------------------------------------------
+
+
+/* ---------------------------------------------------------------------------
+ * THE TREASURY RULE ENDS AT 400,000, AND THE MINER DID NOT KNOW
+ *
+ * WAM-1 pays the treasury from height 1 to 400,000. CheckDevFeeOutput returns
+ * true for anything above WAM_DEVFEE_LAST_HEIGHT, so from 400,001 a coinbase
+ * that omits the output is valid, and getblocktemplate reports amount 0,
+ * active false, last_height 400000.
+ *
+ * BuildSoloTemplate read `amount` and `script` and nothing else, and the
+ * exact check computed 5% of the subsidy with no height condition at all. At
+ * 400,001 it expected 62,500,000 satoshi against a node correctly reporting 0
+ * and threw -- on every template. The only amount consensus accepts from that
+ * height is the one this miner refused, so no honest node could feed it: the
+ * solo miner stops, for a reason its error message does not name.
+ *
+ * Reported by ulwan66, 19 December 2026.
+ * ------------------------------------------------------------------------ */
+static std::string TemplateAt(int64_t height, const char* amount,
+                              const char* active)
+{
+    std::string s = kTemplate;
+    const std::string oldH = "\"height\":89,";
+    s.replace(s.find(oldH), oldH.size(), "\"height\":" + std::to_string(height) + ",");
+    const std::string oldA = "\"amount\":250000000,";
+    s.replace(s.find(oldA), oldA.size(),
+              "\"amount\":" + std::string(amount) + ",");
+    const std::string oldAct = "\"active\":true";
+    s.replace(s.find(oldAct), oldAct.size(),
+              "\"active\":" + std::string(active));
+    return s;
+}
+
+static SoloTemplate BuildAt(const std::string& raw)
+{
+    json::Value t;
+    std::string err;
+    if (!json::ParseLine(raw, t, err)) throw std::runtime_error("fixture: " + err);
+    const Bytes en1 = {0xde, 0xad, 0xbe, 0xef};
+    return BuildSoloTemplate(t, "wamrt1q9uynnmupf5jl920vgztyef0v3esfjvdzfxfhyt",
+                             NetParamsFor("regtest"), "/wam-miner/", en1, 4);
+}
+
+static void TestDevFeeSunset()
+{
+    std::printf("\nThe treasury rule ends, and the miner has to end with it\n");
+
+    // Inside the rule: unchanged, and the fixture's own 5% still holds.
+    checks++;
+    try {
+        BuildAt(TemplateAt(400000, "250000000", "true"));
+        std::printf("  ok    400,000 -- the last paying height still builds\n");
+    } catch (const std::exception& e) {
+        failures++;
+        std::printf("  FAIL  400,000 should still pay the treasury: %s\n", e.what());
+    }
+
+    // One past it: the node says 0 and means it.
+    checks++;
+    try {
+        SoloTemplate paying = BuildAt(TemplateAt(400000, "250000000", "true"));
+        SoloTemplate st     = BuildAt(TemplateAt(400001, "0", "false"));
+        std::printf("  ok    400,001 -- a template with no treasury claim builds\n");
+
+        checks++;
+        if (st.devFeeAmount != 0) {
+            failures++;
+            std::printf("  FAIL  devFeeAmount is %lld past the sunset\n",
+                        (long long)st.devFeeAmount);
+        } else {
+            std::printf("  ok    and it carries no treasury amount\n");
+        }
+
+        // AND NO ZERO-VALUE OUTPUT EITHER.
+        //
+        // CheckDevFeeOutput's own comment says requiring a 0-value output
+        // would only bloat the UTXO set, and this miner would otherwise write
+        // one into every block it finds for the rest of the chain's life.
+        //
+        // Measured as a length, because that is what an omitted output is: 8
+        // bytes of value, the script's length byte, and a 25-byte P2PKH
+        // script -- 34 in all, against the same template one height earlier.
+        const size_t payingLen = paying.job.coinb1.size() + paying.job.coinb2.size();
+        const size_t sunsetLen = st.job.coinb1.size() + st.job.coinb2.size();
+        checks++;
+        if (payingLen < 34 || payingLen - sunsetLen != 34) {
+            failures++;
+            std::printf("  FAIL  the coinbase is %zu bytes against %zu at the "
+                        "last paying height; dropping the 34-byte treasury "
+                        "output should be the only difference\n",
+                        sunsetLen, payingLen);
+        } else {
+            std::printf("  ok    and the 0-value output is not in the coinbase\n");
+        }
+    } catch (const std::exception& e) {
+        failures++;
+        std::printf("  FAIL  400,001 must build -- consensus asks for nothing "
+                    "there: %s\n", e.what());
+    }
+
+    // Far past it, where the subsidy has halved several times.
+    checks++;
+    try {
+        BuildAt(TemplateAt(600000, "0", "false"));
+        std::printf("  ok    600,000 -- still builds\n");
+    } catch (const std::exception& e) {
+        failures++;
+        std::printf("  FAIL  600,000: %s\n", e.what());
+    }
+
+    // ---- and a node whose two answers disagree is refused ----------------
+    //
+    // Both fields come over plaintext HTTP from a node this file treats as
+    // untrusted. Refusing a self-contradicting template costs nothing: it
+    // would produce a block consensus rejects anyway.
+    checks++;
+    try {
+        BuildAt(TemplateAt(400001, "0", "true"));
+        failures++;
+        std::printf("  FAIL  active:true at 400,001 was accepted\n");
+    } catch (const std::exception&) {
+        std::printf("  ok    active:true past last_height is refused\n");
+    }
+
+    checks++;
+    try {
+        BuildAt(TemplateAt(399999, "0", "false"));
+        failures++;
+        std::printf("  FAIL  active:false below last_height was accepted\n");
+    } catch (const std::exception&) {
+        std::printf("  ok    active:false below last_height is refused\n");
+    }
+
+    // A node still paying the treasury after the rule ended is paying away
+    // the miner's subsidy, and consensus would accept the block.
+    checks++;
+    try {
+        BuildAt(TemplateAt(400001, "250000000", "false"));
+        failures++;
+        std::printf("  FAIL  a treasury payment past the sunset was accepted\n");
+    } catch (const std::exception&) {
+        std::printf("  ok    a treasury payment past the sunset is refused\n");
+    }
+}
+
+
+/* ---------------------------------------------------------------------------
+ * A BETTER TEMPLATE WAS KEPT AND NEVER GIVEN TO THE WORKERS
+ *
+ * SoloSession::Refresh published a job only when the TIP had moved. A template
+ * arriving on the same tip with a different transaction set got a new id and
+ * replaced m_current -- and the workers were never told it existed. They went
+ * on hashing the header of a template the node had already improved on, until
+ * the tip moved, which on this chain is two minutes. The fees in every
+ * transaction that arrived mid-block were lost, every block, because the
+ * miner was never asked to work on them.
+ *
+ * Reported by mpit, 10 December 2026. The other half of his report -- that
+ * every one of those templates was also KEPT, with nothing able to drop one
+ * while the tip stood still -- is solo_memory_test.cpp.
+ * ------------------------------------------------------------------------ */
+static void TestPublishesBetterWork()
+{
+    std::printf("\nA template on the same tip is still work the miner has not seen\n");
+
+    const SoloTemplate held = BuildAt(TemplateAt(400000, "250000000", "true"));
+
+    // The same answer again: the node replies to every poll whether or not
+    // anything moved, and minting an id per reply is what cost a block in
+    // September 2026.
+    checks++;
+    {
+        const SoloTemplate again = BuildAt(TemplateAt(400000, "250000000", "true"));
+        if (SoloSession::ShouldPublish(again, held, true)) {
+            failures++;
+            std::printf("  FAIL  an unchanged template would be republished\n");
+        } else {
+            std::printf("  ok    an unchanged template is not republished\n");
+        }
+    }
+
+    // The same tip, a different coinbase. SameWork lists the coinbase as
+    // part of the work, so this is a job the workers have not been given.
+    checks++;
+    {
+        SoloTemplate better = BuildAt(TemplateAt(400000, "250000000", "true"));
+        better.job.coinb2.push_back(0x00);        // a transaction arrived
+        if (SoloSession::ShouldPublish(better, held, true)) {
+            std::printf("  ok    a changed template on the SAME tip is published\n");
+        } else {
+            failures++;
+            std::printf("  FAIL  a changed template on the same tip is kept and "
+                        "never published; the workers hash the old header for a "
+                        "whole block\n");
+        }
+    }
+
+    // And that is not a new block, so in-flight work must not be thrown away.
+    checks++;
+    {
+        SoloTemplate better = BuildAt(TemplateAt(400000, "250000000", "true"));
+        better.job.coinb2.push_back(0x00);
+        if (SoloSession::TipMoved(better, held)) {
+            failures++;
+            std::printf("  FAIL  a same-tip template reads as a new block, so "
+                        "workers discard work the block is still worth\n");
+        } else {
+            std::printf("  ok    and it is not reported as a new block\n");
+        }
+    }
+
+    // A moved tip is both.
+    checks++;
+    {
+        SoloTemplate next = BuildAt(TemplateAt(400000, "250000000", "true"));
+        next.prevHashHex = std::string(64, 'a');
+        const bool ok = SoloSession::TipMoved(next, held) &&
+                        SoloSession::ShouldPublish(next, held, true);
+        if (ok) {
+            std::printf("  ok    a moved tip is a new block AND is published\n");
+        } else {
+            failures++;
+            std::printf("  FAIL  a moved tip was not treated as new work\n");
+        }
+    }
+
+    // The first template of a run, with nothing held.
+    checks++;
+    {
+        const SoloTemplate nothing{};
+        if (SoloSession::ShouldPublish(held, nothing, false)) {
+            std::printf("  ok    the first template of a run is published\n");
+        } else {
+            failures++;
+            std::printf("  FAIL  the miner would start with no job at all\n");
+        }
+    }
+}
 
 int main()
 {
     std::printf("\nsolo_template_test\n");
     TestHeights();
     TestTemplate();
+    TestDevFeeSunset();
+    TestPublishesBetterWork();
     TestHostileNumbers();
     TestSameWork();
     std::printf("\n  %d checks, %d failure(s)\n\n", checks, failures);

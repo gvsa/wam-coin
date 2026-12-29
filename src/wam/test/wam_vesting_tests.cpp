@@ -28,6 +28,7 @@
 //        mixing height-based and time-based locktimes -- are both rejected
 
 #include <consensus/amount.h>
+#include <consensus/tx_verify.h>
 #include <key.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
@@ -35,6 +36,7 @@
 #include <script/sign.h>
 #include <script/signingprovider.h>
 #include <test/util/setup_common.h>
+#include <wam/consensus/subsidy.h>
 #include <wam/wam-params.h>
 
 #include <boost/test/unit_test.hpp>
@@ -228,6 +230,32 @@ BOOST_AUTO_TEST_CASE(no_tranche_is_spendable_at_launch)
 // ---------------------------------------------------------------------------
 // The two standard ways to try to walk around CLTV
 // ---------------------------------------------------------------------------
+
+BOOST_AUTO_TEST_CASE(the_published_figure_opens_with_the_spend_and_not_before)
+{
+    // getsupplyinfo publishes GetVestedPremine(median time past). It has to
+    // open in the same second that consensus would let a block carry the
+    // spend: the script wants nLockTime to have reached the date, and
+    // IsFinalTx wants the median to be beyond nLockTime.
+    for (int i = 0; i < WAM_PREMINE_TRANCHES; ++i) {
+        const int64_t unlock = WAM_PREMINE_UNLOCK_TIMES[i];
+        if (unlock == 0) continue;
+
+        CMutableTransaction spend;
+        spend.vin.resize(1);
+        spend.vin[0].nSequence = CTxIn::SEQUENCE_FINAL - 1;
+        spend.nLockTime = static_cast<uint32_t>(unlock);
+
+        for (const int64_t median : {unlock - 1, unlock, unlock + 1}) {
+            const bool can_be_mined = IsFinalTx(CTransaction(spend), /*nBlockHeight=*/1'000'000, median);
+            const bool published = GetVestedPremine(median) >= (i + 1) * WAM_PREMINE_TRANCHE_AMOUNT;
+            BOOST_CHECK_MESSAGE(published == can_be_mined,
+                                "tranche " << i + 1 << ", median " << median - unlock
+                                << "s from its date: published " << published
+                                << ", can be mined " << can_be_mined);
+        }
+    }
+}
 
 BOOST_AUTO_TEST_CASE(a_final_sequence_cannot_bypass_the_lock)
 {

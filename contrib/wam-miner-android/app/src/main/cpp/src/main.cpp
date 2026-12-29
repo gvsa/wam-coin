@@ -93,8 +93,10 @@ std::mutex g_printMutex;
 constexpr size_t kLogTail = 40;
 std::deque<std::string> g_logTail;
 
-void LogLine(const char* colour, const char* tag, const std::string& msg)
+void LogLine(const char* colour, const char* tag, const std::string& words)
 {
+    const std::string msg = OneLine(words);
+
     const std::time_t now = std::time(nullptr);
     std::tm tm{};
     LocalTime(now, tm);
@@ -1298,7 +1300,7 @@ int RunSolo(const Options& opt, RandomXEngine& engine, SharedState& state, int c
     if (opt.check) {
         const SoloTemplate& t = solo.Current();
         Info("check    building block " + std::to_string(t.job.height) + " with " +
-             std::to_string(t.txs.size()) + " transaction(s) from the mempool");
+             std::to_string(t.job.txs->size()) + " transaction(s) from the mempool");
         try {
             const std::string reason = solo.Propose();
             if (!reason.empty()) {
@@ -1743,14 +1745,7 @@ int RunSession(Options opt, int cores, std::string err, WebUi* ui)
     g_running = &state.running;
     std::signal(SIGINT,  OnSignal);
     std::signal(SIGTERM, OnSignal);
-#ifdef SIGPIPE
-    // Writing to a socket the pool has closed raises SIGPIPE on Unix, and the
-    // default action for it is to kill the process -- so a miner that ignored
-    // this would be killed by its pool restarting rather than reconnecting to
-    // it. Windows has no SIGPIPE: send() returns an error there, which is the
-    // path SendRaw() takes on both systems anyway.
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
+    SockStartup();      // and SIGPIPE is ignored from here on; see platform.h
 
     // --check never hashes, so it must not spend a minute and two gigabytes
     // preparing to. It is meant to answer in about a second.
@@ -1876,14 +1871,50 @@ int RunSession(Options opt, int cores, std::string err, WebUi* ui)
 
     // ---- I/O loop ---------------------------------------------------------
     int64_t nextStats  = NowMs() + 30000;
-    int64_t retryDelay = 1000;
     uint64_t lastHashes = 0;
     int64_t  lastStatsAt = NowMs();
 
     int lastRefusals = 0;
 
+    // See ReconnectBackoff in stratum.h for what this used to get wrong and
+    // why the rule lives there rather than here.
+    ReconnectBackoff backoff;
+    int64_t sessionStart = 0;       // 0 = no session has been up
+
+    // The page is served through every wait. A miner retrying a pool is
+    // exactly when somebody reaches for Stop, and a button that does nothing
+    // for the next minute is a button that is pressed again.
+    const auto serveThrough = [&](int64_t ms) {
+        for (int64_t slept = 0; slept < ms && state.running.load(); slept += 200) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (ui) ui->Poll();
+        }
+    };
+
     while (state.running.load()) {
         if (!client.IsConnected()) {
+            // A SESSION THAT ENDED IS THE EVIDENCE, NOT A SOCKET THAT OPENED.
+            //
+            // Nothing used to happen here at all: a pool that accepted the
+            // connection and closed it was dialled again immediately, for
+            // ever, because the successful connect had already reset the
+            // delay to one second. A pool does that when it is restarting,
+            // when it is saturated, and when it has BANNED the address --
+            // which the pool in this repository does by closing the socket
+            // after accepting it.
+            if (sessionStart != 0) {
+                const int64_t lasted = NowMs() - sessionStart;
+                sessionStart = 0;
+                backoff.SessionEnded(lasted);
+                if (!backoff.Immediate()) {
+                    Info("the pool closed the connection after "
+                         + std::to_string(lasted / 1000) + "s; retrying in "
+                         + std::to_string(backoff.Delay() / 1000) + "s");
+                    serveThrough(backoff.Delay());
+                    continue;
+                }
+            }
+
             std::string connectError;
             if (client.Connect(connectError)) {
                 // A connect that succeeds and is then refused at
@@ -1894,30 +1925,21 @@ int RunSession(Options opt, int cores, std::string err, WebUi* ui)
                 // against us and had to throttle his own clients.
                 if (client.AuthRefusals() > lastRefusals) {
                     lastRefusals = client.AuthRefusals();
+                    backoff.AuthRefused();
                     Info("the pool refused the address; retrying in "
-                         + std::to_string(retryDelay / 1000) + "s");
-                    // The page is served through the wait as well. A miner
-                    // retrying a refused address is exactly when somebody
-                    // reaches for Stop, and a button that does nothing for
-                    // the next minute is a button that is pressed again.
-                    for (int64_t slept = 0;
-                         slept < retryDelay && state.running.load(); slept += 200) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                        if (ui) ui->Poll();
-                    }
-                    retryDelay = std::min<int64_t>(retryDelay * 2, 60000);
+                         + std::to_string(backoff.Delay() / 1000) + "s");
+                    serveThrough(backoff.Delay());
                     continue;
                 }
                 Info("connected");
-                retryDelay = 1000;
+                // The delay is NOT reset here. Being accepted proves nothing;
+                // see the note above and ReconnectBackoff.
+                sessionStart = NowMs();
             } else {
+                backoff.ConnectFailed();
                 Fail(connectError);
-                Info("retrying in " + std::to_string(retryDelay / 1000) + "s");
-                for (int64_t slept = 0; slept < retryDelay && state.running.load(); slept += 200) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                    if (ui) ui->Poll();
-                }
-                retryDelay = std::min<int64_t>(retryDelay * 2, 60000);
+                Info("retrying in " + std::to_string(backoff.Delay() / 1000) + "s");
+                serveThrough(backoff.Delay());
                 continue;
             }
         }

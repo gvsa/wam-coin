@@ -77,16 +77,16 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
 <p><strong>Every command here is for the live chain.</strong> Mainnet opened at 00:00 UTC on 15 September 2026 and these coins are real ones. This page taught the test network until 19 September, with mainnet as an afterthought at the bottom -- so a reader who followed it from the top made a <code>twam1</code> address, pointed it at the live pool, and hashed for nothing until he reached a paragraph explaining why. The test network still exists for people developing against it; it is not on this page, and it is not where you start.</p>
 <p>The Linux commands are first because they are the ones strangers have been running since August. <a href="#windows">Windows</a> and <a href="#macos">macOS</a> are below them and both are new in v0.1.8 — including what each operating system will say about the files when you first run them, which is explained there rather than left to surprise you.</p>
 <h2 id="linux-nine-lines">Linux — nine lines</h2>
-<pre><code>curl -LO https://wamcoin.org/downloads/v0.1.17/wam-coin-v0.1.17-x86_64-linux-gnu.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.17/wam-miner-v0.1.17-x86_64-linux-gnu.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+<pre><code>curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 # the checker and the key come from the repository, not from the host they check
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .
-tar -xzf wam-coin-v0.1.17-x86_64-linux-gnu.tar.gz &amp;&amp; tar -xzf wam-miner-v0.1.17-x86_64-linux-gnu.tar.gz
-cd wam-coin-v0.1.17/bin
+tar -xzf wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz &amp;&amp; tar -xzf wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+cd wam-coin-v0.1.18/bin
 ./wamd -daemon
 ./wam-cli createwallet "mine"
 ./wam-cli -rpcwallet=mine getnewaddress</code></pre>
@@ -113,13 +113,13 @@ ls ~/.wam/wallets/              # what exists on disk
 <h2 id="windows">Windows</h2>
 <p>Since v0.1.8 there are Windows binaries, node and miner, and they need no WSL and no Linux. Open PowerShell and work in a folder you choose:</p>
 <pre><code>mkdir C:\wam ; cd C:\wam
-curl.exe -LO https://wamcoin.org/downloads/v0.1.17/wam-coin-v0.1.17-x86_64-w64-mingw32.zip
-curl.exe -LO https://wamcoin.org/downloads/v0.1.17/wam-miner-v0.1.17-x86_64-w64-mingw32.zip
-curl.exe -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
-Expand-Archive wam-coin-v0.1.17-x86_64-w64-mingw32.zip -DestinationPath .
-Expand-Archive wam-miner-v0.1.17-x86_64-w64-mingw32.zip -DestinationPath .</code></pre>
+curl.exe -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-w64-mingw32.zip
+curl.exe -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-w64-mingw32.zip
+curl.exe -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
+Expand-Archive wam-coin-v0.1.18-x86_64-w64-mingw32.zip -DestinationPath .
+Expand-Archive wam-miner-v0.1.18-x86_64-w64-mingw32.zip -DestinationPath .</code></pre>
 <p><strong>Check it before you run it.</strong> One command, and it is the only step here that cannot be checked afterwards:</p>
-<pre><code>curl.exe -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+<pre><code>curl.exe -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 curl.exe -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 # the checker and the key come from the repository, not from the host they check
 curl.exe -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.ps1
@@ -128,7 +128,7 @@ powershell -ExecutionPolicy Bypass -File verify_release.ps1</code></pre>
 <p>This page used to tell you to run <code>certutil -hashfile</code> and compare sixty-four hexadecimal characters against <code>SHA256SUMS</code> by eye. Nobody does that: people check the first four characters and the last four, which is the check an attacker would design for. The script compares every one of them, and then does the part <code>certutil</code> cannot — it verifies that <code>SHA256SUMS</code> itself is ours, by the fingerprint published in <a href="/security/">SECURITY.md</a>.</p>
 <p>That last part needs GnuPG, which Windows does not ship. If you have <a href="https://gitforwindows.org/">Git for Windows</a> you already have one and the script finds it; otherwise install <a href="https://gpg4win.org/">Gpg4win</a>. Without it the script checks the hashes, tells you the signature was <strong>not</strong> checked, and exits without saying the release is good — because a matching hash against an unsigned list proves your download is not corrupt and proves nothing about who wrote the list.</p>
 <p>Then the node, with the directory named explicitly so you always know where the wallet is:</p>
-<pre><code>cd wam-coin-v0.1.17\bin
+<pre><code>cd wam-coin-v0.1.18\bin
 .\wamd.exe -datadir=C:\wam\data
 .\wam-cli.exe -datadir=C:\wam\data createwallet "mine"
 .\wam-cli.exe -datadir=C:\wam\data -rpcwallet=mine backupwallet C:\wam\wallet-backup.dat
@@ -171,22 +171,22 @@ echo server=1&gt; %LOCALAPPDATA%\WAM\wam.conf</code></pre>
 <p>The node's own first run may show a blue SmartScreen box saying "Windows protected your PC" — that is the unsigned-publisher notice, not a virus report. <code>More info</code> → <code>Run anyway</code>, once you have checked the hash.</p>
 <h2 id="macos">macOS</h2>
 <p>Apple Silicon only — an M1, M2, M3 or M4. An Intel Mac cannot run these and has to build its own; <a href="/build/#9-building-on-macos">BUILD.md §9</a> is twenty minutes.</p>
-<p><strong>And one thing you should know before you start, because we would want to know it.</strong> These binaries are built on an Apple machine — a macOS runner — and on that machine they sync this chain from its genesis block before the archive is allowed to be published. What has <strong>not</strong> happened is a person sitting at a Mac they own, opening them, and using the wallet. Nobody on this project owns a Mac.</p>
+<p><strong>And one thing you should know before you start, because we would want to know it.</strong> Nobody on this project owns a Mac. These binaries are made on Linux, the way Bitcoin Core makes its own, and before they were signed they ran on a borrowed Mac: the tests passed there, and the node, the miner and the wallet were started on a private chain of their own. What has <strong>not</strong> happened is a sync of the live chain, or anybody sitting down to use them.</p>
 <p>So if you are that person: tell us what happened, whether it worked or not. The security contact is in <code>SECURITY.md</code>, and the channels are on the website. A first report from a platform we do not own is worth more to us than anything we can measure ourselves.</p>
 <pre><code>mkdir -p ~/wam &amp;&amp; cd ~/wam
-curl -LO https://wamcoin.org/downloads/v0.1.17/wam-coin-v0.1.17-arm64-apple-darwin.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.17/wam-miner-v0.1.17-arm64-apple-darwin.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-arm64-apple-darwin.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-arm64-apple-darwin.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 # the checker and the key come from the repository, not from the host they check
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
 bash verify_release.sh .</code></pre>
 <p><code>verify_release.sh</code> needs GnuPG, which macOS does not ship: <code>brew install gnupg</code> first, or the script will tell you the signature was <strong>not</strong> checked and exit without calling the release good. It should end with <code>this is the WAM release, unmodified since it was signed</code>.</p>
 <p>Then:</p>
-<pre><code>tar -xzf wam-coin-v0.1.17-arm64-apple-darwin.tar.gz
-tar -xzf wam-miner-v0.1.17-arm64-apple-darwin.tar.gz
-cd wam-coin-v0.1.17/bin
+<pre><code>tar -xzf wam-coin-v0.1.18-arm64-apple-darwin.tar.gz
+tar -xzf wam-miner-v0.1.18-arm64-apple-darwin.tar.gz
+cd wam-coin-v0.1.18/bin
 ./wamd -datadir=$HOME/wam/data -daemon
 ./wam-cli -datadir=$HOME/wam/data createwallet "mine"
 ./wam-cli -datadir=$HOME/wam/data -rpcwallet=mine backupwallet $HOME/wam/wallet-backup.dat
@@ -204,17 +204,17 @@ cd wam-coin-v0.1.17/bin
 <pre><code>xattr -d com.apple.quarantine ./wamd ./wam-cli ./wam-miner</code></pre>
 <p>That removes the <em>downloaded-from-the-internet</em> mark from those three files and nothing else. It is not "disable Gatekeeper", it is not <code>sudo</code>, and it does not change a system setting. Do it only for files whose signature you have just checked, and never because a stranger told you to.</p>
 <h2 id="the-one-line-that-is-not-optional">The one line that is not optional</h2>
-<pre><code>curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+<pre><code>curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 # the checker and the key come from the repository, not from the host they check
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .</code></pre>
 <p>It should print <code>OK</code>. It costs a second, and it is the whole difference between running our file and running whatever arrived instead. Every other step here can be skipped and retried later; this one cannot be checked afterwards.</p>
-<p><strong>Why the checker comes from a different place than the release.</strong> Until v0.1.17 these instructions fetched <code>verify_release.sh</code> from <code>wamcoin.org</code> — the same host that serves the archive it is checking. Anyone able to replace the release there could replace the checker in the same breath, and it would have told you the bad file was good. Reported by Fimas on 8 December 2026. The checker now comes from the repository, which is a different host under different control, and the signature it checks is the founder's key rather than anything either host holds.</p>
+<p><strong>Why the checker comes from a different place than the release.</strong> Until v0.1.17 these instructions fetched <code>verify_release.sh</code> from <code>wamcoin.org</code> — the same host that serves the archive it is checking. Anyone able to replace the release there could replace the checker in the same breath, and it would have told you the bad file was good. The checker now comes from the repository, which is a different host under different control, and the signature it checks is the founder's key rather than anything either host holds.</p>
 <p>If you want to be certain the checker itself was not substituted, compare it with what we published — the same file, named here, so a changed one is visible:</p>
-<pre><code>sha256sum verify_release.sh
-# sha256  1b2254c6768b54afb8c9e6150e11fb54a23ea2ac7b470276afef9b79fc11a7a1</code></pre>
-<p>On Windows, <code>Get-FileHash verify_release.ps1</code> should print sha256 <code>E89B6E897E42364403F2D24FB4BCA47D2D59FF4A21A9473D59412BBF4D4011F4</code>.</p>
+<pre><code>sha256sum verify_release.sh         # on a Mac: shasum -a 256 verify_release.sh
+# sha256  69048224a0e2495461b590d7e818ad5e885396dcfce7f9aab8d07f94788800a5</code></pre>
+<p>On Windows, <code>Get-FileHash verify_release.ps1</code> should print sha256 <code>665B4FCF3ACE1382A20A0240F68F4166684A4F20E8714F251989F13D463BC1B6</code>.</p>
 <h2 id="what-you-are-mining">What you are mining</h2>
 <p>Real coins on the live chain. Mainnet opened at 00:00 UTC on 15 September</p>
 <ol><li>A block pays 50 WAM: 47.50 to whoever found it and 2.50 to the</li></ol>

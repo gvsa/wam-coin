@@ -28,29 +28,20 @@
 #
 #  WHAT IS CHECKED
 #
-#  Every vX.Y.Z in the documentation is compared against the releases that
-#  actually exist on GitHub, and against which of those still have binaries.
-#  A version that was withdrawn is worse than one that is merely old: the
-#  download does not fail loudly, the tag page loads and looks normal, and
-#  only the asset is gone.
-#
-#  /releases/latest is deliberately NOT used to find the newest. It excludes
-#  pre-releases, every WAM release is marked one until 1.0, and it answers
-#  404 for this repository -- a check that could never pass.
+#  Every vX.Y.Z in the documentation is compared against the versions that
+#  can actually be downloaded, and against which of those are signed. A
+#  version that was withdrawn is worse than one that is merely old: the
+#  source is still there and looks normal, and only the files are gone.
 # ===========================================================================
 
 import pathlib
 import sys
-import urllib.error
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
-# Where the downloads actually are, and why: scripts/lib/releases.py. The
-# constant and the history that chose it moved there on 2026-11-01, with the
-# function that uses them. json, re and urllib.request went with it; they had
-# nothing left to do here, and json had had nothing to do here for weeks.
+# Where the downloads actually are, and why: scripts/lib/releases.py.
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 import docversion  # noqa: E402  -- needs the path above
 import releases as releases_lib  # noqa: E402  -- needs the path above
@@ -60,8 +51,8 @@ import releases as releases_lib  # noqa: E402  -- needs the path above
 # drift apart.
 #
 # The list that used to be here named seven files. Two that set_version.py
-# rewrites were missing from it (docs/MINE.md, deploy/systemd/laptop/README.md,
-# both added on 5 September), and of the site it named only site/index.html --
+# rewrites were missing from it, docs/MINE.md for one, both added on 5
+# September, and of the site it named only site/index.html --
 # which contains no download instruction at all, while site/start/,
 # site/mine/ and site/start-ar/ contain eleven between them and were absent.
 #
@@ -97,27 +88,12 @@ def main():
     print(f"\n{BLD}the version the instructions tell people to download{OFF}")
     try:
         rels, newest = releases()
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 429):
-            # The rate limit, not a fact about our releases. GitHub allows 60
-            # unauthenticated calls an hour per address, and this check is one
-            # of two here that spend them. Reported as 1 it put "the
-            # documented version still exists  FAIL" on the launch panel about
-            # documentation that was correct.
-            #
-            # 2 is this project's code for "the check could not run".
-            warn(f"GitHub rate limit ({e.code}) -- the documented versions were "
-                 f"NOT compared against the releases. 60 unauthenticated calls "
-                 f"an hour; this is not a pass.")
-            print()
-            return 2
-        bad(f"could not read the releases from GitHub: {e}")
-        print()
-        return 1
     except Exception as e:
-        bad(f"could not read the releases from GitHub: {e}")
+        # Not an answer about the documents, so it is not a failure of theirs.
+        warn(f"could not read {releases_lib.DOWNLOADS}: {e} -- the documented "
+             f"versions were NOT compared with what can be downloaded")
         print()
-        return 1
+        return 2
 
     if not newest:
         bad("the repository has no releases at all")

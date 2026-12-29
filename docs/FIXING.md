@@ -87,10 +87,9 @@ had reported:
 - `deploy/wam-backup.sh`, on every scheduled backup, five call sites
 - `bots/setup.sh`, and that one is the **node's** RPC password, not Redis's
 - `deploy/systemd/wamd-testnet.service`, `-rpcuser=t -rpcpassword=t` on a
-  live unit — while `deploy/systemd/laptop/README.md` says of a *different*
-  unit "It carries no secret. The unit used to pass `-rpcuser=t
-  -rpcpassword=t`". The same mistake was found once, fixed in the unit in
-  front of the person who found it, and left standing in the one beside it.
+  live unit — while another unit had already been corrected for exactly that.
+  The same mistake was found once, fixed in the unit in front of the person
+  who found it, and left standing in the one beside it.
 
 `bots/` was not even in the list of directories the guard scanned.
 

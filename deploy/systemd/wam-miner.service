@@ -26,10 +26,9 @@
 #
 #  It pointed at /opt/wam/miner/wam-miner -- a binary compiled in the git
 #  checkout, so this machine ran a miner nobody else could obtain and no
-#  checksum described. It now points at /opt/wam-current-bin/, the same
-#  arrangement the founder's laptop uses: unpack the published release, move
-#  the symlink, restart. What runs here is what anyone can download and
-#  verify, and the unit never changes again.
+#  checksum described. It now points at /opt/wam-current-bin/: unpack the
+#  published release, move the symlink, restart. What runs here is what
+#  anyone can download and verify, and the unit never changes again.
 # ===========================================================================
 
 [Unit]

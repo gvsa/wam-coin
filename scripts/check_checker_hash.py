@@ -29,10 +29,9 @@
  AND THEN IT HAPPENED AGAIN, UNDER A COMMENT SAYING IT HAD NOT
 
  This file was written for the finding above and watched one half of it. On
- 12 December 2026 the pages were regenerated pointing at
- raw.githubusercontent.com/wam-coin/wamcore -- an account that had been
- suspended, so the URL answered 404 to everybody and the step was dead. It
- was traded back to wamcoin.org to make it work again, and that put all four
+ 12 December 2026 the pages were regenerated pointing at an address that
+ answered 404 to everybody, so the step was dead. It was traded back to
+ wamcoin.org to make it work again, and that put all four
  reader-facing pages into exactly the shape Fimas reported and was paid for,
  with the line "the checker comes from the repository, not from the host it
  checks" still sitting directly above every one of them.
@@ -41,9 +40,9 @@
  where the reader was being sent. Doms99 reported it on 13 December.
 
  The trade was never the only choice: GitLab is the canonical repository and
- its raw URLs answered 200 throughout. The lasting fix is that nothing
- published names a GitHub account -- three of them have been lost -- and that
- this file now watches the host, not only the hash.
+ its raw URLs answered 200 throughout. The lasting fix is that no page
+ fetches the checker from GitHub, and that this file now watches the host,
+ not only the hash.
 
  WHAT THIS CHECKS, in three parts
 

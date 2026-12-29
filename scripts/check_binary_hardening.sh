@@ -47,11 +47,15 @@
 #  it appears. The rest are reported so that a release is never published
 #  without somebody having seen them.
 #
+#  A Windows or macOS file says the first and the third in its own header, and
+#  scripts/lib/exe_flags.py reads them there. The other three have no
+#  counterpart it could read, and are shown as "-".
+#
 #  EXIT CODES, this project's convention
 #
 #      0  no shipped binary asks for an executable stack
 #      1  one does
-#      2  there was nothing to read, or no readelf -- so nothing was checked
+#      2  something could not be read, or there was nothing to read
 # ===========================================================================
 
 set -u
@@ -62,22 +66,19 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d 2>/dev/null || echo /tmp/wam-hardening-$$)"
 trap 'rm -rf "$WORK"' EXIT
 
-PASS=0; FAIL=0; WARN=0; READ=0
+PASS=0; FAIL=0; WARN=0; READ=0; UNREAD=0
 
-command -v readelf >/dev/null 2>&1 || {
-    printf '\n  %sreadelf is not installed, so nothing was read -- this is not a pass%s\n\n' "$YLW" "$OFF"
-    exit 2
-}
+. "$ROOT/scripts/lib/python.sh" || exit 2
 
 # ---------------------------------------------------------------------------
-# What to read. Arguments win; otherwise the newest published Linux tarball
-# this machine holds, which is the artefact strangers actually download.
+# What to read. Arguments win; otherwise the archives of the newest release
+# this machine holds, which are what strangers actually download.
 # ---------------------------------------------------------------------------
 TARGETS=()
 if [ "$#" -gt 0 ]; then
     TARGETS=("$@")
 else
-    # EVERY LINUX ARTEFACT IN THE NEWEST RELEASE, NOT THE NEWEST ARTEFACT.
+    # EVERY ARCHIVE OF THE NEWEST RELEASE, NOT THE NEWEST ARCHIVE.
     #
     # The first version of this sorted by date and took `head -1`, so it read
     # one tarball and printed a verdict about the release. On its first run
@@ -92,20 +93,20 @@ else
         [ -n "$newest" ] || continue
         while IFS= read -r t; do
             [ -n "$t" ] && TARGETS+=("$t")
-        done < <(find "$newest" -maxdepth 1 -name '*x86_64-linux-gnu.tar.gz' \
-                 2>/dev/null | sort)
+        done < <(find "$newest" -maxdepth 1 \
+                 \( -name 'wam-*.tar.gz' -o -name 'wam-*.zip' \) 2>/dev/null | sort)
     done
 fi
 
 if [ "${#TARGETS[@]}" -eq 0 ]; then
-    printf '\n  %sno published Linux tarball and no path given, so nothing was\n'  "$YLW"
+    printf '\n  %sno published release and no path given, so nothing was\n'  "$YLW"
     printf '  read -- this is not a pass. Point it at one:%s\n' "$OFF"
     printf '      bash scripts/check_binary_hardening.sh path/to/release.tar.gz\n\n'
     exit 2
 fi
 
 # ---------------------------------------------------------------------------
-# Expand each target into a list of ELF files.
+# Expand each target into a list of files.
 # ---------------------------------------------------------------------------
 FILES=()
 for t in "${TARGETS[@]}"; do
@@ -120,6 +121,14 @@ for t in "${TARGETS[@]}"; do
             FAIL=$((FAIL+1)); continue; }
         while IFS= read -r f; do FILES+=("$f"); done \
             < <(find "$sub" -type f -perm -u+x 2>/dev/null)
+    elif [[ "$t" == *.zip ]]; then
+        sub="$WORK/$(basename "$t" .zip)"
+        "$PY" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+            "$t" "$sub" 2>/dev/null || {
+            printf '  %sFAIL%s  %s could not be unpacked\n' "$RED" "$OFF" "$t"
+            FAIL=$((FAIL+1)); continue; }
+        # A zip made on Windows carries no execute bit, so all of them.
+        while IFS= read -r f; do FILES+=("$f"); done < <(find "$sub" -type f)
     elif [ -f "$t" ]; then
         FILES+=("$t")
     else
@@ -134,10 +143,26 @@ printf '  %-14s %-6s %-8s %-5s %-7s %s\n' binary stack relro pie canary fortify
 printf '  %s\n' '----------------------------------------------------------------'
 
 for f in "${FILES[@]}"; do
-    # Only ELF files; a tarball carries READMEs and signatures too.
-    head -c 4 "$f" 2>/dev/null | grep -q $'\x7fELF' || continue
-    READ=$((READ+1))
+    # Programs only; an archive carries READMEs too.
     name="$(basename "$f")"
+    case "$(head -c 4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
+        7f454c46) ;;
+        4d5a*|cffaedfe)
+            flags="$("$PY" "$ROOT/scripts/lib/exe_flags.py" "$f" | tr -d '\r')"
+            [ -n "$flags" ] || { printf '  %-14s its header could not be read\n' "$name"
+                                 UNREAD=$((UNREAD+1)); continue; }
+            READ=$((READ+1)); mark=''
+            [ "${flags% *}" = RWE ] && { mark="  ${RED}<- data can be run as code${OFF}"; FAIL=$((FAIL+1)); }
+            [ "${flags#* }" = no ]  && { mark="$mark  ${YLW}always at one address${OFF}"; WARN=$((WARN+1)); }
+            printf '  %-14s %-6s %-8s %-5s %-7s %-7s%b\n' \
+                "$name" "${flags% *}" - "${flags#* }" - - "$mark"
+            continue ;;
+        *) continue ;;
+    esac
+    command -v readelf >/dev/null 2>&1 || {
+        printf '  %-14s needs readelf, which is not installed here\n' "$name"
+        UNREAD=$((UNREAD+1)); continue; }
+    READ=$((READ+1))
 
     hdr="$(readelf -lW "$f" 2>/dev/null)"
     dyn="$(readelf -dW "$f" 2>/dev/null)"
@@ -175,12 +200,6 @@ for f in "${FILES[@]}"; do
 done
 
 echo
-if [ "$READ" -eq 0 ]; then
-    printf '  %snot one ELF file was found in what was given, so nothing was\n' "$YLW"
-    printf '  checked -- this is not a pass%s\n\n' "$OFF"
-    exit 2
-fi
-
 if [ "$FAIL" -gt 0 ]; then
     printf '  %s%s%d binary/binaries ask for an executable stack%s\n' "$RED" "$BLD" "$FAIL" "$OFF"
     echo
@@ -190,6 +209,11 @@ if [ "$FAIL" -gt 0 ]; then
     echo '  because the note has to be in the objects inside a static archive.'
     echo
     exit 1
+fi
+
+if [ "$READ" -eq 0 ] || [ "$UNREAD" -gt 0 ]; then
+    printf '  %s%d program(s) read and %d not -- this is not a pass%s\n\n' "$YLW" "$READ" "$UNREAD" "$OFF"
+    exit 2
 fi
 
 printf '  %s%s%d binary/binaries read, none asks for an executable stack%s' \

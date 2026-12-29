@@ -40,9 +40,7 @@
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
-import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -57,24 +55,6 @@ for _stream in (sys.stdout, sys.stderr):
 RED = "\033[31m"; GRN = "\033[32m"; YLW = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
 
 
-def published_assets(tag):
-    """The file names a release actually carries, or None if it cannot ask."""
-    try:
-        out = subprocess.run(
-            ["gh", "release", "view", tag, "--repo", "wam-coin/wamcore",
-             "--json", "assets"],
-            capture_output=True, text=True, timeout=120, encoding="utf-8",
-            errors="replace")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    try:
-        return {a["name"] for a in json.loads(out.stdout).get("assets", [])}
-    except (ValueError, KeyError, TypeError):
-        return None
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--release", help="also check a published release carries "
@@ -85,6 +65,7 @@ def main() -> int:
 
     try:
         import components
+        import releases
     except ImportError as e:
         print(f"  {YLW}scripts/lib/components.py could not be imported "
               f"({e}), so nothing was checked.{OFF}\n")
@@ -104,7 +85,7 @@ def main() -> int:
               f"none of them versioned")
 
     if a.release:
-        assets = published_assets(a.release)
+        assets = releases.archives(a.release)
         if assets is None:
             print(f"  {YLW}--{OFF}    could not read release {a.release}, so "
                   f"the archive names were NOT compared")

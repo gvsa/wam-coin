@@ -132,7 +132,10 @@ def main() -> int:
     print(f"  outputs      : {len(coinbase['vout'])}")
     print()
 
-    now = dt.datetime.now(dt.timezone.utc).timestamp()
+    # What the chain's median time has passed, not what this computer's clock
+    # has: the second one gets to the date first, and no block can carry the
+    # spend until the first one is beyond it (GetVestedPremine in subsidy.cpp).
+    median = cli(args, "getblockchaininfo")["mediantime"]
     total = 0
     unlocked = 0
     rows = []
@@ -148,7 +151,7 @@ def main() -> int:
             is_open = True
         else:
             when = dt.datetime.fromtimestamp(locktime, dt.timezone.utc).strftime("%Y-%m-%d")
-            is_open = now >= locktime
+            is_open = median > locktime
 
         if is_open:
             unlocked += value

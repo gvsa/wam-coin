@@ -12,10 +12,10 @@
 #
 #  Everything worth reading about WAM lived at addresses nobody says out loud:
 #
-#      github.com/wam-coin/wamcore/blob/main/docs/START_HERE_AR.md
+#      gitlab.com/WAMCoin/wam-coin/-/blob/main/docs/START_HERE_AR.md
 #
 #  It is long, it looks like a filename, and it asks a reader to be
-#  comfortable on GitHub before anyone has told them what a node is. So the
+#  comfortable in a repository before anyone has told them what a node is. So the
 #  guide became wamcoin.org/start, and this now does the same for the rest.
 #
 #  WHY IT MATTERS BEYOND CONVENIENCE

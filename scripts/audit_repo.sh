@@ -132,6 +132,9 @@ EXPECTED_ABSENT='pool/config\.json|pool/config-mainnet\.json|bots/config\.json|.
 # tree, because `unquoted` works on a file. It is slower and it is a few
 # hundred files. `git ls-files` also drops everything .gitignore covers, which
 # the old form had to ask git about separately, one path at a time.
+#
+# The character before the folder is looked at as well: Bitcoin Core has a
+# folder called macdeploy, and what is in it was looked for in our deploy.
 MISSING=0
 REFS="$(for f in $(git ls-files 2>/dev/null); do
             case "$f" in
@@ -147,7 +150,8 @@ REFS="$(for f in $(git ls-files 2>/dev/null); do
             # instead of a second copy that has to be kept in step.
             printf './%s\n' "$f" | grep -qE "$EXCLUDE" && continue
             unquoted "$f" 2>/dev/null \
-              | grep -oE '(brand|docs|scripts|genesis|deploy|site|pool|explorer|bots|miner)/[A-Za-z0-9/_.-]+\.(svg|png|jpg|md|sh|py|js|json|service|yml)'
+              | grep -oE '(^|[^A-Za-z0-9_-])(brand|docs|scripts|genesis|deploy|site|pool|explorer|bots|miner)/[A-Za-z0-9/_.-]+\.(svg|png|jpg|md|sh|py|js|json|service|yml)' \
+              | sed -E 's/^[^a-z]//'
         done | sort -u)"
 for ref in $REFS; do
     printf '%s' "$ref" | grep -qE "$EXPECTED_ABSENT" && continue

@@ -1,46 +1,47 @@
 # ===========================================================================
-#  platform-build -- can this node be built for Windows and macOS, and does
-#                    it still agree with the chain when it is?
+#  platform-build -- the macOS half of a release
 # ===========================================================================
 #
-#  Run it by hand from the Actions tab, or push to a branch under platform/.
+#  Only a Mac can build for a Mac without Apple's SDK, which nobody may pass
+#  on, and this project owns none. So that part of a release is built here, on
+#  GitHub's. Linux and Windows are built on machines this project owns, with
+#  scripts/build_linux.sh and scripts/build_windows.sh.
 #
-#  WHY THIS IS A SEPARATE WORKFLOW AND NOT PART OF release.yml
+#      gh workflow run platform-build.yml --ref BRANCH -f version=v0.1.18
 #
-#  Every release so far is x86_64-linux-gnu. docs/ROADMAP.md §7 records why
-#  that was a mistake and not an ordering: in a proof-of-work chain the miners
-#  ARE the security, RandomX was chosen so an ordinary desktop competes, and
-#  most ordinary desktops run Windows. There is no chain before the miners
-#  arrive, so "platforms come after users" was never coherent.
+#  A person starts it, once, and last: when the other two platforms are built
+#  and tested and nothing in the tree is going to change. A job that fails is
+#  read, not repeated. docs/HOSTING_RULES.md has the rules.
 #
-#  What was missing was not the will. It was a fact: nobody here had ever run
-#  the cross-build, so "six days is enough" and "six days is not enough" were
-#  both opinions. This workflow replaces both with a result, at the cost of
-#  free CI minutes and touching nothing:
+#  WHAT MAY RUN ON A MACHINE THAT IS NOT OURS
 #
-#    * release.yml is not modified, and the signed Linux release is not rebuilt
-#    * no server is involved
-#    * nothing here can publish anything
+#  What builds this software, and what tests the files it built. A node or a
+#  wallet is started here on an empty private chain with its network switched
+#  off, -networkactive=0, and nothing computes proof of work: `--check` builds
+#  a block and hashes nothing, and `--self-test` compares a few hashes with
+#  published answers. scripts/test/test_ci_never_reaches_the_network.py and
+#  scripts/check_ci_mining.py hold this file to that.
 #
-#  AND WHY macOS TURNED OUT TO BE POSSIBLE
+#  So nothing here shows a Mac agreeing with the live chain. That is
+#  scripts/test/test_platform_consensus.sh, on a Mac somebody owns, and the
+#  note in the archive says that nobody here does.
 #
-#  macOS was put behind Windows for two reasons. The first is real: upstream's
-#  cross-build needs the macOS SDK extracted from Xcode with an Apple account,
-#  under a licence nobody may redistribute. The second was wrong -- that
-#  nobody here has a Mac to test on. GitHub's hosted runners are real macOS
-#  machines, free for public repositories, and this repository is public. So
-#  the build is native, no SDK is extracted, and the same runner RUNS what it
-#  built. The half that was called impossible is the cheaper half.
+#  THE ORDER
 #
-#  THE GATE
+#  Build, package, keep, and then test what was kept. A Mac is slow to come
+#  by, and a test that fails must not take the build with it. The job still
+#  ends red, and the files of a red job are not published.
 #
-#  Compiling proves the toolchain. It does not prove the binary computes the
-#  same proof-of-work, applies the same monetary schedule, or enforces the 5%
-#  treasury rule -- and a node that gets one of those wrong does not fail
-#  loudly, it forks itself off and its owner mines onto a history nobody else
-#  has. So every job here ends by syncing the real test network from genesis
-#  and comparing block hashes with what the Linux nodes have held since
-#  August. Green means agreed. Not green means not published.
+#  WAITING FOR A MAC
+#
+#  GitHub drops a job that was given no Mac within fifteen minutes, and at the
+#  end of 2026 it is often short of them:
+#  https://github.com/actions/runner-images/issues/15291. Their advice is to
+#  ask again. So the one run waits in eight turns, two hours in all. A turn
+#  begins only when the turn before it was given no machine, and the first that
+#  is given one is the build, whatever comes of it. There is never a second
+#  build, and never two turns at once. A turn that waits uses nothing of theirs.
+#  scripts/test/test_one_mac_build.py holds the turns to that.
 # ===========================================================================
 
 name: platform-build
@@ -49,722 +50,125 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to stamp on the archives, e.g. v0.1.8. Leave empty to use the newest tag.'
-        required: false
-        default: ''
-      # THE WALLET, AND WHY IT IS A SWITCH RATHER THAN ALWAYS ON.
-      #
-      # Building the GUI means depends must cross-build Qt first, and that is
-      # an hour or more before a line of WAM code is reached. The node, the
-      # seed and the miner need none of it, and most runs of this workflow are
-      # about them.
-      #
-      # It is here at all because this project owns no Mac. The wallet was
-      # built and opened on Linux and Windows on 2026-09-26 and 09-27; macOS
-      # is the one platform where nobody can run it, and GitHub's runners are
-      # real Macs. So the only honest proof of a macOS wallet comes from here.
+        description: 'The version this commit builds, e.g. v0.1.18. Refused if it builds another.'
+        required: true
       with_gui:
-        description: 'Also build the graphical wallet (adds an hour or more: Qt is cross-built first)'
+        description: 'Build the graphical wallet as well. Every release carries it.'
         required: false
         type: boolean
-        default: false
-  push:
-    branches:
-      - 'platform/**'
+        default: true
 
 permissions:
   contents: read
 
-# One run per branch. A new push cancels the one before it.
-#
-# Without this, three pushes in an hour queued three runs and they serialised
-# behind the macOS runners -- which a free public repository gets few of, and
-# each run asks for two. The oldest run, carrying none of the fixes, was still
-# holding a place in the queue ahead of the newest. Measuring is only cheap if
-# the measurement arrives.
+# Never two at once, and a second request does not cancel the first.
 concurrency:
-  group: platform-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: platform-build-macos
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ github.event.inputs.version }}
+  WAM_WITH_GUI: ${{ github.event.inputs.with_gui == 'false' && '0' || '1' }}
 
 jobs:
-  # -------------------------------------------------------------------------
-  #  The version, derived once.
-  #
-  #  Both platform jobs stamp a version onto an archive, and both must stamp
-  #  the same one. Deriving it twice would be one fact in two places, which is
-  #  the mistake this repository has been bitten by three times; making macOS
-  #  wait for the Windows build to publish an output would cost it half an hour
-  #  in a queue that a free public repository already loses hours to.
-  #
-  #  So a thirty-second job neither of them can disagree with.
-  version:
-    name: The version these archives will claim
+  # What can be refused without a Mac is refused before one is asked for.
+  before:
+    name: The version asked for is the one this commit builds
     runs-on: ubuntu-latest
-    outputs:
-      v: ${{ steps.v.outputs.v }}
-      gui: ${{ steps.v.outputs.gui }}
-      only: ${{ steps.v.outputs.only }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-        with:
-          # Tags, so the version comes from the repository rather than from a
-          # form nobody checks.
-          fetch-tags: true
-          fetch-depth: 0
-      - id: v
-        run: |
+      - run: |
           set -euo pipefail
-          v="${{ github.event.inputs.version }}"
-          if [ -z "$v" ]; then
-            v="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)"
-            echo "::notice::No version was given, so the newest tag is used: $v"
-          fi
-          echo "v=$v" >> "$GITHUB_OUTPUT"
-          echo "### Packaging as \`$v\`" >> "$GITHUB_STEP_SUMMARY"
-
-          # THE WALLET SWITCH, AND WHY A BRANCH NAME CAN SET IT.
-          #
-          # with_gui is an input, and inputs exist only on a run somebody
-          # started by hand in a browser. Everything else in this project is
-          # driven from a terminal, and the one platform whose wallet cannot
-          # be tested anywhere but here is macOS -- so the test that matters
-          # most was the one test nobody at a keyboard could start.
-          #
-          # A push to platform/gui-* now means the same thing as ticking the
-          # box. The branch name is the request, which is how the rest of this
-          # repository works.
-          gui=false
-          case "${{ github.ref }}" in refs/heads/platform/gui-*) gui=true ;; esac
-          if [ "${{ github.event.inputs.with_gui }}" = "true" ]; then gui=true; fi
-          echo "gui=$gui" >> "$GITHUB_OUTPUT"
-
-          # AND WHICH PLATFORMS, FOR THE SAME REASON.
-          #
-          # A wallet fix for macOS used to cost an hour of cross-building Qt
-          # for Windows before the Mac was even reached, every time, on a
-          # queue this repository shares with everybody else's free builds.
-          # A branch ending in -macos asks for the Mac alone; -windows for
-          # Windows alone. Anything else builds both, which stays the default
-          # because a release needs both.
-          only=all
-          case "${{ github.ref }}" in
-            *-macos)   only=macos ;;
-            *-windows) only=windows ;;
-          esac
-          echo "only=$only" >> "$GITHUB_OUTPUT"
-          echo "platforms: $only" >> "$GITHUB_STEP_SUMMARY"
-          echo "the graphical wallet is $([ "$gui" = true ] && echo 'built' || echo 'skipped')" \
-               >> "$GITHUB_STEP_SUMMARY"
-
-          # AND IS THAT THE VERSION THIS CHECKOUT ACTUALLY BUILDS?
-          #
-          # On 2026-09-27 this run was started with v0.1.11 against a tree
-          # that still builds 0.1.10. Both compiles went the whole way --
-          # thirty-three minutes on Windows, twenty-two on the Mac -- and the
-          # packaging step then refused the archives, correctly, for a reason
-          # that was knowable before a single file was compiled.
-          #
-          # package_platform.sh keeps its own copy of this check and must:
-          # it is run by hand as well. This one is not a second opinion, it is
-          # the same question asked while the answer is still cheap.
-          want="$(sed -n 's/^WAM_CLIENT_VERSION *= *"\([0-9.]*\)".*/\1/p' \
-                  scripts/patch_upstream.py | head -1)"
-          if [ -n "$want" ] && [ "$want" != "${v#v}" ]; then
-            echo "::error::this checkout builds v$want, and the run asked for $v. Move the version first (python3 scripts/set_version.py ${v#v}), or ask for v$want."
+          builds="v$(sed -n 's/^WAM_CLIENT_VERSION *= *"\([0-9.]*\)".*/\1/p' \
+                     scripts/patch_upstream.py | head -1)"
+          if [ "$VERSION" != "$builds" ]; then
+            echo "::error::this commit builds $builds, and $VERSION was asked for"
             exit 1
           fi
-          echo "::notice::the checkout builds v$want, which is what was asked"
-
-  # -------------------------------------------------------------------------
-  windows-cross:
-    name: Windows x86_64 (cross-compiled on Linux)
-    if: needs.version.outputs.only != 'macos'
-    # 24.04, and release.yml stays on 22.04. Both are deliberate and the
-    # reasons are opposite.
-    #
-    # The Linux release is built on the oldest distribution we support so its
-    # glibc runs on 22.04 and 24.04 alike; building it on 24.04 would silently
-    # drop everyone still on 22.04.
-    #
-    # A cross-compiled Windows binary links against Windows DLLs and carries
-    # no glibc at all, so the host distribution leaves no trace in it -- and
-    # 22.04 ships mingw with GCC 10.3, which cannot compile the C++20 that
-    # Bitcoin Core v28 requires. The first run of this workflow proved it, on
-    # 22.04, after cross-building boost, bdb, libevent and sqlite first:
-    #
-    #   configure: error: *** A compiler with support for C++20 language
-    #                     features is required.
-    #
-    # 24.04 ships GCC 13. build_windows.sh now checks C++20 in its first
-    # second instead of learning it from configure forty minutes in.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    needs: version
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Build tools, and the one mingw flag that is not optional
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          # Core's own dependencies, plus mingw. The -posix variant is not a
-          # preference: the win32-threads runtime has no std::thread at all,
-          # and Core uses it everywhere, so the wrong alternative produces
-          # hundreds of lines of "'thread' is not a member of 'std'" -- which
-          # reads like a broken source tree and is a toolchain setting.
-          sudo apt-get install -qq -y \
-            build-essential libtool autotools-dev automake pkg-config \
-            bsdmainutils cmake curl git python3 \
-            g++-mingw-w64-x86-64-posix
-          sudo update-alternatives --set x86_64-w64-mingw32-g++ \
-            /usr/bin/x86_64-w64-mingw32-g++-posix
-          sudo update-alternatives --set x86_64-w64-mingw32-gcc \
-            /usr/bin/x86_64-w64-mingw32-gcc-posix
-          x86_64-w64-mingw32-g++ -v 2>&1 | grep 'Thread model'
-
-      - name: Fetch and patch Bitcoin Core
-        run: bash scripts/fetch-upstream.sh
-
-      - name: Cross-compile for Windows
-        env:
-          WAM_WITH_GUI: ${{ needs.version.outputs.gui == 'true' && '1' || '0' }}
-        run: |
-          set -o pipefail
-          bash scripts/build_windows.sh 2>&1 | tee build-step.log
-
-      # The reason a build failed has to be readable by whoever is looking,
-      # without credentials. Job logs and artifacts both answer 403 anonymously,
-      # so the first run of this workflow said "Process completed with exit code
-      # 1" and hid the actual error behind a login. Annotations are served
-      # without a token. See the header of the script.
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh build-step.log "cross-compiling for Windows"
-
-      # clang, here rather than in the macOS job.
-      #
-      # The macOS build failed today on a clang/GCC disagreement in our own
-      # source -- two RPCResult overloads both fitting four arguments, so ""
-      # was a candidate for a bool. GCC chooses silently; clang refuses. Every
-      # binary this project has produced came from GCC, which is why it
-      # shipped.
-      #
-      # I put this check before the macOS build first, and it failed with
-      # exit 2 -- correctly. It needs a CONFIGURED tree, and a fresh runner
-      # has none: configure runs inside the build it was meant to precede.
-      # Here the tree has just been configured by the cross-build, clang is on
-      # the image, and the question -- does clang accept OUR sources -- has
-      # nothing to do with the target. Twenty seconds, on every push, with no
-      # macOS runner involved.
-      - name: Ask clang about our sources
-        run: bash scripts/test/test_clang.sh
-
-      - name: The AVX-512 guard, on a PE file this time
-        run: |
-          # This is the reason check_isa_baseline.sh was changed today: its
-          # format filter only recognised ELF, so a Windows binary walked
-          # straight past the guard that exists because a published node died
-          # with SIGILL on an AMD EPYC. A Windows audience is desktops of
-          # every age, so it matters more here than it did on a server.
-          bash scripts/check_isa_baseline.sh out/windows/*.exe
-
-      # Packaged here, not on a laptop afterwards.
-      #
-      # Run #10 uploaded out/windows/ as it stood: five unstripped executables,
-      # 197 MB. On a connection carrying 16 KB/s -- measured on the machine
-      # that has to download it -- that is three and a half hours, so the
-      # release could not be assembled at all. build_windows.sh now strips
-      # before this point and the archive is a tenth of the size.
-      #
-      # Packaging before the consensus gate is the other half of the reason:
-      # the gate below unpacks THIS archive and syncs the chain with the exact
-      # files a stranger will download. Gate the build output and package
-      # afterwards, and the bytes that were tested are not the bytes that ship.
-      - name: Package it, exactly as it will be published
-        run: |
-          set -euo pipefail
-          bash scripts/package_platform.sh \
-              --platform windows \
-              --version "${{ needs.version.outputs.v }}" \
-              --from out/windows
-          ls -l out/release/
-
-      - uses: actions/upload-artifact@v7
-        with:
-          # Same name as before on purpose -- but the contents changed from
-          # loose .exe files to the finished archives plus their SHA256 lines.
-          name: wam-windows-x86_64
-          path: out/release/
-          retention-days: 14
-
-      - name: Keep the logs whatever happened
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-build-logs
-          path: |
-            build/configure-windows.log
-            build/make-windows.log
-            build/make-miner-windows.log
-            build/make-openssl-windows.log
-          retention-days: 14
-          if-no-files-found: ignore
-
-  # -------------------------------------------------------------------------
-  windows-consensus:
-    name: Windows binaries run, and build a block their own node accepts
-    needs: windows-cross
-    runs-on: windows-latest
-    # The job keeps its id because other jobs name it, and lost its old title
-    # on 2026-12-03 with the step that earned it. It no longer agrees with
-    # any chain: the sync gate that did moved to hardware this project owns,
-    # for the reason written where that step used to stand.
-    #
-    # 180 minutes is now far more than this needs -- it was sized for a sync
-    # whose whole cost was RandomX verification on four slow vCPUs. It stays
-    # because a ceiling nobody reaches costs nothing, and the day the macOS
-    # queue is slow is not the day to discover a tight one.
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v7
-        with:
-          name: wam-windows-x86_64
-          path: dist
-
-      # Expand-Archive rather than unzip: Git Bash is on this runner but its
-      # unzip is not guaranteed to be, and a release gate is a bad place to
-      # find that out.
-      - name: Unpack the archives a stranger would download
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path unpacked, bin | Out-Null
-          Get-ChildItem dist\*.zip | ForEach-Object {
-              Write-Host "expanding $($_.Name)"
-              Expand-Archive -LiteralPath $_.FullName -DestinationPath unpacked -Force
-          }
-          Get-ChildItem -Recurse -Filter *.exe unpacked |
-              ForEach-Object { Copy-Item $_.FullName bin\ }
-          Get-ChildItem bin | Format-Table Name, Length
-
-      # The miner, before the node.
-      #
-      # It is cross-compiled on Linux and cannot run its own self-test there,
-      # so miner/build.sh skips it and says so -- and this is the step that
-      # makes that acceptable. The two RandomX vectors are the whole question:
-      # a miner whose RandomX disagrees with the network hashes all day, finds
-      # nothing, and reports no error at all.
-      - name: The miner verifies its own RandomX, on Windows
-        run: |
-          set -euo pipefail
-          ls -l bin/wam-miner.exe
-          ./bin/wam-miner.exe --self-test --no-colour
-
-      # AND THAT IT SPEAKS TLS, WHICH NO WINDOWS MINER OF OURS EVER DID.
-      #
-      # Until 2026-12-04 there was no OpenSSL for the mingw cross-toolchain,
-      # so this binary refused stratum+ssl:// and said so -- on the platform
-      # most of the people who mine this coin are using. It now carries the
-      # same pinned OpenSSL as Linux and macOS.
-      #
-      # This runner is also the only machine in the project that can exercise
-      # the Windows certificate store. There is no /etc/ssl here for OpenSSL
-      # to find; the anchors come out of the system store through crypt32,
-      # and a build that loaded none of them would report connections as
-      # encrypted while verifying nothing. Nothing is connected to: the
-      # miner builds a context and asks whether this machine can produce
-      # trust anchors at all.
-      - name: The Windows miner speaks TLS, and this machine can verify a pool
-        shell: bash
-        run: bash scripts/check_miner_tls.sh bin/wam-miner.exe
-
-      # What Microsoft's own scanner thinks of what we are about to publish.
-      #
-      # On 12 September the first Windows miner was run on a real desktop. It
-      # passed every self-test, connected, authorized, took a job and hashed --
-      # and fourteen seconds later Defender terminated the process and deleted
-      # the file:
-      #
-      #     Trojan:Win32/Bearfoos.A!ml      SeverityID 5 (Severe)
-      #
-      # It is a false positive from a machine-learning classifier, and that
-      # changes nothing about what it costs: a stranger who downloads a WAM
-      # release on launch day, runs it, and is told by Windows that it is a
-      # trojan does not come back. We cannot stop Microsoft from saying it. We
-      # can refuse to learn it from him.
-      #
-      # This step never fails the build. A false positive must not be able to
-      # block a release, but it must never again be a surprise -- so the
-      # verdict is written into the run summary either way. The exit code is
-      # swallowed deliberately and the reason is this sentence.
-      - name: What Defender says about these binaries
-        if: always()
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $files = Get-ChildItem bin\*.exe -ErrorAction SilentlyContinue
-          if (-not $files) { "::warning::no binaries to scan"; exit 0 }
-
-          $before = @(Get-MpThreatDetection -ErrorAction SilentlyContinue).Count
-          foreach ($f in $files) {
-              Write-Host "scanning $($f.Name) ($([math]::Round($f.Length/1MB,1)) MB)"
-              Start-MpScan -ScanType CustomScan -ScanPath $f.FullName -ErrorAction SilentlyContinue
-          }
-          $found = @(Get-MpThreatDetection -ErrorAction SilentlyContinue)
-
-          "## Windows Defender" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-          $sig = (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusSignatureVersion
-          "Signature version: ``$sig``" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-
-          if ($found.Count -gt $before) {
-              $new = $found | Sort-Object InitialDetectionTime -Descending |
-                     Select-Object -First ($found.Count - $before)
-              foreach ($d in $new) {
-                  $line = "FLAGGED: ThreatID $($d.ThreatID) on $($d.Resources -join '; ')"
-                  Write-Host "::warning::$line"
-                  "- $line" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-              }
-              "" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-              ("A flag here is expected for the miner and is a false positive. " +
-               "It must be submitted to Microsoft before the release is announced, " +
-               "and docs/MINE.md must still describe the warning a user will see.") |
-                  Out-File -Append $env:GITHUB_STEP_SUMMARY
-          } else {
-              Write-Host "no new detections"
-              "- No new detections on $($files.Count) binaries." |
-                  Out-File -Append $env:GITHUB_STEP_SUMMARY
-              ("This is an on-demand file scan. The detection seen on 12 September " +
-               "was behavioural, raised while the miner was hashing, which no scan " +
-               "of a file at rest can reproduce.") |
-                  Out-File -Append $env:GITHUB_STEP_SUMMARY
-          }
-          # Files Defender removed would break the gate below with a confusing
-          # error, so say it plainly here instead.
-          foreach ($f in $files) {
-              if (-not (Test-Path $f.FullName)) {
-                  Write-Host "::error::$($f.Name) was removed from disk by Defender during the scan"
-              }
-          }
-          exit 0
-
-      # --check, which hashes NOTHING, and never --solo.
-      #
-      # This step mined two regtest blocks until 2026-09-24. The account was
-      # suspended within the hour and the repository, every release download,
-      # raw.githubusercontent.com and wamcoin.org all returned 404 to the
-      # public on a release day. The chain was worthless and the intent was a
-      # correctness proof; neither is visible to an abuse detector, and
-      # GitHub's terms forbid mining on their runners whatever the chain.
-      #
-      # --check still covers everything in a block except the proof of work:
-      # the coinbase, the BIP34 height, the treasury output, the witness
-      # commitment, the merkle root and the transactions. Hashing and
-      # submission are proved by test_platform_solo.sh on hardware this
-      # project owns.
-      - name: The miner builds a block Windows' own node accepts
-        run: |
-          set -o pipefail
-          chmod +x bin/*.exe 2>/dev/null || true
-          bash scripts/test/test_platform_check.sh bin 2>&1 | tee check.log
-
-      - name: Say why that failed on Windows
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh check.log "the Windows miner building a valid block"
-
-      # THE CHAIN GATE USED TO RUN HERE, AND IT COST THE SECOND ACCOUNT.
-      #
-      # `SYNC_TIMEOUT=9000 bash scripts/test/test_platform_consensus.sh bin`
-      # stood on this line until 2026-12-03. It starts wamd -testnet with
-      # -addnode pointing at two WAM seeds and downloads the chain from
-      # genesis -- a cryptocurrency speaking peer-to-peer from a borrowed
-      # machine. It ran here on 2026-11-30 while packaging v0.1.16, on a
-      # Windows runner and a macOS runner, and GitHub suspended
-      # wamcoin-core within the hour: the repository, the draft release and
-      # every link to it went 404.
-      #
-      # No hash was computed. --check hashes nothing and --solo was removed
-      # from this file on 2026-10-29, after a miner cost the FIRST account
-      # on 2026-09-24. Two suspensions, one cause, and only the second one
-      # taught the right lesson: the rule is not "do not mine on their
-      # machines", it is NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN --
-      # no miner, no node, no peer-to-peer, no chain.
-      #
-      # So the gate moved to hardware this project owns, the way --solo did
-      # in October, and it is now refused three ways: this step is gone, the
-      # script refuses to start under CI, and
-      # scripts/test/test_ci_never_reaches_the_network.py reads these
-      # workflows in the sweep and fails the build if anything reachable
-      # from them can open a socket to the network again.
-      #
-      # What this job still proves is what a runner may prove: that the
-      # binaries unpack, that the miner verifies its own RandomX, what
-      # Defender says about them, and that the miner builds a block this
-      # platform's own node accepts -- all of it on regtest, in a temporary
-      # directory, connected to nothing.
+          echo "::notice::this commit builds $builds, which is what was asked for"
 
   # -------------------------------------------------------------------------
   macos:
-    name: macOS ${{ matrix.arch }}
-    if: needs.version.outputs.only != 'windows'
-    runs-on: ${{ matrix.runner }}
+    name: macOS arm64
+    needs: before
+    # Apple Silicon, by the label and not by a numbered image: those are
+    # withdrawn between one release and the next. What the files are built
+    # from is pinned in this repository. The machine is not.
+    runs-on: macos-latest
     timeout-minutes: 240
-    needs: version
-    strategy:
-      fail-fast: false        # one architecture failing must not hide the other
-      matrix:
-        include:
-          # Every Mac sold since 2020 is arm64; everything before it is
-          # x86_64, and a binary for one does not run on the other. Both are
-          # built because "macOS support" that covers one of them is a support
-          # claim that fails for half the people who read it.
-          # macos-latest, not a pinned image, and the reason is a measurement.
-          #
-          # This said macos-14 and it worked on 31 October. On 9 November, in
-          # the middle of cutting v0.1.14, GitHub answered the same request
-          # with "The configuration 'macos-14-arm64-us-default' is not
-          # supported" and cancelled the job. The image had been retired
-          # between one release and the next.
-          #
-          # This project pins versions on purpose, and that is still right for
-          # anything the binaries are built FROM -- Core v28.1, RandomX
-          # v1.2.1, the depends tree. It is wrong for the machine doing the
-          # building, because nobody tells us when a label is withdrawn and
-          # the first we hear is a release that cannot ship a Mac. A pin that
-          # stops the only Mac this project can reach is worse than a label
-          # that moves: the archive is hash-verified and signed afterwards
-          # either way.
-          - runner: macos-latest
-            arch: arm64
-          # macos-13 (Intel) is deliberately not here yet.
-          #
-          # A free public repository gets few macOS runners, and asking for two
-          # per run put four runs in a queue that had not started an hour
-          # later. Intel Macs are the minority and the smaller half of the
-          # audience; arm64 is what most Macs sold since 2020 are. So the first
-          # measurement asks one question on one runner, and macos-13 comes
-          # back the moment arm64 builds -- "macOS support" that covers one
-          # architecture is a support claim that fails for half its readers,
-          # and that is a shipping decision, not a diagnosis one.
+    outputs: &given
+      machine: ${{ steps.machine.outputs.given }}
 
-    steps:
+    steps: &build
+      - name: A machine was given
+        id: machine
+        run: echo "given=yes" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v5
 
-      - name: Dependencies
+      # macOS ships bash 3.2, which refuses things that bash 5 accepts. Asked
+      # here, in the first second, of every script this job runs.
+      - name: Do these scripts parse under this shell?
         run: |
-          set -euo pipefail
-          brew install automake libtool boost pkg-config libevent cmake sqlite || true
+          bash --version | head -1
+          bad=0
+          for f in scripts/fetch-upstream.sh scripts/build_macos.sh \
+                   scripts/build_openssl.sh scripts/lib/python.sh \
+                   scripts/lib/release_capabilities.sh \
+                   scripts/lib/try_again.sh miner/build.sh \
+                   scripts/package_platform.sh scripts/release_note.sh \
+                   scripts/check_miner_tls.sh scripts/ci_annotate_failure.sh \
+                   scripts/test/test_platform_check.sh \
+                   scripts/test/test_wallet_opens.sh; do
+            if bash -n "$f"; then echo "  parses  $f"; else bad=1; fi
+          done
+          exit "$bad"
 
-          # THE MINER'S TLS DOES NOT COME FROM HOMEBREW, AND THAT IS THE FIX.
-          #
-          # Every macOS miner this project published was built without TLS.
-          # Homebrew's openssl@3 is keg-only, so it is not on clang's default
-          # paths, miner/build.sh probed for the headers, found none, and said
-          # so in a log nobody read. The answer on 2026-11-21 was to point
-          # PKG_CONFIG_PATH at the keg, and it left a worse thing standing:
-          # the release would carry whatever OpenSSL this runner had that
-          # morning, while Linux carried Ubuntu's and Windows carried none.
-          #
-          # scripts/build_macos.sh now builds the pinned OpenSSL from
-          # scripts/build_openssl.sh -- the same tarball, the same hash and
-          # the same options as the other two platforms -- and passes it as
-          # OPENSSL_PREFIX, which overrides every probe. So nothing here needs
-          # to arrange for the miner to find a library, and PKG_CONFIG_PATH is
-          # deliberately NOT exported: a Homebrew OpenSSL silently winning
-          # over the pinned one is exactly the class of fault this release
-          # exists to close.
-          #
-          # macOS is the platform this project owns no hardware for, so a
-          # runner is the only place its wallet and its miner are ever
-          # exercised. A feature silently absent here is absent in the release.
-          echo "arch: $(uname -m)"
+      # Only the tools. Boost, libevent, sqlite and Qt are built by depends,
+      # and OpenSSL by scripts/build_openssl.sh, at the versions this
+      # repository pins, so that no release carries whatever a machine we do
+      # not own had installed that day.
+      - name: Build tools
+        run: |
+          brew install automake libtool pkg-config cmake || true
+          echo "$(sw_vers -productVersion) on $(uname -m), $(clang++ --version | head -1)"
 
       - name: Fetch and patch Bitcoin Core
         run: bash scripts/fetch-upstream.sh
 
-      - name: Build for macOS
+      # The miner's tests wait until the archives are kept. Everything else
+      # this script checks, it checks before it keeps a file: RandomX's own
+      # vectors, the consensus tests, and which macOS each file asks for.
+      - name: Build
+        id: build
         env:
-          WAM_WITH_GUI: ${{ needs.version.outputs.gui == 'true' && '1' || '0' }}
+          WAM_MINER_SELF_TEST: '0'
         run: |
           set -o pipefail
           bash scripts/build_macos.sh 2>&1 | tee build-step.log
 
-      # DOES THE WALLET ACTUALLY OPEN ON A MAC?
-      #
-      # This project owns no Mac, so this runner is the only place the
-      # question can be asked. Compiling proves the toolchain; it does not
-      # prove the program starts, and the Linux and Windows wallets were both
-      # believed only after somebody looked at a window.
-      #
-      # So: the file is a Mach-O for this architecture, it answers --version,
-      # and it starts against a throwaway regtest chain and writes its own
-      # log. Reaching "Done loading" means the Qt layer came up, the node
-      # behind it initialised, and the bundle is whole -- which is where a
-      # missing plugin or a broken link shows itself.
-      #
-      # Nothing is mined here. The node produces no blocks and the miner is
-      # not run: mining on a hosted runner is what cost this project its
-      # code-hosting account on 2026-09-24.
-      - name: Does the wallet open?
-        if: needs.version.outputs.gui == 'true'
-        run: |
-          set -euo pipefail
-          QT="$(ls -d out/macos-*/wam-qt 2>/dev/null | head -1)"
-          if [ -z "$QT" ]; then echo "::error::no wam-qt was produced"; exit 1; fi
-
-          file -bL "$QT"
-          if ! file -bL "$QT" | grep -q "Mach-O"; then
-            echo "::error::wam-qt is not a Mach-O binary"; exit 1
-          fi
-
-          "$QT" --version | head -3
-          if ! "$QT" --version | grep -q "WAM Coin"; then
-            echo "::error::the wallet does not name this project"; exit 1
-          fi
-
-          D="$(mktemp -d)"
-          {
-            echo "regtest=1"
-            echo "[regtest]"
-            echo "rpcport=29854"
-            echo "port=29855"
-            echo "listen=0"
-          } > "$D/wam.conf"
-
-          # WHY THIS IS ALLOWED TO START, WHEN SO LITTLE ELSE IS
-          #
-          # On 2026-12-09 this block was deleted, on the belief that any node
-          # on a hosted runner was what cost this project its accounts. It was
-          # restored the same day after reading what GitHub actually forbids
-          # rather than what we remembered. The Terms for Additional Products
-          # and Features say Actions may not be used for cryptomining, for
-          # activity placing a burden on their servers disproportionate to its
-          # benefit, or -- on hosted runners -- for
-          #
-          #     any other activity unrelated to the production, testing,
-          #     deployment, or publication of the software project associated
-          #     with the repository where GitHub Actions are used.
-          #
-          # Testing is named. A regtest node in a temp directory with
-          # listen=0, started to find out whether the wallet we just built
-          # opens, is the testing of this repository's own software, which is
-          # the thing hosted runners are for.
-          #
-          # The three accounts were lost to the three things that clause
-          # forbids, one each: mining; rebuilding the same job over and over
-          # until it went green; and a node that synced the live test network
-          # from genesis, which is running our network rather than testing our
-          # binary. THAT is the line, and it is the one to hold:
-          #
-          #     does this process TEST OUR FILE, or RUN OUR NETWORK?
-          #
-          # Its own output is kept, not just the node's log. When this failed
-          # on 2026-09-27 the only thing that reached anyone without a GitHub
-          # token was the sentence "the wallet did not finish starting" --
-          # which names the symptom and nothing else. A Qt program that cannot
-          # find a platform plugin says so on stderr and never writes a
-          # debug.log at all, and that is precisely the case the log cannot
-          # describe because it does not exist.
-          # COCOA, NOT OFFSCREEN -- BECAUSE OFFSCREEN IS NOT THERE.
-          #
-          # The first attempt asked for the offscreen platform plugin, on the
-          # reasoning that a runner has no screen. The runner answered:
-          #
-          #     Could not find the Qt platform plugin "offscreen" in ""
-          #     Available platform plugins are: cocoa.
-          #
-          # Upstream's depends builds Qt for macOS with the one plugin a Mac
-          # user needs, and offscreen is not it. That was knowable and was not
-          # known, because the first version of this step threw the answer into
-          # a log nobody without a token can read.
-          #
-          # Cocoa is the better test anyway: it is the plugin every real user
-          # runs, and a hosted Mac has a window session. If it cannot reach
-          # one, that failure is now legible too.
-          "$QT" -datadir="$D" -regtest > wallet-start.log 2>&1 &
-          QTPID=$!
-          for _ in $(seq 1 90); do
-            if grep -q "init message: Done loading" "$D/regtest/debug.log" 2>/dev/null; then break; fi
-            if ! kill -0 "$QTPID" 2>/dev/null; then break; fi
-            sleep 1
-          done
-          kill "$QTPID" 2>/dev/null || true
-
-          if ! grep -q "init message: Done loading" "$D/regtest/debug.log" 2>/dev/null; then
-            cp "$D/regtest/debug.log" wallet-debug.log 2>/dev/null || true
-            echo "::error::the wallet did not finish starting"
-            bash scripts/ci_annotate_failure.sh wallet-start.log "the macOS wallet starting up" || true
-            bash scripts/ci_annotate_failure.sh wallet-debug.log "the node behind the macOS wallet" || true
-            exit 1
-          fi
-          echo "the macOS wallet started, loaded, and initialised its GUI layer"
-          grep -c "GUI:" "$D/regtest/debug.log" || true
-
-      - name: Say why it failed, where it can be read without a token
-        if: failure()
-        run: bash scripts/ci_annotate_failure.sh build-step.log "building on macOS ${{ matrix.arch }}"
-
-      - name: The instruction-baseline guard
-        run: |
-          # On arm64 this reports "this check does not apply" and exits 2
-          # rather than claiming an Apple Silicon binary is within an x86-64
-          # baseline -- a confident answer to a question nobody asked. That
-          # is expected here, so 2 is tolerated and anything else is not.
-          #
-          # Tolerating 2 means tolerating "this check could not run", so the
-          # one thing that must not be in doubt is whether there was a file
-          # to run it on. Since 12 September "no file matched" is also a 2 --
-          # it was a 1, which callers read as "AVX-512 found" -- so the glob
-          # is asserted here rather than trusted.
-          ls -l out/macos-*/wamd || { echo "::error::no macOS wamd to check"; exit 1; }
-          set +e
-          bash scripts/check_isa_baseline.sh out/macos-*/wamd
-          st=$?
-          set -e
-          echo "check_isa_baseline exit: $st"
-          if [ "$(uname -m)" = "x86_64" ] && [ "$st" -ne 0 ]; then
-            echo "::error::an Intel Mac binary must pass the x86-64 baseline"
-            exit 1
-          fi
-          if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then exit "$st"; fi
-
-      # Packaged BEFORE the gate, and the gate then runs on what was packaged.
-      #
-      # Same ordering as the Windows job and for the same reason: strip and
-      # package first, and the bytes that sync the chain from genesis are the
-      # bytes a stranger downloads. Package afterwards and RELEASE.txt's claim
-      # that these binaries were tested stops being literally true.
-
-      # macOS ships bash 3.2, and these scripts are written for any bourne
-      # shell rather than for bash 5.
-      #
-      # Run 14 exited 2 before doing anything, because bash 3.2 cannot parse a
-      # heredoc inside a command substitution. "Process completed with exit
-      # code 2" was the whole of what the annotator had to report, and the
-      # failure it then blamed -- "the macOS binary agreeing with the chain" --
-      # had never run at all. A parse error should say that it is one.
-      - name: Do these scripts even parse under this shell?
-        run: |
-          bash --version | head -1
-          for f in scripts/package_platform.sh scripts/build_macos.sh miner/build.sh; do
-              bash -n "$f" && echo "  parses: $f"
-          done
-
       - name: Package it, exactly as it will be published
+        id: package
         run: |
-          set -euo pipefail
-          bash scripts/package_platform.sh \
-              --platform "macos-${{ matrix.arch }}" \
-              --version "${{ needs.version.outputs.v }}" \
-              --from "out/macos-$(uname -m)"
-          ls -l out/release/
+          set -o pipefail
+          bash scripts/package_platform.sh --platform macos-arm64 \
+              --version "$VERSION" --from out/macos-arm64 2>&1 | tee package.log
 
+      - name: Keep the archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: wam-macos-arm64
+          path: out/release/
+          retention-days: 14
+          if-no-files-found: error
+
+      # ---------------------------------------------------------------------
+      # The archives are safe from here on. Each step asks its own question of
+      # them, whether or not the one before it passed, so that one run answers
+      # all of them.
       - name: Unpack the archives a stranger would download
+        id: unpack
         run: |
           set -euo pipefail
           mkdir -p unpacked bin
@@ -772,68 +176,159 @@ jobs:
           find unpacked -maxdepth 3 -type f -perm -u+x -exec cp {} bin/ \;
           ls -l bin/
 
-      # The miner already ran --self-test during the build, on this same
-      # machine. Run it again on the packaged and stripped copy, because
-      # `strip -S` on a Mach-O is the step most likely to produce a file that
-      # is present, correct-looking, and refuses to execute.
-      - name: The packaged miner still verifies its own RandomX
+      - name: The packaged miner matches the published vectors, and speaks TLS
+        id: vectors
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
-          set -euo pipefail
-          ls -l bin/wam-miner
-          ./bin/wam-miner --self-test --no-colour
+          set -o pipefail
+          bash scripts/check_miner_tls.sh bin/wam-miner 2>&1 | tee vectors.log
 
-      # AND THAT IT SPEAKS TLS -- ON THE PACKAGED, STRIPPED COPY.
-      #
-      # Every macOS miner this project ever published was built without TLS,
-      # and the only way anyone could tell was that the archive was 484 KB
-      # instead of 5.54 MB. That is a measurement that happens to work, not a
-      # record. The identical check runs on the Linux and Windows binaries,
-      # so the three platforms answer one question instead of three.
-      - name: The macOS miner speaks TLS, and this machine can verify a pool
-        run: bash scripts/check_miner_tls.sh bin/wam-miner
+      # They are compiled here because a Mac's compiler and library are not
+      # the ones they pass with on Linux. None of them hashes.
+      - name: The miner's own tests
+        id: tests
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          CXX=clang++ RUN_SELF_TEST=only OUT="$PWD/bin/wam-miner" \
+              WAM_MINER_TLS=1 WAM_MINER_TLS_STATIC=1 \
+              OPENSSL_PREFIX="$(ls -d "$PWD"/build/openssl/macos-arm64-*)" \
+              bash miner/build.sh 2>&1 | tee tests.log
 
-      # --check, which hashes NOTHING, and never --solo. See the Windows job
-      # for what mining on a hosted runner cost this project on 2026-09-24.
-      - name: The miner builds a block macOS' own node accepts
+      - name: The wallet opens
+        id: wallet
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && env.WAM_WITH_GUI == '1' }}
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          bash scripts/test/test_wallet_opens.sh bin/wam-qt wallet-debug.log 2>&1 | tee wallet.log
+
+      - name: The node accepts a block the miner builds
+        id: check
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        timeout-minutes: 15
         run: |
           set -o pipefail
           bash scripts/test/test_platform_check.sh bin 2>&1 | tee check.log
 
-      - name: Say why that failed on macOS
+      # An annotation is served to anybody. A log is served to an account.
+      - name: Say what failed, where it can be read without a token
         if: failure()
-        run: bash scripts/ci_annotate_failure.sh check.log "the macOS miner building a valid block"
+        run: |
+          say() {
+            if [ "$1" = failure ]; then
+              bash scripts/ci_annotate_failure.sh "$2" "$3"
+            fi
+          }
+          say "${{ steps.build.outcome }}"   build-step.log "building on macOS"
+          say "${{ steps.package.outcome }}" package.log    "packaging for macOS"
+          say "${{ steps.vectors.outcome }}" vectors.log    "the packaged macOS miner"
+          say "${{ steps.tests.outcome }}"   tests.log      "the miner's tests on macOS"
+          say "${{ steps.wallet.outcome }}"  wallet.log     "opening the macOS wallet"
+          say "${{ steps.check.outcome }}"   check.log      "the macOS node and miner"
 
-      # The chain gate stood here too, and was removed on 2026-12-03 for the
-      # reason written out in the Windows job: a node connected to WAM's own
-      # seeds from a hosted runner suspended this project's second GitHub
-      # account on 2026-11-30, with no mining anywhere in it. It runs on
-      # hardware this project owns now.
-
-      - uses: actions/upload-artifact@v7
-        with:
-          # The finished archives, not the build tree -- see the Windows job.
-          name: wam-macos-${{ matrix.arch }}
-          path: out/release/
-          retention-days: 14
-
-      - name: Keep the logs whatever happened
+      # The files as they were built are here as well, so that a fault in the
+      # packaging is mended on a machine of ours and not by asking for a Mac
+      # again.
+      - name: Keep the logs, and the files as they were built
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: macos-${{ matrix.arch }}-logs
+          name: macos-arm64-logs
           path: |
-            build/configure-macos.log
-            build/make-macos.log
-            build/tests-macos.log
-            build/make-miner-macos.log
-            build/make-openssl-macos.log
+            *.log
+            build/*.log
+            build/openssl/build-*/*.log
+            out/macos-arm64/
           retention-days: 14
           if-no-files-found: ignore
-          # make-miner-macos.log was not on this list, and the one question
-          # that needed answering on 2026-11-21 was in it: whether the miner
-          # had linked TLS. build_macos.sh redirects the whole miner build
-          # there and prints one `ok` line on success, so a successful job
-          # says nothing about what went into the binary. The answer had to
-          # be inferred from the archive's SIZE -- 484 KB against the 5.54 MB
-          # a statically linked OpenSSL produces -- which is a measurement
-          # that happens to work and not a record.
+
+  # -------------------------------------------------------------------------
+  # The other turns: see WAITING FOR A MAC. The result of a job that was given
+  # no machine reads `cancelled` in one place and `abandoned` in another, so a
+  # turn asks for what it is not: a job that ran, or one that was not needed.
+  macos_2:
+    name: macOS arm64, second turn
+    needs: [before, macos]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_3:
+    name: macOS arm64, third turn
+    needs: [before, macos_2]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_2.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_2.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_4:
+    name: macOS arm64, fourth turn
+    needs: [before, macos_3]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_3.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_3.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_5:
+    name: macOS arm64, fifth turn
+    needs: [before, macos_4]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_4.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_4.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_6:
+    name: macOS arm64, sixth turn
+    needs: [before, macos_5]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_5.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_5.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_7:
+    name: macOS arm64, seventh turn
+    needs: [before, macos_6]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_6.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_6.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build
+
+  macos_8:
+    name: macOS arm64, eighth turn
+    needs: [before, macos_7]
+    if: >-
+      ${{ !cancelled() && needs.before.result == 'success'
+      && needs.macos_7.outputs.machine != 'yes'
+      && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos_7.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    outputs: *given
+    steps: *build

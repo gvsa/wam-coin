@@ -280,19 +280,21 @@ BOOST_AUTO_TEST_CASE(vesting_releases_on_schedule)
     // negative or wrap into the whole reserve.
     BOOST_CHECK_EQUAL(GetVestedPremine(WAM_GENESIS_TIME - 86400), 0);
 
-    // One second before the first anniversary, still nothing.
-    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[0] - 1), 0);
+    // With the median exactly on the first anniversary, still nothing: a
+    // transaction is final when its nLockTime is BELOW the median. That the
+    // figure and the consensus rule agree is wam_vesting_tests' to prove.
+    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[0]), 0);
 
-    // Exactly on it, the first tranche and only that.
-    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[0]),
+    // A second past it, the first tranche and only that.
+    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[0] + 1),
                       WAM_PREMINE_TRANCHE_AMOUNT);
 
-    // And on the second, two.
-    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[1]),
+    // And past the second, two.
+    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[1] + 1),
                       2 * WAM_PREMINE_TRANCHE_AMOUNT);
 
     // After the final anniversary, the whole reserve.
-    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[WAM_PREMINE_TRANCHES - 1]),
+    BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[WAM_PREMINE_TRANCHES - 1] + 1),
                       WAM_GENESIS_PREMINE);
     BOOST_CHECK_EQUAL(GetVestedPremine(WAM_PREMINE_UNLOCK_TIMES[WAM_PREMINE_TRANCHES - 1]
                                        + 86400 * 365),

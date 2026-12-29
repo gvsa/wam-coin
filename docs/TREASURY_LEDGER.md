@@ -201,9 +201,11 @@ never touched a networked machine:
 2. it was signed on a machine with its network interface switched off
 3. the signature was carried back and broadcast
 
-`scripts/treasury_spend.py` does the three steps and refuses to send a signed
-transaction whose destination, amount, change address, input count or fee
-disagrees with the plan it was built from.
+`scripts/treasury_spend.py` does the three steps. It refuses to sign a
+transaction that disagrees with its plan, or whose coins are not worth what the
+plan says they are, and it refuses to send a signed one whose destination,
+amount, change address, input count or fee disagrees with the plan it was built
+from.
 
 ## Still outstanding
 

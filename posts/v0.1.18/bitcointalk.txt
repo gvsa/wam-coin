@@ -1,0 +1,94 @@
+REPLY IN THE ANNOUNCEMENT THREAD
+https://bitcointalk.org/index.php?topic=5591218.0
+BBCode. Post as a reply, not a new topic. The title is the first line of the
+post. One paste, nothing to fill in.
+
+After the files are on wamcoin.org and signed, not before.
+=================================================
+
+[b]WAM Coin v0.1.18 — we attacked it ourselves first, and macOS is back[/b]
+
+[b]If you run a pool, update it today.[/b] In v0.1.17 one miner can stop every payment, two copies of the pool can pay the same debt twice, and one address can keep everybody else's shares from being looked at. None of that works against this release.
+
+[b]Miners, update as well.[/b] In v0.1.17 a pool can write over what your terminal shows, and in many terminals put an address of its own in your clipboard. On Windows another account of the same computer can run its code in your miner.
+
+Node, miner and wallet, for Linux, Windows and macOS. No consensus rule changes.
+
+[b]We attacked it first[/b]
+
+Every fix has a test, and a test is written by the hand that wrote the fix. So we attacked this release ourselves as well: a real node on a private chain, a real Redis, the real pool and miner, and the files people download. Twenty-seven attacks, each of them against v0.1.17 too. Ten repairs came out of it, four of them to fixes this release already carried.
+
+The attacks and the numbers: https://gitlab.com/WAMCoin/wam-lab
+
+[b]For pools[/b]
+
+[list]
+[*]Two spellings of one bech32 address are one miner. They held two balances, and the node refuses a payment that carries both, so nobody was paid.
+[*]What to pay is decided after the right to pay is taken. Two pool processes could pay the same balances.
+[*]A pool that died in the middle of a payment is brought back by the recovery script. It used to say it had done it and leave payments stopped.
+[*]A block that leaves the chain and comes back is paid.
+[*]A share is counted once. When a block left the chain the same share could be handed in again, and it was paid twice out of the other miners' part.
+[*]Whoever finds a block is paid for it even if Redis refuses his share.
+[*]One address, or two hundred, cannot take the verification queue, and counting to forty-nine and reconnecting no longer avoids the ban.
+[*]Shares the pool itself asked to be sent again no longer count towards a ban.
+[*]A client that stops reading is let go before it fills the memory.
+[*]The operator's panel does not answer a web page that points a name of its own at your machine. It used to, and the page could read all of it.
+[/list]
+
+Before you start the new pool, look at the balances that were already split:
+
+[code]node pool/scripts/fold_address_balances.js            it only shows them
+node pool/scripts/fold_address_balances.js --write    it merges them[/code]
+
+[b]For miners[/b]
+
+[list]
+[*]What a pool says is shown and not carried out. The words it refuses with could hold commands to your terminal: fill the clipboard, write a line the miner never wrote, hide the ones that follow.
+[*]The Windows miner looked for a settings file at the root of the drive, where every account of the computer may make a folder, and loaded the library that file named. It reads none now.
+[*]The Linux miner of v0.1.17 asked for an executable stack. This one does not.
+[*]A solo miner gives its threads a better template when the node has one, so transactions that arrive between two blocks are included.
+[*]A solo miner would have stopped at height 400,001, where the payment to the treasury ends.
+[*]A pool that accepts the connection and closes it is called again after 2, 4, 8 and 16 seconds, not without pause.
+[/list]
+
+[b]For an Electrum server[/b]
+
+[list]
+[*]One set up with integration/electrumx/install.sh could read the key of every certificate on its computer, the website's too. It reads its own now.
+[/list]
+
+On a server that is running already, update the source, then:
+
+[code]sudo install -m 755 deploy/cert/wam-reload-electrumx /usr/local/bin/
+sudo wam-reload-electrumx --permissions[/code]
+
+[b]Downloads[/b]
+
+https://wamcoin.org/downloads/v0.1.18/
+
+macOS is back, for Apple Silicon: v0.1.17 had no files for it. The miner in v0.1.15 and v0.1.16 asked for macOS 26, and this one asks for macOS 11.
+
+Check what you downloaded before you run it. Take the checker again: the old one passes over what it cannot read, and a file with a verdict written in its name could cover its own.
+
+[code]curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
+# the checker and the key come from the repository, not from the host
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
+bash verify_release.sh .[/code]
+
+[b]The treasury[/b]
+
+[list]
+[*]The tool that signs a payment from the treasury reads what each coin is worth out of the transaction that made it. It used to take the word of the plan in front of it, and a plan written on a server somebody had broken into could have hidden most of a payment in the fee. None did: every payment and its fee is in the treasury ledger and on the chain.
+[/list]
+
+[b]The source is in three places, at three companies[/b]
+
+https://gitlab.com/WAMCoin/wam-coin
+https://github.com/WAMcoin-official/wamcore
+https://gitea.com/WAMCoin/wam-coin
+
+https://wamcoin.org — https://wamcoin.net
+
+Questions: https://discord.gg/Gxvmrjy9Qb

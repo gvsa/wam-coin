@@ -36,6 +36,7 @@
 #  The numbers come from what these services actually use:
 #
 #      wamd, testnet, dbcache=100     580 MB
+#      wamd, mainnet, 33 peers        666 MB at its highest, 371 at rest
 #      electrumx, either network       50 MB   (its database is 3.2 MB)
 #
 #  An earlier plan for this file assumed ElectrumX wanted 300-500 MB and
@@ -85,23 +86,31 @@ for h in "${HOSTS[@]}"; do
     # Shares of the machine, with floors from the measured figures above.
     # 35/25/10/10 leaves the operating system, fail2ban, the journal and the
     # watchers about a fifth, which is what they use today.
-    hi_main=$((MEM * 35 / 100));  [ "$hi_main" -lt 650 ] && hi_main=650
+    #
+    # The mainnet floor is the node with every seat taken: 666 MB measured
+    # with 33 peers, a megabyte for each of the 92 more that 125 allows, and
+    # a fifth on top.
+    hi_main=$((MEM * 35 / 100));  [ "$hi_main" -lt 900 ] && hi_main=900
     hi_test=$((MEM * 25 / 100));  [ "$hi_test" -lt 650 ] && hi_test=650
 
-    # And the floor that matters more than any share: what the node on THIS
-    # host is using right now, plus a third. A MemoryHigh below actual usage
-    # does not protect anything -- it makes the kernel reclaim continuously
-    # from a process that needs the memory, which is a slow node rather than
-    # a safe one. Singapore's testnet node sits at 580 MB, so a 650 MB
-    # ceiling left it 70 MB of room; measured, it gets 783.
-    RSS="$(rsh "$h" "ps -eo rss,comm --no-headers | awk '\$2==\"wamd\"{s+=\$1} END{print int(s/1024)}'")"
-    if [ "${RSS:-0}" -gt 0 ] 2>/dev/null; then
-        need=$((RSS * 135 / 100))
-        [ "$hi_test" -lt "$need" ] && hi_test="$need"
-        [ "$hi_main" -lt "$need" ] && hi_main="$need"
-        printf '  the node here is using %s MB, so no ceiling goes below %s MB
-' "$RSS" "$need"
-    fi
+    # And the floor that matters more than any share: the most each node on
+    # THIS host has needed since it started, plus a third. A MemoryHigh below
+    # actual usage does not protect anything -- it makes the kernel reclaim
+    # continuously from a process that needs the memory, which is a slow node
+    # rather than a safe one.
+    #
+    # The most, and not what it holds this minute. Singapore's node was at
+    # 371 MB when this ran on 27 December 2026 and had held 650 the same
+    # morning: the ceiling came out at 669. And each from its own figure,
+    # because one number for both of them gave a testnet node that holds 7 MB
+    # the ceiling of the mainnet one.
+    needs() {   # unit -- a third more than its process ever held, in MB
+        rsh "$h" "awk '/^VmHWM:/{print int(\$2 / 1024 * 135 / 100)}' /proc/\$(systemctl show -p MainPID --value $1)/status"
+    }
+    need="$(needs wamd)"
+    [ "${need:-0}" -gt "$hi_test" ] 2>/dev/null && hi_test="$need"
+    need="$(needs wamd-mainnet)"
+    [ "${need:-0}" -gt "$hi_main" ] 2>/dev/null && hi_main="$need"
     hi_exm=$((MEM * 10 / 100));   [ "$hi_exm"  -lt 200 ] && hi_exm=200
     hi_ext=$((MEM * 10 / 100));   [ "$hi_ext"  -lt 200 ] && hi_ext=200
     cap=$((MEM * 80 / 100))
@@ -159,16 +168,28 @@ echo reloaded
     # relay. Both are capped by defaults chosen for a desktop: 64 peers and
     # a 300 MB mempool, on a host with 1914 MB.
     #
-    # So the caps are sized to the host as well, and the smallest host
-    # takes the fewest strangers while the roomy ones take more. The DNS
-    # seed rotation spreads the arrivals across all three either way.
+    # So the caps are sized to the host as well, and the roomy hosts take
+    # more strangers than the small one.
+    #
+    # THE FLOOR IS WHAT WE GIVE A STRANGER'S LAPTOP.
+    #
+    # It was 24, and the formula gave the smallest seed 39, on the reasoning
+    # that the seed names spread arrivals over all three machines. They
+    # spread nothing on a day when the others are down: every newcomer comes
+    # to the one that is up. Measured on such a day, 27 December 2026: 28
+    # seats for visitors, 28 taken, and some 140 knocks an hour dropped --
+    # on a machine with half its memory and nearly all its processor idle.
+    #
+    # install.sh writes maxconnections=125, Core's own default, on whatever
+    # machine it is run on. A seed has no business taking fewer visitors than
+    # that. The price is about a megabyte a peer, nearly all of it the record
+    # of which transactions that peer has already heard of.
+    #
     # THE UPPER CLAMP USED TO BE 110, AND IT THREW THE DERIVATION AWAY.
     #
-    # MEM/48 gives 249 on the Germany host, 165 on US-east and 39 on
-    # Singapore. The 39 is this formula working: the small host takes the
-    # fewest strangers, exactly as the paragraph above says it should. The
-    # other two were then flattened to 110 by a fixed number, so the two
-    # machines with room to grow were the two that could not use it.
+    # MEM/48 gives 249 on the Germany host and 165 on US-east. Both were
+    # then flattened to 110 by a fixed number, so the two machines with room
+    # to grow were the two that could not use it.
     #
     # On 2026-11-06 that bill came due. The three seeds held 107, 106 and 39
     # connections against 110, 110 and 39 -- seven free slots between the
@@ -184,7 +205,7 @@ echo reloaded
     # a guard against an absurd MemTotal reading, not a policy about size.
     # When a bigger seed is bought, the number follows the machine without
     # anyone editing this file.
-    conn=$((MEM / 48));   [ "$conn" -lt 24   ] && conn=24
+    conn=$((MEM / 48));   [ "$conn" -lt 125  ] && conn=125
                           [ "$conn" -gt 2000 ] && conn=2000
     mpool=$((MEM / 20));  [ "$mpool" -lt 50  ] && mpool=50
                           [ "$mpool" -gt 300 ] && mpool=300
@@ -244,9 +265,8 @@ echo "=================================================================="
 if [ "$FAIL" -eq 0 ]; then
     printf ' %severy host carries its own numbers now%s\n' "$GRN" "$OFF"
     echo
-    echo ' The mainnet units are not running, so their limits apply the moment'
-    echo ' they start on launch night. A running testnet node keeps its old'
-    echo ' limits until it is restarted, which is not worth doing tonight.'
+    echo ' A node that is running keeps its old limits until it is restarted:'
+    echo '     systemctl restart wamd-mainnet'
     echo "=================================================================="
     exit 0
 fi

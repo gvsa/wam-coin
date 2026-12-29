@@ -56,9 +56,9 @@ from a single node, and why it requires the block to be buried.
 
 5. **Every checkpoint release is announced as one.** A release carrying a new
    checkpoint changes what a node will accept, so it is not optional in the
-   way an ordinary release is. `scripts/consensus_floor.py` treats a change
-   to chainparams as consensus-affecting and the release workflow demands a
-   `MANDATORY:` line for it.
+   way an ordinary release is. `scripts/consensus_floor.py` counts it as a
+   change of the rules, and `scripts/check_tag.py` does not let the tag leave
+   without a `MANDATORY:` line.
 
 6. **They come off eventually.** Checkpoints are for the period when
    hashrate cannot defend the chain by itself. When it can, they stop being

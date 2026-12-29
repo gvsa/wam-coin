@@ -28,6 +28,12 @@
 #  corrupt archive copied faithfully is still corrupt, and the copy makes it
 #  look twice as safe.
 #
+#  EVERY NETWORK, NOT THE NEWEST FILES
+#  -----------------------------------
+#  A server that backs up two networks writes both into one folder. The newest
+#  archives of each are brought, so a network whose backup stopped a month ago
+#  still arrives, and check_backups.py then says how old it is.
+#
 #  The archives are encrypted with a passphrase this script never sees and
 #  the server does not send, so what lands here is unreadable to anyone who
 #  takes this laptop.
@@ -37,7 +43,7 @@ set -uo pipefail
 
 DEST="${WAM_BACKUP_LOCAL:-$HOME/wam-backups}"
 REMOTE_DIR="${WAM_BACKUP_DIR:-/root/backups}"
-PULL="${WAM_BACKUP_PULL:-3}"      # newest N per host
+PULL="${WAM_BACKUP_PULL:-3}"      # newest N of each network, per host
 
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; OFF=$'\033[0m'
 ok()   { printf '  %sok%s    %s\n' "$GRN" "$OFF" "$*"; }
@@ -46,7 +52,9 @@ warn() { printf '  %s!!%s    %s\n' "$YEL" "$OFF" "$*"; }
 
 [ "$#" -ge 1 ] || { printf 'usage: %s HOST [HOST...]\n' "${0##*/}" >&2; exit 2; }
 
-rsh() { timeout 300 ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -o ConnectTimeout=15 "root@$1" "$2"; }
+# -n: without it ssh reads the caller's standard input, and in the loop below
+# that is the list of archives. One archive was copied and the loop ended.
+rsh() { timeout 300 ssh -n -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -o ConnectTimeout=15 "root@$1" "$2"; }
 
 FAILED=0
 PULLED=0
@@ -69,12 +77,17 @@ for host in "$@"; do
         continue
     fi
 
-    LIST="$(rsh "$host" "ls -1t '$REMOTE_DIR'/wam-backup-*.tar.gz.gpg 2>/dev/null | head -$PULL")"
+    # An archive with no network in its name is from before 7 September 2026,
+    # and all of those are testnet's (deploy/wam-backup.sh owns that rule).
+    LIST="$(rsh "$host" "cd '$REMOTE_DIR' 2>/dev/null || exit 0
+        ls -1t wam-backup-mainnet-*.tar.gz.gpg 2>/dev/null | head -$PULL
+        ls -1t wam-backup-testnet-*.tar.gz.gpg wam-backup-2*.tar.gz.gpg 2>/dev/null | head -$PULL
+        ls -1t wam-backup-regtest-*.tar.gz.gpg 2>/dev/null | head -$PULL")"
     [ -n "$LIST" ] || { bad "no archives found in $REMOTE_DIR"; FAILED=1; continue; }
 
-    while IFS= read -r remote; do
-        [ -n "$remote" ] || continue
-        base="$(basename "$remote")"
+    while IFS= read -r base <&3; do
+        [ -n "$base" ] || continue
+        remote="$REMOTE_DIR/$base"
         local_path="$DEST/$host/$base"
 
         if [ -f "$local_path" ]; then
@@ -99,7 +112,7 @@ for host in "$@"; do
             bad "$base copied but the hash differs -- deleting the local copy"
             rm -f "$local_path"; FAILED=1
         fi
-    done <<< "$LIST"
+    done 3<<< "$LIST"
 done
 
 printf '\n'

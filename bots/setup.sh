@@ -348,7 +348,6 @@ cfg = {
     "pollSeconds": 60,
     "heartbeatHours": 24,
     "stallMinutes": 60,
-    "githubRepo": "wam-coin/wamcore",
     "explorerUrl": "https://explorer.wamcoin.org",
     "stateFile": "/var/lib/wam-announce/state.json",
 }

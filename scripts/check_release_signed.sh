@@ -6,16 +6,17 @@
 #      bash scripts/check_release_signed.sh            # the latest release
 #      bash scripts/check_release_signed.sh v0.1.6
 #
-#  It asks GitHub what the release actually carries, downloads SHA256SUMS and
-#  its signature, and verifies them against the fingerprint in SECURITY.md.
+#  It asks wamcoin.org/downloads what the release actually carries, downloads
+#  SHA256SUMS and its signature, and verifies them against the fingerprint in
+#  SECURITY.md.
 #
-#  WHY IT ASKS GITHUB AND NOT THE WORKING TREE
+#  WHY IT ASKS THE SERVER AND NOT THE WORKING TREE
 #
 #  Everything else here can be true while the published release is not. The
 #  signing key can be present, package_release.sh can sign correctly, the
-#  local files can verify perfectly -- and the asset uploaded to GitHub two
-#  weeks ago can still be the unsigned one, because uploading is a manual
-#  step and manual steps get half-done.
+#  local files can verify perfectly -- and the file uploaded two weeks ago can
+#  still be the unsigned one, because uploading is a manual step and manual
+#  steps get half-done.
 #
 #  What a stranger downloads is the only thing that matters, so that is what
 #  this reads.
@@ -25,7 +26,6 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
-REPO="${WAM_REPO:-wam-coin/wamcore}"
 EXPECT="4BD4A8D3AFD43F5CBCB500E23798462FE00ADBA4"
 
 fails=0

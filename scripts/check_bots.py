@@ -45,7 +45,6 @@ import json
 import subprocess
 import sys
 import time
-import urllib.request
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
 _fails = []
@@ -80,7 +79,9 @@ def rsh(host, cmd, timeout=90):
 # announcer is alive and can be heard: FAIL" -- about an announcer that was
 # fine. It also broke the remote snippet, which imports json and urllib and
 # has no sys or os to call.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_HERE, os.path.join(_HERE, "lib")]
+import releases   # noqa: E402
 from wamcli import flags as _wamcli_flags   # noqa: E402
 
 
@@ -154,7 +155,6 @@ def main():
     # confidently about a chain with nothing on it.
     ap.add_argument("--network", default="mainnet",
                     choices=["mainnet", "testnet", "regtest"])
-    ap.add_argument("--repo", default="wam-coin/wamcore")
     # Not a tuning knob. It is what makes the silence check testable without
     # waiting a day for a bot to go quiet, and a check nobody has watched fail
     # is a check nobody knows works. Default: the heartbeat interval plus two
@@ -211,50 +211,13 @@ def main():
         except Exception:
             pass
 
-    # AND WHICH REPOSITORY IT IS WATCHING, WHICH NOTHING CHECKED.
-    #
-    # v0.1.13 was published on 2026-10-31 and no announcement went out. The
-    # bot had been saying "nothing to announce" every minute for two days:
-    # its config named wamcoin-core-dev/wam-coin, the account suspended on
-    # 29 October, and a 404 has no releases in it. The repository moved and
-    # the code moved with it -- but /etc/wam/announce.json is written once by
-    # bots/setup.sh and never again, so the hosts kept the dead name. One of
-    # them was still on wam-coin-official, lost five weeks earlier.
-    #
-    # A STOPPED announcer is caught above, by the state file's age. This one
-    # was not stopped. It polled, answered, saved its state and said nothing,
-    # which is the failure that looks exactly like a quiet month.
-    #
-    # Compared against CHANNELS.txt because that file is signed, and saying
-    # which GitHub account is ours is the one thing it exists to do.
-    canon = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "CHANNELS.txt")
-    want = ""
-    try:
-        for line in open(canon, encoding="utf-8", errors="replace"):
-            s = line.strip()
-            if s.startswith("source") and "github.com/" in s:
-                want = s.split("github.com/", 1)[1].strip().rstrip("/")
-                break
-    except OSError:
-        pass
-
-    rc, repo, _ = rsh(args.host,
-                      "python3 -c \"import json;print(json.load("
-                      "open('/etc/wam/announce.json')).get('githubRepo') or '')\"")
-    repo = (repo or "").strip()
-    if not want:
-        warn("CHANNELS.txt names no GitHub source, so the announcer's "
-             "repository cannot be compared against anything")
-    elif not repo:
-        bad("the announcer has no githubRepo configured. It sees no release "
-            "and reports nothing to announce, which is not an error anywhere")
-    elif repo != want:
-        bad(f"the announcer watches {repo} and CHANNELS.txt names {want}. A "
-            f"release published to the second is invisible to the first, and "
-            f"the bot says 'nothing to announce' rather than failing")
-    else:
-        ok(f"the announcer watches {repo}, the repository CHANNELS.txt names")
+    # A config that turns releases off looks exactly like a quiet month.
+    rc, on, _ = rsh(args.host,
+                    "python3 -c \"import json;print(json.load("
+                    "open('/etc/wam/announce.json')).get('announceReleases', True))\"")
+    if rc == 0 and on.strip() == "False":
+        bad("announceReleases is false in its config: it will say nothing "
+            "about a release, and that is not an error anywhere")
 
     # Liveness comes from the file's mtime, not from lastHeightAt inside it.
     #
@@ -315,8 +278,8 @@ def main():
         elif " unreachable" in line:
             # A network timeout reaching Telegram or Discord says nothing about
             # whether the bot works. On 6 September one timed-out request from
-            # the founder's laptop -- on a connection in Libya, about a bot
-            # running healthily in Germany -- printed "announcements to this
+            # a home connection, about a bot running healthily on a server in
+            # Germany, printed "announcements to this
             # channel are silently going nowhere". The announcer was cycling
             # every minute at the time, and api.telegram.org answered from that
             # server in 0.22 seconds on three tries out of three.
@@ -335,18 +298,11 @@ def main():
     # --- did it miss the release ------------------------------------------
     head("it announced the current release")
     try:
-        # NOT /releases/latest. That endpoint excludes pre-releases, and the
-        # release workflow marks every v0.* as one deliberately, so it answers
-        # 404 for this repository and always will until 1.0. Asking it was a
-        # check that could never pass.
-        req = urllib.request.Request(
-            f"https://api.github.com/repos/{args.repo}/releases?per_page=5",
-            headers={"User-Agent": "wam-check-bots"})
-        rels = json.load(urllib.request.urlopen(req, timeout=25))
-        latest = rels[0].get("tag_name") if rels else None
-    except Exception:
+        newest = releases.published()[1]
+        latest = f"v{newest}" if newest else None
+    except Exception as e:
         latest = None
-        warn("could not read the latest release from GitHub")
+        warn(f"could not read {releases.DOWNLOADS} ({type(e).__name__})")
 
     seen = st.get("lastReleaseTag")
     if latest:

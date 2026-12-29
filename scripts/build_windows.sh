@@ -18,11 +18,9 @@
 #  as a convenience to be added once "users arrive" is incoherent -- there is
 #  no chain before they arrive.
 #
-#  This script is the measurement that turns "six days, maybe" into a fact.
-#  It is NOT part of release.yml and must not become part of it until it has
-#  produced a binary that syncs the test chain on a real Windows machine and
-#  reaches the same tip as Linux. Compiling is not the gate. Agreeing with
-#  Linux, block for block, is the gate.
+#  Compiling is not the gate. What comes out of this is run on Windows before
+#  it is signed: the consensus tests, the miner's vectors, a block the node
+#  accepts, and the wallet opening. docs/RELEASING.md has the commands.
 #
 #  WHAT MADE THIS SMALL
 #
@@ -68,6 +66,7 @@ RANDOMX_DIR="$BUILD_DIR/randomx"
 # What every release's node must be able to do, for all three platforms, in
 # one file. See its header for why it is not three lines in three scripts.
 . "$HERE/scripts/lib/release_capabilities.sh"
+. "$HERE/scripts/lib/try_again.sh"
 
 # A separate build directory, deliberately.
 #
@@ -190,25 +189,22 @@ command -v cmake >/dev/null || die "cmake is not installed (needed for RandomX)"
 # ---------------------------------------------------------------------------
 printf '\n%s1. librandomx.a for Windows%s\n' "$BLD" "$OFF"
 
-if [ -f "$WIN_RX_BUILD/librandomx.a" ]; then
-    ok "already built at $WIN_RX_BUILD/librandomx.a"
-else
-    log "cmake, ARCH=x86-64 (never native -- see the header)"
-    cmake -S "$RANDOMX_DIR" -B "$WIN_RX_BUILD" \
-        -DCMAKE_SYSTEM_NAME=Windows \
-        -DCMAKE_C_COMPILER="$HOST_TRIPLET-gcc" \
-        -DCMAKE_CXX_COMPILER="$HOST_TRIPLET-g++" \
-        -DCMAKE_RC_COMPILER="$HOST_TRIPLET-windres" \
-        -DCMAKE_FIND_ROOT_PATH="/usr/$HOST_TRIPLET" \
-        -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
-        -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
-        -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DARCH=x86-64 \
-        >/dev/null || die "cmake could not configure RandomX for $HOST_TRIPLET"
-    cmake --build "$WIN_RX_BUILD" -j"$JOBS" >/dev/null \
-        || die "librandomx.a did not build for $HOST_TRIPLET -- rerun without >/dev/null to see why"
-fi
+# Built every time, whatever is already there. scripts/build_linux.sh says why.
+log "cmake, ARCH=x86-64 (never native -- see the header)"
+cmake -S "$RANDOMX_DIR" -B "$WIN_RX_BUILD" \
+    -DCMAKE_SYSTEM_NAME=Windows \
+    -DCMAKE_C_COMPILER="$HOST_TRIPLET-gcc" \
+    -DCMAKE_CXX_COMPILER="$HOST_TRIPLET-g++" \
+    -DCMAKE_RC_COMPILER="$HOST_TRIPLET-windres" \
+    -DCMAKE_FIND_ROOT_PATH="/usr/$HOST_TRIPLET" \
+    -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+    -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DARCH=x86-64 \
+    >/dev/null || die "cmake could not configure RandomX for $HOST_TRIPLET"
+cmake --build "$WIN_RX_BUILD" -j"$JOBS" >/dev/null \
+    || die "librandomx.a did not build for $HOST_TRIPLET -- rerun without >/dev/null to see why"
 [ -f "$WIN_RX_BUILD/librandomx.a" ] || die "librandomx.a was not produced"
 
 # An archive is not proof it is a WINDOWS archive. A silently-native build
@@ -268,6 +264,9 @@ if [ "$WITH_GUI" = "1" ]; then
 else
     DEPENDS_OPTS+=("NO_QT=1")
 fi
+# Their sources first: only what is fetched is worth asking for again.
+try_again make -k -C "$CORE_DIR/depends" "${DEPENDS_OPTS[@]}" download-one \
+    || die "a source that depends needs could not be fetched"
 make -C "$CORE_DIR/depends" "${DEPENDS_OPTS[@]}" -j"$JOBS" \
     || die "depends failed for $HOST_TRIPLET"
 
@@ -460,12 +459,8 @@ fi
 #  ("Debug symbols are most of the size and none of the use. 339 MB -> ~30
 #  MB"); nothing had ever stripped these.
 #
-#  Stripping HERE and not at packaging time is deliberate. The consensus gate
-#  runs on whatever comes out of this directory, so stripping first means the
-#  bytes that synced the chain from genesis are the same bytes that get
-#  published. Strip afterwards and the tested file and the shipped file differ,
-#  and RELEASE.txt's claim that "these binaries were run against the live test
-#  chain" stops being literally true.
+#  Stripped here, so that what travels to the Windows machine is small. The
+#  trials run on what comes out of the archives: docs/RELEASING.md, step 3.
 printf '\n%s6. debug symbols%s\n' "$BLD" "$OFF"
 
 if command -v "$HOST_TRIPLET-strip" >/dev/null 2>&1; then
@@ -478,21 +473,28 @@ else
     warn "of debug symbols. Install binutils-mingw-w64-x86-64."
 fi
 
+# The consensus tests, in a folder of their own: package_platform.sh packs
+# every program it finds beside the node, and this one is for us.
+TESTS_DIR="$OUT_DIR-tests"
+mkdir -p "$TESTS_DIR"
+"$HOST_TRIPLET-strip" -o "$TESTS_DIR/test_bitcoin.exe" "$CORE_DIR/src/test/test_bitcoin.exe" \
+    || die "test_bitcoin.exe was not built, so nothing could show that this node
+          keeps the same rules on Windows"
+ok "test_bitcoin.exe  $(du -h "$TESTS_DIR/test_bitcoin.exe" | cut -f1), in $TESTS_DIR"
+
 echo "=================================================================="
 printf ' %s%d Windows executable(s) in %s%s\n' "$GRN" "$FOUND" "$OUT_DIR" "$OFF"
 echo "=================================================================="
 echo
 echo "  ${BLD}This is not the gate.${OFF} Compiling proves the toolchain, not the"
-echo "  binary. Before any of this is published it has to sync the test chain"
-echo "  from genesis on a real Windows machine and reach the same tip hash"
-echo "  Linux reaches:"
+echo "  binary. On a Windows machine, before any of this is published:"
 echo
-echo "      wamd.exe -testnet -datadir=C:\\wam-test"
-echo "      wam-cli.exe -testnet -datadir=C:\\wam-test getbestblockhash"
+echo "      $TESTS_DIR/test_bitcoin.exe --run_test='wam_*'"
+echo "      bash scripts/test/test_platform_consensus.sh $OUT_DIR --from <blocks>"
 echo
-echo "  and that must equal, at the same height:"
-echo
-echo "      wam-cli -testnet getbestblockhash        # on Linux"
+echo "  The second reads a stored copy of the test chain with the network off,"
+echo "  and has to end on the same two lines as the Linux node. The rest of the"
+echo "  trials are in docs/RELEASING.md, step 3."
 echo
 echo "  A Windows node that disagrees with Linux about one block is worse than"
 echo "  no Windows node: its owner mines onto a history nobody else has."

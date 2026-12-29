@@ -3,33 +3,19 @@
 # Distributed under the MIT software license, see COPYING.
 """Can anything a hosted runner executes reach the WAM network, or mine?
 
-TWO ACCOUNTS WERE SUSPENDED FOR THIS, AND THE SECOND ONE DID NOT MINE.
+The rule is one sentence:
 
-    2026-09-24  wam-coin-official. Three CI steps mined two regtest blocks
-                each to prove --solo worked on Windows and macOS. Suspended
-                within the hour; the repository, every release download back
-                to v0.1.8, raw.githubusercontent.com and wamcoin.org all
-                answered 404 to the public, on the day v0.1.10 was to ship.
-
-    2026-11-30  wamcoin-core. No mining anywhere. platform-build was
-                dispatched to package v0.1.16 and its chain gate ran
-                `wamd -testnet -addnode=169.58.159.165 -addnode=5.223.52.200`
-                on a Windows runner and a macOS runner, downloading the chain
-                from genesis. Suspended; the repository and the draft release
-                went 404. The site survived only because it had moved to our
-                own servers after September.
-
-The rule written after the first was "never mine on someone else's CI", and
-that rule is what let the second one happen: a node is not a miner, so the
-sentence did not cover it and nobody noticed. The rule is:
-
-    NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN.
+    NOTHING OF OURS TOUCHES THE NETWORK FROM A MACHINE WE DO NOT OWN.
     No miner. No node on a live network. No peer-to-peer. No chain.
 
-A regtest node in a temporary directory, bound to loopback with no peers, is
-not that: it is a unit test that happens to be a process, and it is how the
-release workflow proves a packaged binary accepts a packaged miner's block.
-That stays.
+"Never mine there" is not enough of a rule, because a node is not a miner and
+that sentence does not cover it.
+
+What may run there is what tests the file that was just built: a node or a
+wallet on an empty private chain, started with -networkactive=0, so that it
+makes no connection and accepts none. That is how a packaged node is shown to
+accept a packaged miner's block. Started without that flag it is refused here,
+on a private chain too.
 
 WHAT THIS CHECKS
 
@@ -42,10 +28,11 @@ refuses:
     any depth;
   * any CI-reachable line that starts a node on a live network, dials a peer,
     or names one of our own hosts;
+  * any CI-reachable line that starts a node or a wallet, on any chain,
+    without -networkactive=0;
   * any CI-reachable line that computes proof of work;
   * a forbidden file that has lost its own CI refusal, because this check and
-    that refusal are two halves and one of them alone is how both suspensions
-    happened.
+    that refusal are two halves.
 
     exit 0  nothing a runner executes can reach the network or mine
     exit 1  something can
@@ -56,6 +43,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 
 try:
@@ -75,15 +63,13 @@ if not sys.stdout.isatty():
 # may be reachable from a workflow, at any depth.
 FORBIDDEN_FILES = {
     "scripts/test/test_platform_consensus.sh":
-        "starts wamd -testnet and syncs from our seeds -- this is what "
-        "suspended wamcoin-core on 2026-11-30",
+        "starts wamd -testnet and syncs from our seeds",
     "scripts/test/isolated_network.sh":
         "mines regtest blocks, which is still mining on their hardware",
     "scripts/test/soak.sh":
         "runs a pool and a miner for hours",
     "scripts/test/test_platform_solo.sh":
-        "computes proof of work -- this is what suspended "
-        "wam-coin-official on 2026-09-24",
+        "computes proof of work",
 }
 
 # The env var each forbidden file uses for its own refusal, so this check can
@@ -98,9 +84,10 @@ REFUSAL_VAR = {
 OUR_HOSTS = ("169.58.159.165", "5.223.52.200", "13.140.33.187",
              "pool.wamcoin.org", "seed.wamcoin.org", "explorer.wamcoin.org")
 
-# A node reaching off the machine. -regtest with no peers is deliberately not
-# here: that is a unit test that happens to be a process.
+# A node reaching off the machine.
 NETWORK_LINE = [
+    (re.compile(r"\bsetnetworkactive\s+(true|1)\b"),
+                                          "switches a node's network on"),
     (re.compile(r"-addnode[= ]"),        "dials a peer with -addnode"),
     (re.compile(r"-seednode[= ]"),       "dials a peer with -seednode"),
     (re.compile(r"-connect=(?!0\b)"),    "dials a peer with -connect"),
@@ -111,6 +98,18 @@ NETWORK_LINE = [
                 r"[^\n]*(-listen=1|-port=)"),
                                           "starts a node that listens"),
 ]
+
+# WHAT STARTS A NODE. Two ways to see one, because either alone is walked past:
+# by the name of the program, which catches `wamd &` with no option at all, and
+# by an option only a node takes, which catches it under a variable of any name.
+NODE_WORD = re.compile(
+    r"(^|[/\\}])(wamd|wam-qt|bitcoind|bitcoin-qt)(\.exe)?$"
+    r"|^\$\{?(WAMD|QT|NODE|node|node_bin|wamd|qt)\}?$")
+NODE_OPTION = re.compile(
+    r"(?<![\w-])--?(regtest|testnet|testnet4|signet|datadir|conf|daemon|server)\b")
+ASKS_ONLY = re.compile(r"(?<![\w-])--?(version|help|h|\?)(?![\w-])")
+NOT_A_NODE = re.compile(r"(CLI|cli|MINER|miner|wam-tx|wam-util|wam-wallet)")
+NETWORK_OFF = re.compile(r"(?<![\w-])--?networkactive=0\b")
 
 MINING_LINE = [
     (re.compile(r"--solo\b"),            "mines with --solo"),
@@ -170,7 +169,51 @@ def code_lines(text: str):
         yield n, line
 
 
+def commands(text: str):
+    """The same lines with a backslash at the end joined to the next, so that a
+    command is read with all of its options and not only its first row."""
+    held, first = "", 0
+    for n, line in code_lines(text):
+        first = first or n
+        if line.rstrip().endswith("\\"):
+            held += line.rstrip()[:-1] + " "
+            continue
+        yield first, held + line
+        held, first = "", 0
+    if held:
+        yield first, held
+
+
+def starts_a_node(command: str) -> bool:
+    """Is one of the programs in this line a node being started?"""
+    command = re.sub(r"^\s*[^\s()]+\)", "", command)      # a label of a `case`
+    for part in re.split(r"\|\||&&|;|\||\$\(|\bthen\b|\bdo\b", command):
+        try:                            # a quoted value is one word, not several
+            words = shlex.split(part, comments=True)
+        except ValueError:              # a quote that closes on another line
+            words = [w.strip("\"'") for w in part.split()]
+        while words and (words[0] in ("if", "!", "(", "{", "while", "until",
+                                      "exec", "nohup", "timeout", "time", "env")
+                         or re.match(r"^[A-Za-z_]\w*=", words[0])
+                         or words[0].isdigit()):
+            words.pop(0)
+        if not words or ASKS_ONLY.search(part):
+            continue
+        # The first word is what runs. A copy, a listing or a `for` names the
+        # file further along and starts nothing.
+        if NODE_WORD.search(words[0]):
+            return True
+        if NODE_OPTION.search(part) and re.match(r"\$|\./|/", words[0]) \
+                and not NOT_A_NODE.search(words[0]):
+            return True
+    return False
+
+
 def scan(rel: str, text: str, chain: str) -> None:
+    for n, command in commands(text):
+        if starts_a_node(command) and not NETWORK_OFF.search(command):
+            findings.append(("network", rel, chain, n,
+                             "starts a node without -networkactive=0"))
     for n, line in code_lines(text):
         for rx, why in NETWORK_LINE:
             if rx.search(line):
@@ -253,8 +296,7 @@ def main() -> int:
         if not (has_var and has_ci):
             findings.append(("refusal", rel, "its own header", 0,
                              "lost its CI refusal: this check and that refusal "
-                             "are two halves, and one alone is how both "
-                             "suspensions happened"))
+                             "are two halves"))
 
     print()
     print(f"{DIM}can anything a hosted runner executes reach the network, "
@@ -263,13 +305,14 @@ def main() -> int:
 
     if not findings:
         print(f"  {GRN}ok{OFF}    no workflow reaches a node on a live network")
+        print(f"  {GRN}ok{OFF}    every node a workflow starts has its network off")
         print(f"  {GRN}ok{OFF}    no workflow computes proof of work")
         print(f"  {GRN}ok{OFF}    every file that does still refuses to start "
               f"under CI")
         for note in notes:
             print(f"  {YLW}!!{OFF}    {note}")
         print()
-        print(f"  nothing of ours runs on a machine we do not own\n")
+        print("  nothing of ours touches the network from a machine we do not own\n")
         return 0
 
     for kind, rel, chain, line, why in findings:
@@ -278,8 +321,8 @@ def main() -> int:
         if chain and chain != rel:
             print(f"        reached from {chain}")
     print()
-    print(f"  {RED}a hosted runner can reach the WAM network from this tree. "
-          f"That has cost two GitHub accounts.{OFF}\n")
+    print(f"  {RED}a hosted runner would touch the network, or mine, from this "
+          f"tree. Nothing is pushed or started until this is empty.{OFF}\n")
     return 1
 
 

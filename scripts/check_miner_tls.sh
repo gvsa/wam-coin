@@ -45,7 +45,8 @@
 #
 #  EXIT CODES, this project's convention
 #
-#      0  every binary named speaks TLS and found a store
+#      0  every binary named speaks TLS, found a store, and reads no
+#         OpenSSL configuration
 #      1  one of them did not -- do not publish it
 #      2  the question could not be put: a binary that would not run
 # ===========================================================================
@@ -60,6 +61,15 @@ if [ $# -lt 1 ]; then
 fi
 
 printf '\n%sa published miner speaks TLS%s\n\n' "$BLD" "$OFF"
+
+# An OpenSSL configuration that leaves no cipher to use. OpenSSL opens such a
+# file by itself, and loads any library the file names, unless it was built not
+# to. Whoever can write that file runs their code inside the miner, and on
+# Windows the folder it is looked for in is one every account can create. A
+# miner that still has TLS after being handed this one did not read it.
+CONF="$(mktemp)" || exit 2
+trap 'rm -f "$CONF"' EXIT
+printf '%s\n' 'openssl_conf = i' '[i]' 'providers = p' '[p]' 'base = b' '[b]' 'activate = 1' > "$CONF"
 
 bad=0
 unasked=0
@@ -106,14 +116,23 @@ for bin in "$@"; do
         continue
     fi
 
+    if ! OPENSSL_CONF="$CONF" "$bin" --self-test --no-colour >/dev/null 2>&1; then
+        printf '  %sFAIL%s  %-16s reads an OpenSSL configuration file\n' "$RED" "$OFF" "$name"
+        printf '          Whoever writes that file chooses what is loaded into\n'
+        printf '          this miner. Build it with OPENSSL_PREFIX from\n'
+        printf '          scripts/build_openssl.sh.\n'
+        bad=$((bad + 1))
+        continue
+    fi
+
     ver="$(printf '%s\n' "$out" | grep -o 'OpenSSL [0-9][^ ]*' | head -1)"
-    printf '  %sok%s    %-16s TLS, %s, trust store found\n' \
+    printf '  %sok%s    %-16s TLS, %s, trust store found, no configuration read\n' \
         "$GRN" "$OFF" "$name" "${ver:-OpenSSL}"
 done
 
 printf '\n'
 if [ "$bad" -gt 0 ]; then
-    printf '  %s%d binary(ies) would ship without working TLS%s\n' "$RED" "$bad" "$OFF"
+    printf '  %s%d binary(ies) must not ship as they are%s\n' "$RED" "$bad" "$OFF"
     printf '  Three platforms go out together or none does.\n\n'
     exit 1
 fi
@@ -122,5 +141,5 @@ if [ "$unasked" -gt 0 ]; then
     printf '  A binary that cannot be asked is not one that passed.\n\n'
     exit 2
 fi
-printf '  %s%severy miner named speaks TLS and can verify a pool%s\n\n' "$GRN" "$BLD" "$OFF"
+printf '  %s%severy miner named speaks TLS, can verify a pool, and reads no OpenSSL configuration%s\n\n' "$GRN" "$BLD" "$OFF"
 exit 0

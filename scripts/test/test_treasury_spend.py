@@ -35,9 +35,15 @@
 ===============================================================================
 """
 
+import contextlib
 import hashlib
+import http.server
+import io
+import json
 import os
 import sys
+import tempfile
+import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -71,11 +77,18 @@ def check(name, fn):
               % (RED, OFF, name, type(e).__name__, e))
 
 
-def dies(fn, because=""):
-    """The script refuses by calling die(), which raises SystemExit."""
+def dies(fn, because="", says=""):
+    """The script refuses by calling die(), which raises SystemExit.
+
+    A refusal for another reason than the one a case is about is not the
+    refusal it is asking for, so a case can name words of the one it means."""
+    said = io.StringIO()
     try:
-        fn()
+        with contextlib.redirect_stderr(said):
+            fn()
     except SystemExit:
+        assert says in said.getvalue(), \
+            "it was refused for another reason: %s" % said.getvalue().strip()
         return
     raise AssertionError("it was accepted, and it should not have been. " + because)
 
@@ -113,10 +126,10 @@ def accepts(name, fn):
     check(name, run)
 
 
-def refuses(name, fn, because=""):
+def refuses(name, fn, because="", says=""):
     """It must call die(), which raises SystemExit."""
     def run():
-        dies(fn, because)
+        dies(fn, because, says)
     check(name, run)
 
 
@@ -255,30 +268,216 @@ refuses("a plan that does not name its inputs is refused",
 
 # ---------------------------------------------------------------------------
 print()
+print("%swhat a coin is worth is read, and not believed%s" % (BLD, OFF))
+
+# The plan is written by the machine this tool exists to distrust, so these are
+# plans written by an attacker who has it. The transaction in each of them pays
+# exactly whom and what the plan says; only the coins it spends are not worth
+# what the plan says they are, and the difference would go to a miner.
+
+OURS = "76a914a101cf17c209638136abe19e14dc4e1c9987370f88ac"
+ANOTHER = "76a914" + "11" * 20 + "88ac"
+WAM = 100000000
+
+# The reward of block 70,700, as the chain holds it: 2.5 to the treasury, 47.5
+# to the miner, and a witness, which its id does not cover.
+REWARD = ("45244d2a420999c9be8119ae11bee7b90dc2ba5014ebb2f27e7f9b76362703e7",
+          "01000000000101" + "00" * 32 + "ffffffff1e032c1401112f56534c6162732d57"
+          "414d2d506f6f6c2f0000041a00000010ffffffff0380b2e60e000000001976a914a101"
+          "cf17c209638136abe19e14dc4e1c9987370f88ac803f1f1b01000000160014a68df3ab"
+          "5fa3a4cab0c8f9fe5e7875c091aaf1f50000000000000000266a24aa21a9ede2f61c3f"
+          "71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf90120" + "00" * 32
+          + "00000000")
+
+
+def reward(n, atoms=250000000, script=OURS):
+    """A transaction that makes one coin: its id, and its bytes."""
+    raw = (b"\x01\0\0\0" + b"\x01" + b"\0" * 32 + b"\xff" * 4 + b"\x04"
+           + n.to_bytes(4, "little") + b"\xff" * 4 + b"\x01"
+           + atoms.to_bytes(8, "little") + b"\x19" + bytes.fromhex(script) + b"\0" * 4)
+    return hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex(), raw.hex()
+
+
+def spending(made, amount, change, fee, total=None, **more):
+    """A plan that spends the first coin of each of these transactions."""
+    return dict({"to": TO, "from": TREASURY, "amount": amount, "change": change,
+                 "fee": fee, "inputs": len(made), "unsignedHex": "00",
+                 "inputTotal": round(amount + change + fee, 8) if total is None else total,
+                 "inputSet": [{"txid": i, "vout": 0} for i, _ in made],
+                 "previous": dict(made), "reason": "a payment"}, **more)
+
+
+def preflight(plan):
+    """All that is asked of a plan before the key, with the node's part played."""
+    kept = T._offline_decode
+    T._offline_decode = lambda args, raw: tx_for(
+        [(plan["to"], plan["amount"]), (TREASURY, plan["change"])], ins=plan["inputSet"])
+    try:
+        return T._sign_preflight(None, plan, "plan.json")
+    finally:
+        T._offline_decode = kept
+
+
+COINS = [reward(n) for n in range(600)]
+HONEST = spending(COINS[:201], 500.0, 2.4940348, 0.0059652)
+
+
+def honest_is_signed():
+    coins, worth = preflight(HONEST)
+    assert worth == 502.5 * WAM, worth
+    assert coins[0] == {"txid": COINS[0][0], "vout": 0, "scriptPubKey": OURS,
+                        "amount": "2.50000000"}, coins[0]
+
+
+def real_reward():
+    assert T._outputs_of(REWARD[1], REWARD[0], "test")[:2] == [
+        (250000000, OURS), (4750000000, "0014a68df3ab5fa3a4cab0c8f9fe5e7875c091aaf1f5")]
+
+
+check("an honest plan is signed, with what the coins are worth", honest_is_signed)
+check("a reward of the live chain is read out of its own bytes", real_reward)
+
+REPORTED = spending(COINS, 500.0, 2.0, 0.004)
+refuses("600 coins under a label that says 502 are refused",
+        lambda: preflight(REPORTED),
+        "998 WAM would have gone to a miner, and the screen said 0.004",
+        says="worth 1500.00000000 WAM, and it says 502.00400000")
+refuses("and when the amounts are changed to add up to the label",
+        lambda: preflight(dict(REPORTED, previous={
+            i: raw.replace((250000000).to_bytes(8, "little").hex(),
+                           (83667333).to_bytes(8, "little").hex()) for i, raw in COINS})),
+        "the amounts beside the coins are as much the attacker's as the label",
+        says="that are not that transaction")
+refuses("a fee nobody would pay is refused, although every number is true",
+        lambda: preflight(spending(COINS, 500.0, 2.0, 998.0)),
+        says="this tool pays 0.01778106 at most")
+refuses("a coin with no transaction beside it is refused",
+        lambda: preflight(dict(HONEST, previous=dict(COINS[1:201]))),
+        says="does not carry the transaction")
+refuses("one whose transaction is another coin's is refused",
+        lambda: preflight(dict(HONEST, previous={
+            i: COINS[0][1] for i, _ in COINS[:201]})),
+        says="that are not that transaction")
+refuses("one whose transaction is cut short is refused",
+        lambda: T._outputs_of(REWARD[1][:-2], REWARD[0], "test"),
+        says="it is cut short")
+refuses("or has something after it",
+        lambda: T._outputs_of(REWARD[1] + "00", REWARD[0], "test"),
+        says="something follows it")
+refuses("or is not a transaction",
+        lambda: T._outputs_of("ff" * 40, REWARD[0], "test"),
+        says="cannot be read")
+refuses("an output that transaction does not have is refused",
+        lambda: preflight(dict(HONEST, inputSet=[
+            {"txid": i, "vout": 1} for i, _ in COINS[:201]])),
+        says="has no such output")
+refuses("a coin that is not the treasury's is refused",
+        lambda: preflight(spending(COINS[:200] + [reward(9, script=ANOTHER)],
+                                   500.0, 2.4940348, 0.0059652)),
+        says="not the treasury's")
+refuses("a plan from before this is refused, and not signed on trust",
+        lambda: preflight({k: v for k, v in HONEST.items() if k != "previous"}),
+        says="older version")
+
+
+def read_back(plan):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "plan.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(plan, f)
+        return T._read_plan(path, "Nothing was signed.")
+
+
+check("a plan comes back from its file as it went in",
+      lambda: read_back(dict(HONEST, reason="Bounty to a — ب, 2 of 9")))
+refuses("a reason that writes over the fee on the screen is refused",
+        lambda: read_back(dict(HONEST, reason="a payment\x1b[A\r  fee   0.004 WAM")),
+        says="command a terminal")
+refuses("a transaction that is two arguments to the node is refused",
+        lambda: read_back(dict(HONEST, unsignedHex="00\n00")),
+        says="command a terminal")
+refuses("a file that is not a plan is refused", lambda: read_back([HONEST]),
+        says="is not a plan")
+
+
+# ---------------------------------------------------------------------------
+print()
 print("%sone payment in parts, and no coin offered twice%s" % (BLD, OFF))
 
 
 class FakeRpc:
-    """A node that answers createrawtransaction and nothing else.
+    """A node that builds a transaction, and hands out the ones coins came from.
 
-    _plan_part needs exactly one RPC call and no chain, so the selection and
-    the fee arithmetic are testable without either."""
+    _plan_part asks for nothing else and needs no chain, so the selection and
+    the fee arithmetic are testable without one."""
 
-    def __init__(self):
-        self.calls = 0
+    def __init__(self, made=None):
+        self.calls, self.made = 0, made or {}
 
     def call(self, method, params=None):
+        if method == "getrawtransaction":
+            return self.made.get(params[0]) or MADE[params[0]]
         assert method == "createrawtransaction", method
         self.calls += 1
         return "00" * 10
 
 
+MADE = dict(reward(n) for n in range(4200))
+
+
 def treasury_pool(n, start_height=1):
     """n of the 2.5 WAM coinbase outputs the treasury is actually made of."""
-    return [{"txid": "%064x" % i, "vout": 0, "amount": 2.5,
-             "height": start_height + i,
-             "scriptPubKey": "76a914" + "00" * 20 + "88ac"}
-            for i in range(n)]
+    return [{"txid": txid, "vout": 0, "amount": 2.5, "height": start_height + i,
+             "blockhash": "%064x" % i, "scriptPubKey": OURS}
+            for i, txid in enumerate(list(MADE)[:n])]
+
+
+def a_plan_is_fit_to_sign():
+    plan = T._plan_part(FakeRpc(), treasury_pool(4200), 1248.75, TO, "r", 100, 1, 1)
+    coins, worth = preflight(plan)
+    assert len(coins) == plan["inputs"] == len(plan["previous"]), len(coins)
+    assert worth == round(plan["inputTotal"] * WAM), worth
+
+
+check("a plan carries all that the signer will ask of it", a_plan_is_fit_to_sign)
+refuses("a node that hands out the wrong transaction stops the plan",
+        lambda: T._plan_part(FakeRpc({next(iter(MADE)): REWARD[1]}),
+                             treasury_pool(4200), 1248.75, TO, "r", 100, 1, 1),
+        says="that are not that transaction")
+
+
+class Refusing(http.server.BaseHTTPRequestHandler):
+    """A node that will not do what it is asked, in the way a node says so."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.dumps({"result": None, "id": "treasury", "error": {
+            "code": -8, "message": "duplicated address"}}).encode()
+        self.send_response(500)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def ask_a_node_that_refuses():
+    node = http.server.HTTPServer(("127.0.0.1", 0), Refusing)
+    threading.Thread(target=node.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as d:
+        conf = os.path.join(d, "wam.conf")
+        with open(conf, "w", encoding="utf-8") as f:
+            f.write("rpcuser=u\nrpcpassword=p\n")
+        try:
+            T.Rpc(conf, port=node.server_port).call("createrawtransaction")
+        finally:
+            node.shutdown()
+            node.server_close()
+
+
+refuses("what the node answers is passed on, and not only that it refused",
+        ask_a_node_that_refuses, says="duplicated address")
 
 
 def outpoints(plan):

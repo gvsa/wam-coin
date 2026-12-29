@@ -26,17 +26,14 @@
 > atomic swap cannot. Do not let the two numbers be "unified" by anybody
 > tidying up.
 >
-> **The link is fixed.** The live entry's `links.github` pointed at
-> `wam-coin-official`, which is locked. It now reads
-> `wam-coin/wamcore`, checked against the raw file on 2026-10-01.
+> **The link in the entry here is the GitLab one**, the home whose name has
+> not changed. The live entry still carries an older address, so `links` is
+> the one field `scripts/check_listing_entry.py` waits for.
 >
-> **One thing is outstanding as of 2026-11-02:** the live `electrums/WAM` holds
-> our two servers only. A third, run by an operator who is not us, has been
-> verified and is in [`electrums-WAM.json`](electrums-WAM.json) awaiting a pull
-> request — see *Electrum servers* below. `scripts/check_listing_entry.py` now
-> reads the live `electrums/WAM` as well as the live `coins` entry, so this is
-> a red row rather than a silence: it stays red until the pull request is
-> merged, which is the expected state and whose action is to open it.
+> **The live `electrums/WAM` and the copy here are one list**, four servers since
+> the request of 26 December 2026 was merged the next morning.
+> `scripts/check_listing_entry.py` reads the live file, so a server added on one
+> side only is a red row.
 
 **`KomodoPlatform/coins` is not a second platform, and nothing should be sent
 there.** It is a copy of `GLEECBTC/coins`, kept only so that older builds of
@@ -156,11 +153,13 @@ Komodo Wallet requires ElectrumX servers with valid SSL for a UTXO coin. Their
 repository has an `electrums/` directory and a UTXO coin without an entry there
 is not usable by the wallet — it has no way to read balances.
 
-**Three now run, and the third is not ours** — which is the one property no
-number of our own machines could ever supply. All were verified from outside
-the machines rather than on them: `scripts/check_electrum.py` speaks the
-protocol, compares the genesis hash *and* the claimed height against the node
-over ssh, and probes every A record behind a name separately. Measured
+**Four are listed, and two of them are not ours** — which is the one property no
+number of our own machines could ever supply. The wallet swaps a coin while two
+of its servers are in good order, whoever runs them, and the two that are not
+ours are two different people's. All were verified from outside the machines
+rather than on them: `scripts/check_electrum.py` speaks the protocol, compares
+the genesis hash *and* the claimed height against the node over ssh, and probes
+every A record behind a name separately. The first three were measured
 2026-11-02:
 
 ```
@@ -172,17 +171,24 @@ wam.zcd.lol                            :50002 SSL   height 33344, ElectrumX 2.0.
                                        :50001 TCP   height 33344
 ```
 
-The third server is named by its hostname and not by the address it
-resolved to. Its operator published the name; the address was our own
-lookup of his machine, it can change under him, and this project does
-not publish another operator's address. It was written out here until
-13 November 2026.
+and the fourth, `wamcoin.vslabs.co.in`, on 2026-12-26: ElectrumX 2.0.1, SSL and
+WSS both at height 70330, which was our own node's height at that moment.
 
-Genesis on all three reads
+A server that is not ours is named by its hostname and not by the address it
+resolves to. Its operator published the name; the address is our own lookup of
+somebody else's machine, it can change under them, and this project does not
+publish another operator's address. One was written out here until 13 November
+2026.
+
+Genesis on all four reads
 `d8d3debea987b62a0934c3980d62bffbb6e16aa797d19891d4fcc9b9fb11d7e9`, identical
 to the assert in `src/wam/chainparams.cpp:483`. That field is the only one that
 proves a working server indexes *this* chain — every other call answers just as
 cheerfully on the wrong network.
+
+**`wamcoin.vslabs.co.in` is run by Jeeves, who is not us either**, and is in the
+list because they offered it. The same machine runs a node that newcomers to
+the network can enter by.
 
 `electrum` is at Contabo, `electrum2` in the US. Until 2026-11-02 this file
 said `electrum2` was at Hetzner in Singapore, and it had moved: Singapore is
@@ -193,7 +199,7 @@ assumed.
 **`wam.zcd.lol` is run by `cup`, who is not us**, in Seoul on Vultr: a third
 operator, a third provider, a third continent. He built it with this
 repository's own `integration/electrumx/install.sh --network mainnet`, runs
-`wamd` v0.1.13 from the signed release with SHA256SUMS checked, holds a
+`wamd` from the signed release with SHA256SUMS checked, holds a
 Let's Encrypt certificate to 2027-01-31 with `wam-reload-electrumx` installed
 as the renewal hook, and publishes a status board at <https://wam.zcd.lol/>
 carrying tip, certificate expiry and per-server lag every two minutes. Until

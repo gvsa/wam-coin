@@ -41,10 +41,13 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["strip_comments", "strip_literals", "class_body"]
+__all__ = ["strip_comments", "strip_literals", "class_body", "squeeze"]
+
+_STRING = r'"(?:\\.|[^"\\\n])*"'
+_TOKEN = re.compile(_STRING + r"|\d[\w'.]*|\w+|[^\w\s]")
 
 
-def strip_comments(text: str, keep: str | None = None) -> str:
+def strip_comments(text: str) -> str:
     """Blank // and /* */ comments, keeping line numbers intact.
 
     Replaced with spaces and newlines rather than removed, so a line number
@@ -52,19 +55,14 @@ def strip_comments(text: str, keep: str | None = None) -> str:
     that reports "FAIL at line 412" and means line 388 sends somebody to the
     wrong place at the worst possible moment.
 
-    `keep` is a regex for block comments that are DATA rather than prose.
-    consensus_floor.py has one: /*nNonce=...*/ records the value it sits
-    beside, and blanking it would lose the thing being checked.
+    Read from the left, as a compiler does: a // inside a string is not a
+    comment, and a /* inside a // one does not open another that would hide
+    the code below it.
     """
     def blank(m: re.Match) -> str:
-        if keep and re.search(keep, m.group(0)):
-            return m.group(0)
-        # Keep the newlines; blank everything else.
-        return re.sub(r"[^\n]", " ", m.group(0))
+        return m.group(0) if m.group(0)[0] == '"' else re.sub(r"[^\n]", " ", m.group(0))
 
-    text = re.sub(r"/\*.*?\*/", blank, text, flags=re.S)
-    text = re.sub(r"//[^\n]*", blank, text)
-    return text
+    return re.sub(_STRING + r"|//[^\n]*|/\*.*?\*/", blank, text, flags=re.S)
 
 
 def strip_literals(text: str) -> str:
@@ -75,8 +73,10 @@ def strip_literals(text: str) -> str:
     in the wrong place, and the whole point of reading the body is to know
     which network a line belongs to.
 
-    Escapes are honoured, so "a \\" b" is one literal and not two.
+    Escapes are honoured, so "a \\" b" is one literal and not two. The ' in
+    2'000'000 separates digits and opens nothing.
     """
+    text = re.sub(r"\b\d\w*(?:'\w+)+", lambda m: m.group(0).replace("'", "_"), text)
     out = []
     i = 0
     n = len(text)
@@ -134,3 +134,16 @@ def class_body(text: str, header_end: int) -> str:
             if depth == 0:
                 return text[open_at + 1:i]
     return text[open_at + 1:]
+
+
+def squeeze(text: str) -> str:
+    """One statement, written the one way: the same whatever its spaces, its
+    line breaks and the ' between its digits. A string stays as it is."""
+    out = ""
+    for tok in _TOKEN.findall(text):
+        if tok[0].isdigit():
+            tok = tok.replace("'", "")
+        if re.search(r"\w$", out) and re.match(r"\w", tok):
+            out += " "
+        out += tok
+    return out

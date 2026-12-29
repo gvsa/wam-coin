@@ -80,6 +80,10 @@ EXEMPT = {
         "only text it ever passes through sed is the tail of a test log it "
         "just produced itself, which is not a tracked document and has no "
         "author to have marked it",
+    "scripts/check_release_was_attacked.py":
+        "it reads three fields at the start of a line in the laboratory's own "
+        "RESULT.md, which is their only place, and compares the bytes of files "
+        "between two commits. It looks for no phrase in any document",
     "scripts/release_watch.py":
         "it greps the stdout of check_release_signed.sh for the lines worth "
         "quoting back to an operator, and a subprocess's output is not a "
@@ -115,9 +119,23 @@ EXEMPT = {
         "it checks file modes through git ls-files -s, not the contents",
     "scripts/test/test_exec_bits.sh":
         "executable bits, not text",
+    "scripts/check_builder_name.py":
+        "it reads the archives of a release, and what is in them was written by "
+        "a compiler and by tar; a program has no author to have marked it",
     "scripts/test/test_line_endings.sh":
         "line endings, not text -- and a quotation mark would be a line to "
         "check like any other",
+    "scripts/test/test_consensus_floor.py":
+        "it finds the assignments in two source files so that it can change "
+        "them one at a time in a copy; it reports nothing about what they say",
+    "scripts/test/test_electrumx_certificate.sh":
+        "it looks for a command in shell scripts, and a comment is already not "
+        "one; a script that quotes that command in earnest is a script that "
+        "runs it",
+    "scripts/test/test_installed_helpers.sh":
+        "a program that is only spoken of as installed costs one name more on "
+        "a list, and a host without it is left alone. One that is missed is a "
+        "repair that reaches nobody",
     "scripts/test/test_clang.sh":
         "it matches the compiler's own diagnostics, not any tracked document. "
         "There is no prose here for a quotation to protect -- clang wrote the "

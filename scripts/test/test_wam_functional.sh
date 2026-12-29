@@ -37,7 +37,7 @@
 #
 #      exit 0  every test ran and passed
 #      exit 1  one of them failed
-#      exit 2  there is no built node, so nothing was checked
+#      exit 2  there is no built node, or one of them could not run here
 # ===========================================================================
 
 set -uo pipefail
@@ -87,6 +87,7 @@ fi
 
 failed=0
 missing=0
+skipped=0
 for t in "${OWNED[@]}"; do
     printf '  %-38s ' "$t"
     if [ ! -f "$FUNC/$t" ]; then
@@ -98,8 +99,14 @@ for t in "${OWNED[@]}"; do
         continue
     fi
     log="$(mktemp)"
-    if ( cd "$FUNC" && timeout 1800 python3 "./$t" ) >"$log" 2>&1; then
+    rc=0
+    ( cd "$FUNC" && timeout 1800 python3 "./$t" ) >"$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
         printf '%sPASS%s\n' "$GRN" "$OFF"
+    elif [ "$rc" -eq 77 ]; then      # the framework's word for "not here"
+        printf '%s!!%s    could not run on this machine\n' "$YLW" "$OFF"
+        sed -n 's/^.*Test Skipped: /          /p' "$log"
+        skipped=$((skipped + 1))
     else
         printf '%sFAIL%s\n' "$RED" "$OFF"
         tail -n 12 "$log" | sed 's/^/          /'
@@ -109,6 +116,11 @@ for t in "${OWNED[@]}"; do
 done
 
 printf '\n'
+if [ "$failed" -eq 0 ] && [ "$skipped" -gt 0 ]; then
+    printf '%s%s  %d of %d could not run here, which is not a pass%s\n\n' \
+           "$YLW" "$BLD" "$skipped" "${#OWNED[@]}" "$OFF"
+    exit 2
+fi
 if [ "$failed" -eq 0 ]; then
     printf '%s%s  all %d functional test(s) passed against %s%s\n\n' \
            "$GRN" "$BLD" "${#OWNED[@]}" "$TREE" "$OFF"
