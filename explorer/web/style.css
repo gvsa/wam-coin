@@ -112,7 +112,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 22px; display: grid; gap: 18p
 
 /* ------------------------------------------------------------------ tiles */
 
-.tiles { display: grid; gap: 13px; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
+.tiles { display: grid; gap: 13px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
 .tile {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 14px 16px;
