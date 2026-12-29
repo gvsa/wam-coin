@@ -19,6 +19,11 @@
     <div class="disclaimer-box">
         <strong>Disclaimer:</strong> All downloads are derived from the <a href="https://wamcoin.org/CHANNELS.txt" target="_blank">official WAM Coin channels.txt</a>.
     </div>
+    <div class="disclaimer-box" style="margin-top: 0.75rem;">
+        <strong>Connection Endpoints:</strong><br>
+        • <strong>Encrypted TLS (Recommended):</strong> <code>stratum+ssl://wampool.vslabs.co.in:3336</code><br>
+        • <strong>Plaintext TCP (Legacy / Fallback):</strong> <code>stratum+tcp://wampool.vslabs.co.in:3333</code>
+    </div>
 
     <!-- Platform Selection Tabs -->
     <div class="tabs" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-muted, #27272a); padding-bottom: 0.5rem;">
@@ -56,7 +61,7 @@ Download wam-miner: <a href="https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.
         <div class="command-group">
             <h3 id="label-cmd3">Step 3 — Start mining with 2 cores <br> <span style="font-size: 0.85rem; font-weight: normal; color: var(--text-muted, #71717a);">(you can change the core-count value passed to parameter -t at the end of the command)</span></h3>
             <div class="code-container">
-                <pre><code id="code-cmd3">.\wam-miner-v0.1.18\wam-miner.exe -o stratum+tcp://wampool.vslabs.co.in:3333 -u YOUR_WAM_ADDRESS -t 2</code></pre>
+                <pre><code id="code-cmd3">.\wam-miner-v0.1.18\wam-miner.exe -o stratum+ssl://wampool.vslabs.co.in:3336 -u YOUR_WAM_ADDRESS -t 2</code></pre>
                 <button class="copy-btn" onclick="copyToClipboard('code-cmd3', this)">Copy</button>
             </div>
         </div>
@@ -71,21 +76,21 @@ Download wam-miner: <a href="https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.
             + '\nDownload wam-miner: <a href="https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-arm64-apple-darwin.tar.gz" target="target">macOS wam-miner</a>',
             cmd1: "./wam-coin-v0.1.18/bin/wamd -daemon",
             cmd2: "./wam-coin-v0.1.18/bin/wam-cli createwallet \"A-NAME-FOR-YOUR-WAM-WALLET\"",
-            cmd3: "./wam-miner-v0.1.18/wam-miner -o stratum+tcp://wampool.vslabs.co.in:3333 -u YOUR_WAM_ADDRESS -t 2"
+            cmd3: "./wam-miner-v0.1.18/wam-miner -o stratum+ssl://wampool.vslabs.co.in:3336 -u YOUR_WAM_ADDRESS -t 2"
         },
         linux: {
             cmd0: 'Download wamd + wam-cli: <a href="https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz" target="_blank" class="pool-link">Linux wam-coin</a>' 
             + '\nDownload wam-miner: <a href="https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz" target="target">Linux wam-miner</a>',
             cmd1: "./wam-coin-v0.1.18/bin/wamd -daemon",
             cmd2: "./wam-coin-v0.1.18/bin/wam-cli createwallet \"A-NAME-FOR-YOUR-WAM-WALLET\"",
-            cmd3: "./wam-miner-v0.1.18/wam-miner -o stratum+tcp://wampool.vslabs.co.in:3333 -u YOUR_WAM_ADDRESS -t 2"
+            cmd3: "./wam-miner-v0.1.18/wam-miner -o stratum+ssl://wampool.vslabs.co.in:3336 -u YOUR_WAM_ADDRESS -t 2"
         },
         windows: {
             cmd0: 'Download wamd + wam-cli: <a href="https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-w64-mingw32.zip" target="_blank" class="pool-link">Windows wam-coin</a>' 
             + '\nDownload wam-miner: <a href="https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-w64-mingw32.zip" target="_blank" class="pool-link">Windows wam-miner</a>',
             cmd1: ".\\wam-coin-v0.1.18\\bin\\wamd.exe -daemon",
             cmd2: ".\\wam-coin-v0.1.18\\bin\\wam-cli.exe createwallet \"A-NAME-FOR-YOUR-WAM-WALLET\"",
-            cmd3: ".\\wam-miner-v0.1.18\\wam-miner.exe -o stratum+tcp://wampool.vslabs.co.in:3333 -u YOUR_WAM_ADDRESS -t 2"
+            cmd3: ".\\wam-miner-v0.1.18\\wam-miner.exe -o stratum+ssl://wampool.vslabs.co.in:3336 -u YOUR_WAM_ADDRESS -t 2"
         },
     };
 
