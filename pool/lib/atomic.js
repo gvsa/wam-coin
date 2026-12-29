@@ -392,13 +392,15 @@ const CREDIT_MATURED_NAME = 'wamCreditMatured';
  * KEYS[3]  pplns         the recent-share window
  * KEYS[4]  hashrate      the sliding hash-rate set
  * KEYS[5]  blocks:winners  the blocks whose own share has been credited
+ * KEYS[6]  pow:credited  the proofs counted lately, whatever round they were in
  * ARGV[1]  the proof-of-work hash
  * ARGV[2]  the worker
  * ARGV[3]  the difficulty
  * ARGV[4]  the window entry
  * ARGV[5]  how many entries the window keeps
- * ARGV[6]  now, in milliseconds
+ * ARGV[6]  now, in seconds
  * ARGV[7]  the hash of the block this share found, or '' for any other share
+ * ARGV[8]  for how many seconds a counted proof is remembered
  *
  * Returns 1 if this call credited it, 0 if the proof was already counted.
  *
@@ -437,6 +439,21 @@ const CREDIT_MATURED_NAME = 'wamCreditMatured';
  * after the round that held its share was closed by another one, and the
  * pool then has to know whether that share was ever credited. See
  * recordWinningShare in shareProcessor.js.
+ *
+ * AND EVERY PROOF IS REMEMBERED LONGER THAN ITS ROUND.
+ *
+ * Recording a block empties round:pow and keeps the window its shares were
+ * counted in. If that block leaves the chain and the tip is the old one
+ * again, the pool hands out the same work a second time and the old header
+ * is valid for it. With the proof forgotten, one unit of work held two
+ * entries in the window, at the other miners' expense.
+ *
+ * pow:credited knows nothing of rounds. It forgets by the clock, and
+ * PROOF_MEMORY_SECONDS in constants.js is longer than any header can be
+ * handed in. round:pow stays as it was: it holds a proof for the whole of a
+ * round, however long that lasts.
+ *
+ * Reported by Sayuri Jo on 8 December 2026.
  */
 const CREDIT_SHARE = `
 if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('TYPE', KEYS[1])['ok'] ~= 'set' then
@@ -454,9 +471,15 @@ end
 if redis.call('EXISTS', KEYS[5]) == 1 and redis.call('TYPE', KEYS[5])['ok'] ~= 'set' then
   return redis.error_reply('blocks:winners is not a set')
 end
+if redis.call('EXISTS', KEYS[6]) == 1 and redis.call('TYPE', KEYS[6])['ok'] ~= 'zset' then
+  return redis.error_reply('pow:credited is not a sorted set')
+end
 
 if tonumber(ARGV[3]) == nil then
   return redis.error_reply('share difficulty is not a number')
+end
+if tonumber(ARGV[6]) == nil or tonumber(ARGV[8]) == nil then
+  return redis.error_reply('the time of a share, or of its memory, is not a number')
 end
 
 local held = redis.call('HGET', KEYS[2], ARGV[2])
@@ -467,9 +490,14 @@ end
 if ARGV[7] ~= '' and redis.call('SISMEMBER', KEYS[5], ARGV[7]) == 1 then
   return 0
 end
+if redis.call('ZSCORE', KEYS[6], ARGV[1]) then
+  return 0
+end
 if redis.call('SADD', KEYS[1], ARGV[1]) ~= 1 then
   return 0
 end
+redis.call('ZADD', KEYS[6], ARGV[6], ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', tonumber(ARGV[6]) - tonumber(ARGV[8]))
 if ARGV[7] ~= '' then
   redis.call('SADD', KEYS[5], ARGV[7])
 end
@@ -721,7 +749,7 @@ const SCRIPTS = [
     { name: REWRITE_IF_PENDING_NAME, numberOfKeys: 1, lua: REWRITE_IF_PENDING },
     { name: RECORD_BLOCK_NAME, numberOfKeys: 4, lua: RECORD_BLOCK },
     { name: CREDIT_MATURED_NAME, numberOfKeys: 6, lua: CREDIT_MATURED },
-    { name: CREDIT_SHARE_NAME, numberOfKeys: 5, lua: CREDIT_SHARE },
+    { name: CREDIT_SHARE_NAME, numberOfKeys: 6, lua: CREDIT_SHARE },
     { name: CLAIM_PAYMENT_NAME, numberOfKeys: 2, lua: CLAIM_PAYMENT },
     { name: COMMIT_PAYMENT_NAME, numberOfKeys: 6, lua: COMMIT_PAYMENT }
 ];

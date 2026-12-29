@@ -590,7 +590,7 @@ async function renderNetwork() {
     // With the machine count, not without it. "also on this network:
     // /WAM:0.1.5/" reads as a stranger running an old build, and every
     // /WAM:0.1.5/ handshake in the seven days to 1 September 2026 came from
-    // one machine -- the founder's own laptop, started on an old binary.
+    // one machine, started on an old binary.
     // Saying "on 1 machine" does not name anybody and stops the sentence
     // implying a crowd.
     const away = h.versions.filter((v) => !v.connectedNow)

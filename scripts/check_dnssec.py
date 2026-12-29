@@ -150,7 +150,13 @@ def main():
     if not seeds:
         warn("no seed names could be read from chainparams.cpp")
     else:
-        answered = 0
+        # A seed may be carried by another operator: an alias to the host name
+        # they gave us, in a zone we do not sign. That is deliberate -- it is
+        # the door that stays open when every machine of ours is down -- and
+        # it is safe only while others are not like it. A newcomer asks all
+        # the names, so whoever forges one answer adds one bad address; with
+        # no name left that is ours and signed, he decides them all.
+        answered = ours = 0
         for name in seeds:
             d = query(RESOLVERS[0][1], SEED_PREFIX + name, "A")
             if d is None:
@@ -161,13 +167,23 @@ def main():
                 bad(f"{SEED_PREFIX}{name} returns no address -- a new node "
                     f"cannot find the network through it")
                 continue
-            if not d.get("AD"):
+            answered += 1
+            alias = [a["data"].rstrip(".").lower() for a in d["Answer"]
+                     if a.get("type") == 5]
+            if alias and not f".{alias[-1]}".endswith(f".{DOMAIN}"):
+                ok(f"{SEED_PREFIX}{name} is carried by another operator, "
+                   f"{alias[-1]}, whose zone we do not sign")
+            elif d.get("AD"):
+                ours += 1
+            else:
                 warn(f"{SEED_PREFIX}{name} answers but the answer is not "
                      f"authenticated")
-            answered += 1
         if answered:
             ok(f"{answered} of {len(seeds)} seed(s) answer the query Core makes "
                f"({SEED_PREFIX})")
+        if answered and not ours:
+            bad("no seed name is left that is both ours and signed: whoever "
+                "can forge an answer decides who every newcomer meets")
 
     print()
     if _fails:

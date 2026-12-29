@@ -113,9 +113,10 @@ step "WAM Coin installer -- network: $NETWORK"
 # It refuses rather than warns because a warning scrolls past in a build log
 # nobody reads, and because the correct action is one command away.
 # ===========================================================================
-if [ "${ALLOW_OUTDATED:-0}" != "1" ]; then
-    bash "$REPO_ROOT/scripts/check_checkout_current.sh"
-    case "$?" in
+refuse_outdated() {
+    local rc=0
+    bash "$REPO_ROOT/scripts/check_checkout_current.sh" || rc=$?
+    case "$rc" in
         0) : ;;
         2) die "this checkout builds a node the network will reject. Run the
        command above, then start again. If you know exactly why you want an
@@ -126,8 +127,17 @@ if [ "${ALLOW_OUTDATED:-0}" != "1" ]; then
        between meeting WAM as it is and meeting a fault we already fixed.
        To build it anyway, pass --allow-outdated." ;;
     esac
-else
+}
+
+# The question needs Python, and a fresh server has none until step 1 installs
+# it. There it is asked after that step, still before anything is built.
+ASK_LATER=0
+if [ "${ALLOW_OUTDATED:-0}" = "1" ]; then
     warn "--allow-outdated: not checking whether this checkout is current"
+elif [ "$SKIP_DEPS" != "1" ] && ! command -v python3 >/dev/null; then
+    ASK_LATER=1
+else
+    refuse_outdated
 fi
 
 # ===========================================================================
@@ -196,6 +206,10 @@ else
 fi
 
 command -v python3 >/dev/null || die "python3 is required"
+
+if [ "$ASK_LATER" = "1" ]; then
+    refuse_outdated
+fi
 
 # ===========================================================================
 step "2/6  Verifying the monetary policy before building anything"

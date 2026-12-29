@@ -19,7 +19,8 @@
 #      OUT               default miner/wam-miner
 #      LDFLAGS           default empty
 #      LDLIBS            default -lpthread
-#      RUN_SELF_TEST     default 1; set 0 when cross-compiling
+#      RUN_SELF_TEST     default 1; 0 builds and runs nothing, for a
+#                        cross-compile; `only` tests what is already at OUT
 #
 #  CROSS-COMPILING
 #
@@ -29,11 +30,11 @@
 #  link so the result is one file somebody can double-click, and it cannot run
 #  its own self-test on the Linux machine that built it.
 #
-#  Skipping that self-test is only acceptable because it is not skipped: the
-#  platform-build workflow runs --self-test on a real Windows runner, and the
-#  SHA-256, byte-order, target and RandomX vectors all have to pass there
-#  before the binary is packaged. A cross-built miner whose RandomX disagreed
-#  would hash all day and find nothing.
+#  Skipping that self-test is only acceptable because it is not skipped:
+#  `wam-miner.exe --self-test` is run on Windows before a release is signed,
+#  and the SHA-256, byte-order, target and RandomX vectors all have to pass
+#  there. A cross-built miner whose RandomX disagreed would hash all day and
+#  find nothing.
 # ===========================================================================
 
 set -euo pipefail
@@ -224,13 +225,19 @@ if [ -n "${OPENSSL_PREFIX:-}" ]; then
 fi
 
 if [ "$want_tls" != "0" ]; then
-    tls_probe="$(mktemp -t wamtlsXXXXXX.cpp 2>/dev/null || echo /tmp/wamtls.cpp)"
+    # A directory of our own, and a file in it whose name ends in .cpp. This
+    # was `mktemp -t wamtlsXXXXXX.cpp`, and on a Mac -t takes a PREFIX: the
+    # name ended in random letters, clang took the file for a library, and
+    # every form of the link failed however good the OpenSSL beside it was.
+    tls_dir="$(mktemp -d "${TMPDIR:-/tmp}/wamtls.XXXXXX")" \
+        || fail "could not make a temporary directory under ${TMPDIR:-/tmp}"
+    tls_probe="$tls_dir/probe.cpp"
+    tls_bin="$tls_dir/probe.bin"
     {
         echo '#include <openssl/ssl.h>'
         echo '#include <openssl/x509v3.h>'
         echo 'int main(){ SSL_CTX_new(TLS_client_method()); return 0; }'
     } > "$tls_probe"
-    tls_bin="${tls_probe%.cpp}.bin"
 
     if [ "$want_static" = "1" ]; then
         # THE ARCHIVES WE NAMED COME FIRST.
@@ -302,7 +309,7 @@ EOF
             ok "TLS               yes, linking libssl"
         fi
     elif [ "$want_static" = "1" ] && [ "$ossl_present" = "1" ]; then
-        rm -f "$tls_probe" "$tls_bin"
+        rm -rf "$tls_dir"
         fail "OpenSSL is on this machine but would not link STATICALLY, and
      WAM_MINER_TLS_STATIC=1 was asked for. A published binary must carry it:
      install the static archives -- libssl-dev on Debian and Ubuntu ships
@@ -311,7 +318,7 @@ EOF
      to -lssl is not an option here; that is the defect the v0.1.15
      packaging gate caught."
     elif [ "$want_tls" = "1" ]; then
-        rm -f "$tls_probe" "$tls_bin"
+        rm -rf "$tls_dir"
         fail "WAM_MINER_TLS=1 was asked for and libssl could not be linked.
      Install the development package -- libssl-dev, openssl-devel, or
      'brew install openssl@3' -- or unset WAM_MINER_TLS."
@@ -320,24 +327,26 @@ EOF
         warn "                  rather than downgraded. Install libssl-dev to"
         warn "                  build with it."
     fi
-    rm -f "$tls_probe" "$tls_bin"
+    rm -rf "$tls_dir"
 else
     warn "TLS               disabled by WAM_MINER_TLS=0"
 fi
 
 echo
 
-# shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS $LDFLAGS $TLS_FLAGS $OSSL_CFLAGS \
-    -I"$RANDOMX_INCLUDE" \
-    -I"$HERE/src" \
-    "$HERE/src/main.cpp" \
-    $RES_OBJ \
-    "$RANDOMX_LIB" \
-    $LDLIBS $TLS_LIBS \
-    -o "$OUT"
+if [ "$RUN_SELF_TEST" != "only" ]; then
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 $CXXFLAGS $LDFLAGS $TLS_FLAGS $OSSL_CFLAGS \
+        -I"$RANDOMX_INCLUDE" \
+        -I"$HERE/src" \
+        "$HERE/src/main.cpp" \
+        $RES_OBJ \
+        "$RANDOMX_LIB" \
+        $LDLIBS $TLS_LIBS \
+        -o "$OUT"
+fi
 
-[ -f "$OUT" ] || fail "compilation produced no output"
+[ -f "$OUT" ] || fail "there is no miner at $OUT"
 
 # An `if`, not `[ -n "$RES_OBJ" ] && rm ...`. This script runs under `set -e`,
 # where a trailing && list that evaluates false is a failed command and exits
@@ -346,10 +355,10 @@ echo
 if [ -n "$RES_OBJ" ]; then
     rm -f "$RES_OBJ"
 fi
-ok "built             $OUT  ($(( $(stat -c%s "$OUT") / 1024 )) KB)"
+ok "built             $OUT  ($(( $(wc -c < "$OUT") / 1024 )) KB)"
 
 echo
-if [ "$RUN_SELF_TEST" = "1" ]; then
+if [ "$RUN_SELF_TEST" != "0" ]; then
     # The unit tests first, because they fail with a line number and the
     # self-test fails with a symptom.
     #
@@ -370,13 +379,18 @@ if [ "$RUN_SELF_TEST" = "1" ]; then
     # scripts/solo_gate.sh, which starts a regtest node for it, daily and
     # before a release. Compiling it here anyway keeps the one thing this loop
     # can still prove about it: that it builds.
+    # Every one of them is run, and the failures are named together at the
+    # end. Stopping at the first hid the rest, on the machines where the
+    # next run is a day away.
+    failed=""
     for t in "$HERE"/test/*_test.cpp; do
         [ -f "$t" ] || continue
         name=$(basename "$t" .cpp)
         bin="${TMPDIR:-/tmp}/wam-$name.$$"
         if [ "$name" = "solo_jobs_test" ]; then
             echo "  $name... (compiled here; run by scripts/solo_gate.sh, which has a node)"
-            "$CXX" -std=c++17 -O1 -I"$HERE/src" "$t" -o "$bin"         || fail "$name did not compile"
+            "$CXX" -std=c++17 -O1 -I"$HERE/src" "$t" -o "$bin" \
+                || { warn "$name did not compile"; failed="$failed $name"; }
             rm -f "$bin"
             continue
         fi
@@ -388,7 +402,11 @@ if [ "$RUN_SELF_TEST" = "1" ]; then
         t_ld=""
         if [ "$name" = "tls_test" ]; then t_cxx="$TLS_FLAGS $OSSL_CFLAGS"; t_ld="$TLS_LIBS"; fi
         # shellcheck disable=SC2086
-        "$CXX" -std=c++17 -O1 -I"$HERE/src" $t_cxx "$t" $t_ld -o "$bin"             || fail "$name did not compile"
+        if ! "$CXX" -std=c++17 -O1 -I"$HERE/src" $t_cxx "$t" $t_ld -o "$bin"; then
+            warn "$name did not compile"
+            failed="$failed $name"
+            continue
+        fi
         # AND 2 IS NOT A FAILURE. It is this project's code for "could not
         # check", and a build without libssl is exactly that for tls_test.
         # Treating it as a failure would mean no machine without libssl-dev
@@ -412,12 +430,14 @@ if [ "$RUN_SELF_TEST" = "1" ]; then
         if [ "$rc" -eq 2 ]; then
             warn "$name could not check everything on this machine (exit 2)"
         elif [ "$rc" -ne 0 ]; then
-            fail "$name failed; do not use this build"
+            warn "$name failed (exit $rc)"
+            failed="$failed $name"
         fi
     done
 
     echo "  self-test..."
-    "$OUT" --self-test --no-colour || fail "the self-test failed; do not use this build"
+    "$OUT" --self-test --no-colour || failed="$failed self-test"
+    [ -z "$failed" ] || fail "do not use this build. What failed:$failed"
 else
     # Said out loud, because "the build passed" and "the binary is correct" are
     # different claims and this is the one place they come apart.

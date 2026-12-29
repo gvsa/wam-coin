@@ -81,9 +81,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-# 9787 rather than the obvious 8787: that one is already taken on the
-# founder's laptop by another of his applications, and a dashboard that
-# silently shows somebody else's page is worse than one that will not start.
+# 9787 rather than the obvious 8787, which other applications take, and a
+# dashboard that silently shows somebody else's page is worse than one that
+# will not start.
 PORT = int(os.environ.get("WAM_OPS_PORT", "9787"))
 STATE = os.path.join(HERE, "state.json")
 
@@ -490,20 +490,19 @@ def portable(argv):
     is the bash a person gets when they run these checks by hand.
 
     The two are different machines. WSL is a separate Linux with its own
-    filesystem and its own HOME -- /home/grgo, not /c/Users/gargo -- and
-    therefore its own ~/.ssh. On 18 September that cost two panel entries:
+    filesystem and its own HOME, and therefore its own ~/.ssh. On 18
+    September that cost two panel entries:
 
         nodes agree                    unknown   13.140.33.187 could not be read
         deployed code is origin/main   unknown   13.140.33.187 could not be read
 
     while the same two checks run by hand from the operator's shell said
     "all 3 nodes agree" and "every deployed checkout is origin/main". The
-    reason was one line out of ssh -v: WSL holds
-    wam.coin.official@proton.me, the laptop shell holds gargo@r4x0uf-TUF,
-    Germany and Singapore authorise both, and US-east -- added on 16
-    September -- authorises only the second. So the panel had been reporting
-    a healthy host as unreadable, permanently, for a reason no amount of
-    looking at the host would ever reveal.
+    reason was one line out of ssh -v: WSL and the Windows shell hold two
+    different keys, Germany and Singapore authorise both, and US-east --
+    added on 16 September -- authorises only the second. So the panel had been
+    reporting a healthy host as unreadable, permanently, for a reason no
+    amount of looking at the host would ever reveal.
 
     A panel that disagrees with a hand-run of the same script is worse than
     no panel: it teaches the reader that yellow means nothing. So the shell

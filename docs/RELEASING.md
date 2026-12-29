@@ -1,14 +1,36 @@
 # Cutting a release
 
-A release is attacked, built and tried on machines this project owns, signed
-by the founder, uploaded to our own host, and tagged last. The order matters
-and the reason for each step is below it.
+A release is built and attacked on machines this project owns, signed by the
+founder, put on our own host, and tagged last. All three systems are built
+here. The Mac files cannot be started here, so before they are signed they run
+on a Mac that somebody lends us.
+
+Two things hold from the first step to the last:
+
+* **Nobody is told about a file before it is there.** The documents of a
+  release name files a reader can fetch only after step 4b, so its commits stay
+  off `main` until then.
+* **What has left is not taken back.** A tag is pushed once and never moved. If
+  something is wrong after it, the next release corrects it.
+
+| step | |
+|---|---|
+| 0 | the laboratory attacks it |
+| 1, 1b | the documents and the example configuration name it |
+| 2 | what will be said is written, and the founder reads it |
+| 3 | Linux and Windows are built and tried here |
+| 3b | macOS is built here, and tried on a Mac |
+| 4 | the founder signs nine files |
+| 4b | our host serves them, and they are fetched back and run |
+| 4c | `main`, the site, the laboratory, and the tag last |
+| 4d | our own nodes run it |
+| 5 | the announcement, and one more sweep |
 
 ## 0. Attack it first
 
 [wam-lab](https://gitlab.com/WAMCoin/wam-lab) keeps one experiment for every
 release, from v0.1.18 on. Copy the last one, write its question from what
-`git log <last tag>..main` says was fixed, commit the question, and only then
+`git log <last tag>..HEAD` says was fixed, commit the question, and only then
 run it: every attack against the last published version and against this one,
 with a real node on a private regtest chain, a real Redis, the real pool and
 miner and the files people download. What still succeeds is repaired and
@@ -28,441 +50,318 @@ python3 scripts/check_release_was_attacked.py v0.1.18
 
 The push guard asks the same when the tag is pushed, for any home. If anything
 people run has changed since, other than the version number, the answer is no
-and the release is attacked again. That takes five minutes.
+and the release is attacked again. That takes about seven minutes, so it is done twice:
+when the fixes are in, and with the files of step 3.
 
 A unit test cannot stand in for it, because it is written by the hand that
 wrote the fix. The first release attacked this way had four repairs of its own
 that were wrong, and no test we had said so.
 
+The laboratory's commits stay here until step 4c. Until then they are a
+working kit against the version everybody runs.
+
+The node is Bitcoin Core underneath, so its published list is read again too,
+and a release may not lack a fix that is on it:
+
+```
+python3 scripts/check_upstream_cves.py --release --online
+```
+
 ## 1. Move every documented version
 
 ```
-python3 scripts/set_version.py 0.1.7 --dry-run
-python3 scripts/set_version.py 0.1.7
+python3 scripts/set_version.py 0.1.18 --dry-run
+python3 scripts/set_version.py 0.1.18
 git add -A && git commit
 ```
 
-It finds the documents rather than keeping a list of them: any tracked
-markdown carrying a download instruction. The list it used to keep was three
-names long, and on 5 September it could not see `docs/MINE.md` — eight
-download commands — nor `deploy/systemd/laptop/README.md`, which had been
-telling readers to fetch v0.1.4 for two releases after those files were
-withdrawn.
+It finds the documents rather than keeping a list of them, and rebuilds every
+page of the site whose source moved. A line that names an old version on
+purpose is kept by the marks `scripts/lib/quoted.py` describes.
 
-It rebuilds every site page whose source moved. `check_docs_version.py` will
-fail until the release exists; that is the correct order, because the
-documents name the tag and the tag is built from the documents.
+`patch_upstream.py` carries the same number, and it is what the built programs
+report. Packaging and the tag check both refuse when the programs, the
+documents and the tag do not agree.
 
-## 1b. If the node gained or lost an option, regenerate the example config
+## 1b. The example configuration
 
 ```
-bash scripts/gen_wam_conf.sh <bin/ of the unpacked Linux release archive>
-git add share/examples/wam.conf && git commit
+python3 scripts/check_example_conf.py --bin <folder holding wamd>
+bash scripts/gen_wam_conf.sh <folder holding wamd>
 ```
 
-`share/examples/wam.conf` is generated from `wamd -help` and lists **every**
-option the node accepts. Nothing runs `gen_wam_conf.sh` for you — not
-`release.yml`, not the sweep — so this is the one step in the whole runbook
-that exists only here.
+`share/examples/wam.conf` lists every option the node accepts, out of the
+node's own help, and nothing makes it again by itself. If the check says an
+option is missing, generate it, commit it and build again: an option the file
+does not name reads to an operator as a thing the node cannot do.
 
-**Skip it and the failure is quiet in exactly the wrong way.** The operator
-who asked for this file reads it to find the setting he needs; an option the
-binary gained and the file never mentions reads to him as a thing the node
-cannot do. `check_example_conf.py` catches the mismatch afterwards, and
-afterwards is after the release.
+## 2. Write what will be said, and have it read
 
-It applies whenever a build turns a capability on or off. v0.1.13 is the
-first time it bit: enabling ZMQ adds `-zmqpubhashblock`, `-zmqpubrawblock`,
-`-zmqpubrawtx`, `-zmqpubsequence` and their `*hwm` variants, which are the
-entire reason that release exists — and the committed config named none of
-them.
+Everything in this step is shown to the founder before anything is published.
 
-The check needs a `wamd` to ask, so it cannot run on a machine with no Linux
-build. On this project's Windows laptop it exits 2, "nothing was checked",
-which is not a pass. Run it where the binary is:
-
-```
-python3 scripts/check_example_conf.py --bin <dir holding wamd>
-```
-
-## 2. Tag, and say if it is mandatory
-
-```
-git tag -a v0.1.10 -F posts/v0.1.10/TAG_MESSAGE.txt
-git push origin main && git push origin v0.1.10
-```
-
-The annotated tag message becomes the release notes.
-
-**Write it in `posts/<version>/TAG_MESSAGE.txt` and read what the bot would
-send before tagging.** `bots/announce.js` posts the first whole paragraphs
-that fit in twelve lines to Telegram and Discord the moment the release is
-published, with nobody reviewing it in between — so the first two paragraphs
-have to stand alone to a reader who sees nothing else. Render it rather than
-imagining it:
+**The note** is `posts/<version>/TAG_MESSAGE.txt`. It becomes the message of
+the tag, which is the page GitLab shows, so it is written for its readers from
+the first line. The bot sends the paragraphs above the first rule of dashes to
+Telegram and Discord, up to twelve lines, with nobody in between: those have to
+stand alone, and name everything that is new. Read what it would send, and ask
+whether it covers what is shipped:
 
 ```
 node -e "
 const A = require('./bots/announce.js');
 const { releaseBody } = require('./bots/lib/release_body.js');
 const { toDiscord } = require('./bots/lib/markup.js');
-const txt = require('fs').readFileSync('posts/v0.1.10/TAG_MESSAGE.txt','utf8');
-console.log(toDiscord(A.releaseMessage({ tag:'v0.1.10', name:'WAM Coin v0.1.10',
-  url:'https://wamcoin.org/downloads/',
+const txt = require('fs').readFileSync('posts/v0.1.18/TAG_MESSAGE.txt','utf8');
+console.log(toDiscord(A.releaseMessage({ tag:'v0.1.18', name:'WAM Coin v0.1.18',
+  url:'https://gitlab.com/WAMCoin/wam-coin/-/tags/v0.1.18',
   body: releaseBody(txt), prerelease:true })));
 "
+python3 scripts/test/test_announcement_covers_release.py posts/v0.1.18/TAG_MESSAGE.txt
 ```
 
-This command used to build the body itself, with `txt.split('-'.repeat(78))[1]`
-— the slice *between* the first two rules of dashes, which is neither what the
-workflow publishes nor what the bot receives. It was one of five places that
-each had their own opinion of what a release note is, and the render that was
-meant to catch a wrong announcement was itself rendering a body nothing sends.
-`bots/lib/release_body.js` is the only definition now; this calls it, so does
-`release.yml`, and so do both checks.
+**If a value two nodes must agree on has changed, the note has a line that
+begins `MANDATORY:`.** The bot then posts the release as an update that is
+required, and `install.sh` tells every older clone. `check_tag.py` compares the
+values with those of the tag before, and refuses a tag that has the line without
+a change, or a change without the line.
 
-Until v0.1.10 the bot cut the notes at line twelve wherever that fell, and
-every release this project published was announced mid-sentence — twice
-mid-word. It now stops at a paragraph and says when it left some behind, but
-the first paragraphs are still the whole message most people will read.
-
-**Then check that those paragraphs name everything new, which is a different
-question from whether they read well:**
+**`RELEASE.txt`**, which every archive carries, comes out of one script. Print
+it for each platform, and for the wallet, and read it:
 
 ```
-python3 scripts/test/test_announcement_covers_release.py posts/v0.1.12/TAG_MESSAGE.txt
+bash scripts/release_note.sh --platform linux --version v0.1.18 --with-gui
+bash scripts/release_note.sh --platform linux --version v0.1.18 --part wallet
 ```
 
-v0.1.11 shipped the first graphical wallet this project ever built. The tag
-message described it, with its three file names — below the twelve lines the
-bot sends. So the channels were told about a mining fix and nothing else, and
-a community member filled the silence by building a wallet of his own and
-posting a download link in the chat, which had to be stopped and publicly
-disowned.
+It says what was tried on that system before the files were signed, and what it
+says is what step 3 does. If one of them is not done, the sentence goes.
 
-The render above was run before that tag, and read for shape: whole
-paragraphs, no sentence cut in half. It was not read for coverage. That is why
-the coverage question is a command and not a sentence in this document.
+**The posts** for X, Bluesky and Bitcointalk are files beside the note. A new
+channel, or a name that is lost, means a new revision of `CHANNELS.txt`, signed
+in step 4 with the release.
 
-**If the release changes a consensus rule, the tag message must contain a
-line beginning `MANDATORY:`.** The workflow copies it to the top of the
-notes, where the announcer finds it and posts the release as UPDATE REQUIRED
-rather than as news. v0.1.5 moved the mainnet treasury address; a node left
-on v0.1.4 rejects every valid block on launch day and forks itself off at
-height 1, silently, still running and still mining, alone.
+## 3. Build Linux and Windows, here
 
-Nothing checks whether you should have written that line. It is the one
-judgement in this document.
+From a clean clone, one for each system. After this, nothing that a build reads
+or an archive holds is committed any more. What may still change is `posts/` and
+a signed `CHANNELS.txt`, and the laboratory's result in its own repository.
 
-## 3. The workflow builds — and publishes a DRAFT
+The clone goes in `/opt/wam-release`, and not in a home folder: a compiler
+writes the folder it works in into the program, and a login name would go out
+with it. `check_builder_name.py` reads every archive for one, when it is packed
+and once more before the release is signed. Create the folder once, as root, and
+give it to the account that builds.
 
-`.github/workflows/release.yml` runs on a clean ubuntu-22.04 runner, applies
-`patch_upstream.py`, builds node, RandomX and miner, packages, verifies the
-tarball's own checksums, and creates the release **as a draft**.
-
-**The runner cannot sign anything.** The signing key is offline, on a USB
-stick. `package_release.sh` signs only when that key is on the machine, and
-on a GitHub runner it never is.
-
-Before this was a draft, every release went public unsigned and stayed that
-way until somebody noticed. For that whole window, anyone following our own
-instructions saw:
+Linux, on Ubuntu 22.04, whose C library is the oldest the release supports:
 
 ```
-FAIL  SHA256SUMS.asc is not here -- that file IS the proof.
-      A release without it cannot be checked. Do not run the binaries.
+git clone <this repository> /opt/wam-release/v0.1.18 && cd /opt/wam-release/v0.1.18
+bash scripts/fetch-upstream.sh
+WAM_WITH_GUI=1 bash scripts/build_linux.sh
+bash scripts/package_release.sh --version v0.1.18      # out/release/
 ```
 
-Which is correct, and is the exact thing we spent 5 September making sure a
-stranger would never see about a good release. How long that window lasted
-for v0.1.6 is unknown, because nothing measured it.
-
-A draft is not downloadable and does not appear on the releases page.
-
-## 3b. The Windows and macOS archives, which the tag does not build
-
-From v0.1.8 a release carries Windows as well as Linux, and `release.yml`
-builds neither Windows nor macOS. They come from `platform-build`, which is
-run by hand:
-
-* Actions → **platform-build** → **Run workflow**, with `Version` set to the
-  same version as the tag
-
-**Both jobs gate on `--check`, and deliberately not on `--solo`.** Each runs
-`wam-miner --check` against a node built on that platform: the coinbase, the
-BIP34 height, the treasury output, the witness commitment, the merkle root
-and the transactions — everything in a block except the proof of work. If
-that fails on Windows or macOS, the artifact does not exist and there is
-nothing to attach, which is the point: before v0.1.10 both options were
-proved on one Linux laptop and shipped to the other two platforms untested.
-
-**This paragraph said `--solo` until 2026-10-29, and it had been wrong since
-2026-09-24.** The jobs did mine two regtest blocks, and on 24 September the
-account was suspended within the hour — the repository, every release
-download, `raw.githubusercontent.com` and `wamcoin.org` all returned 404 to
-the public, on a release day. The chain was worthless and the intent was a
-correctness proof; neither is visible to an abuse detector, and GitHub's
-terms forbid mining on their runners whatever the chain. The workflow was
-fixed that day and this page was not, so for five weeks the runbook promised
-a gate that no longer existed.
-
-**Hashing and submission are proved by `scripts/test/test_platform_solo.sh`,
-on hardware this project owns.** That is where `--solo` lives now, and it is
-not optional — it is the half `--check` cannot reach.
-* when it is green, download **both** artifacts from the bottom of the run
-  page — `wam-windows-x86_64` and `wam-macos-arm64`. Each holds finished
-  archives, not loose binaries
-* unzip them into the same directory as the Linux files
-
-**Tick `Also build the graphical wallet` if this release carries one**, or
-push to a branch named `platform/gui-…` which means the same thing. Without
-it the run produces a node and a miner and no `wam-qt-…` archive at all, and
-the omission is silent: the release simply ships without a wallet on the two
-platforms that have no other way to get one.
-
-**Then add them to the list before signing, and compute the lines rather than
-typing them:**
+Windows, on Ubuntu 24.04, which has the cross-compiler:
 
 ```
-cd ~/Downloads/wam-v0.1.11
-sha256sum wam-*-v0.1.11-x86_64-w64-mingw32.zip \
-          wam-*-v0.1.11-arm64-apple-darwin.tar.gz >> SHA256SUMS
+git clone <this repository> /opt/wam-release/v0.1.18 && cd /opt/wam-release/v0.1.18
+bash scripts/fetch-upstream.sh
+WAM_WITH_GUI=1 bash scripts/build_windows.sh           # out/windows/
 ```
 
-The glob is deliberate and replaced two typed file names. Those two were
-written when a platform shipped a node and a miner; from v0.1.11 it also
-ships `wam-qt-…`, and a list of names typed out by hand goes stale every
-time the set grows — which is the same failure this whole section exists to
-prevent, one level up. `wam-*` takes whatever the platform build actually
-produced.
+The libraries take the longest. `build/wam-core/depends/built` and
+`depends/sources` of the last build can be copied into the new clone: every one
+is named by the hash of its recipe, and one that does not match is built again.
+A library remembers the folder it was compiled in, and its hash does not, so
+`built` is copied only from a build that was made in `/opt/wam-release`.
 
-Check what it appended before going further:
-
-```
-tail -6 SHA256SUMS
-```
-
-Six lines: a node, a miner and a wallet for each of Windows and macOS. If a
-wallet line is missing, the platform build ran without the GUI switch and
-the wallet has to be built before the release is signed, not after.
-
-This is the step that would be easiest to skip and the one whose absence does
-the most damage. `SHA256SUMS.asc` is a signature over `SHA256SUMS` and nothing
-else, so a Windows archive that is not named in that file has **no signed
-proof at all** — a Windows user running `verify_release.sh` would be told
-`OK` about two Linux tarballs he did not download, while the `.zip` he did
-download is covered by nothing. A release nobody can verify is the one thing
-this project has said repeatedly it will not publish, and it would be
-published to the platform most people are on.
-
-Nothing here trusts the hashes in `package_platform.sh`'s output either. They
-are printed for reading; the line above recomputes them from the files on
-disk, and `sign_release.sh` then verifies every line in the list against
-every file before it will sign. A typo cannot survive that, and a swapped
-file cannot either.
-
-## 4. Sign it, then publish it
-
-On the machine with the USB stick. **Git Bash, not PowerShell** — PowerShell
-has no `gpg` on PATH; the one that works is
-`C:\Program Files\Git\usr\bin\gpg.exe`, which is what Git Bash runs.
-
-From the draft release page, download `SHA256SUMS` and **every package** into
-one empty directory — the Linux archives, plus the Windows and macOS ones
-from §3b. From v0.1.11 that is a node, a miner and a wallet for each of the
-three platforms: nine files, and `sign_release.sh` refuses to sign until
-every one of them is present and hashes to the line written beside it. Then,
-after the `sha256sum … >> SHA256SUMS` line in §3b has been run:
+Windows is packed too before it is tried, on a machine that has `zip`:
 
 ```
-bash scripts/sign_release.sh ~/Downloads/wam-v0.1.7
+bash scripts/package_platform.sh --platform windows --version v0.1.18 --from out/windows
 ```
 
-It refuses to sign until every file named in `SHA256SUMS` is present and
-hashes to the value written beside it, checks that the version in the names
-is the version this checkout builds, imports the key into a keyring created
-on the USB and destroyed on exit, and verifies its own signature in a
-throwaway keyring against the published fingerprint before it says it is
-done.
+**Try what comes out of the archives.** Packing rewrites the header of a
+program, so the files that are tried are the ones a person unpacks, and not the
+ones the compiler left. On Linux:
 
-Upload the `SHA256SUMS.asc` it writes, and take the release out of draft, from
-the release page in a browser: **Edit release** → drag the file into the
-attachments → **Publish release**.
+| | |
+|---|---|
+| it starts where nothing is installed | `bash scripts/test/test_bare_root.sh out/release` |
+| the node accepts the miner's block | `bash scripts/test/test_platform_check.sh <folder of programs>` |
+| the wallet opens | `bash scripts/test/test_wallet_opens.sh <wam-qt>` |
+| hardening, libraries, TLS | `check_binary_hardening.sh`, `check_shared_deps.sh`, `check_miner_tls.sh`, all in `scripts/` |
+| three nodes are a network | `bash scripts/test/isolated_network.sh --tree <the unpacked archive>` |
+| a stranger installs and runs it | `bash scripts/test/stranger.sh v0.1.18 --from out/release` |
 
-### Why not `gh`
-
-This document used to say:
-
-```
-gh release download v0.1.7 -p SHA256SUMS
-gpg --detach-sign --armor SHA256SUMS
-gh release upload v0.1.7 SHA256SUMS.asc
-gh release edit v0.1.7 --draft=false
-```
-
-`gh` is not installed on the machine that holds the key, so the procedure
-stopped at its first line — discovered while cutting v0.1.7, with the draft
-already built and waiting.
-
-The second line is the worse one. `SHA256SUMS` is not the release; it is a
-list of promises about the release, arriving over the network from a service
-this project does not own. Signing it unread converts *GitHub handed me this
-list* into *the founder personally vouches for these bytes*, which is the
-exact sentence every reader of `verify_release.sh` is trusting. The key's
-whole value is that it says something the network cannot say.
-
-Installing `gh` would have fixed the first line and left the second one
-standing.
-
-Then check it as a stranger would — clean directory, empty keyring, nothing
-but what the announcement says to fetch:
+The consensus tests and the miner's vectors run inside `build_linux.sh`, which
+stops if one fails. Windows programs do not run where they are built, so all of
+it is done on Windows, in Git Bash. The consensus tests are a program of their
+own, in `out/windows-tests`, which is not packed:
 
 ```
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
-# the checker and the key come from the repository, not from the host they check
-curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
-curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
-bash verify_release.sh .
+./test_bitcoin.exe --run_test='wam_*'
+bash scripts/check_binary_hardening.sh <the three .zip files>
+bash scripts/check_miner_tls.sh <folder of programs>/wam-miner.exe
+bash scripts/test/test_platform_check.sh <folder of programs>
+bash scripts/test/test_wallet_opens.sh <wam-qt.exe>
 ```
 
-It must print `ok` twice and exit 0. If it does not, the release is public and
-broken: **Edit release → Save as draft** puts it back out of reach while you
-find out why.
-
-## 4b. Upload to our own hosts BEFORE publishing
-
-The release page is not where readers are sent. Every page this project
-publishes sends them to `wamcoin.org/downloads/<version>/`, which is
-`/var/www/wam-downloads/<version>/` on the two machines that serve the site.
+**Both nodes read the same chain.** Each is given a stored copy of the test
+chain and checks every block of it from genesis, with its network off. The last
+two lines, the tip and the hash of every coin there is, have to be the same on
+both:
 
 ```
-for h in 169.58.159.165 13.140.33.187; do
-    ssh "root@$h" "mkdir -p /var/www/wam-downloads/<version>"
-    scp SHA256SUMS SHA256SUMS.asc wam-*.tar.gz wam-*.zip         "root@$h:/var/www/wam-downloads/<version>/"
-done
-bash scripts/check_release_ready.sh <version>
+bash scripts/test/test_platform_consensus.sh <folder of programs> --from <blocks>
 ```
 
-That check fetches every file named in the published SHA256SUMS over the
-network, as a stranger fetches it, and verifies the signature against the
-fingerprint in SECURITY.md. It exits 1 if anything a reader is sent to is
-missing and 2 if it could not look.
+`<blocks>` is a copy of `testnet3/blocks` of a node on the test network: the
+`blk*.dat` files, and `xor.dat`.
 
-On 16 October 2026 v0.1.12 was published before this step and the directory
-answered 404 for four minutes. Eight things had been verified first -- the
-checksums, the signature, the fingerprint, the tag object, the rendered
-announcement, the clean tree, the three mirrors, the bot's own code -- and
-not the URL a stranger follows. `release_watch` held the announcement and
-alarmed, which is why nothing incomplete reached the channels. The guard is
-the net; this step is so the net is never needed.
+`test_platform_solo.sh` goes one step further and mines two blocks on a private
+chain. It belongs on hardware this project owns and nowhere else: a host's
+machine is never given work to hash, on any chain.
 
-### Before any of this: the candidate runs as its own network
+The laboratory then attacks the commit once more, with the files that will be
+published. A release leaves when `bash scripts/sweep.sh` has nothing left to say about it
+except that it is not published yet.
 
-```
-bash scripts/test/isolated_network.sh
-```
+## 3b. macOS, built here and tried on a Mac
 
-This is the step that comes before a tag exists, and it is the reason the
-live network is never the place something is tried. It takes a build nobody
-has released, stands up three nodes of it on the loopback, and makes that
-network do what the real one does: mine, propagate a block to everybody,
-rotate the RandomX key and follow it, split and reorganise back onto one
-chain, answer RPC while it is working, and fit in the memory of a machine
-somebody would actually rent. Every one of those is measured and printed.
-
-Nothing it does can reach anybody. Regtest, 127.0.0.1, its own datadirs and
-ports, torn down at the end, and every peer any node is told about is one of
-the others in the run.
-
-**A build that fails here does not get a tag.** That is the whole shape: an
-experiment costs a directory in /tmp, not an upgrade on three seeds and
-whoever else is running one. The deepest changes this project can make --
-anything touching validation, the locks, or consensus-adjacent code -- are
-done on a branch and proved here first, and reach main when this passes and
-not before.
-
-### And then install it as a stranger, before anyone is told
+The Mac files are made the way Bitcoin Core makes its own: with clang and lld,
+against Apple's SDK. `contrib/macdeploy/README.md`, in the tree
+`fetch-upstream.sh` brings, says which SDK and what its hash has to be. On
+Ubuntu 24.04, with `clang`, `llvm` and `lld` 18, in a clone of its own like the
+other two. `SDK_PATH` is the folder the SDK was unpacked in:
 
 ```
-bash scripts/test/stranger.sh <version>
+bash scripts/fetch-upstream.sh
+SDK_PATH=<folder> WAM_WITH_GUI=1 bash scripts/build_macos.sh      # out/macos-arm64/
+bash scripts/package_platform.sh --platform macos-arm64 --version v0.1.18 \
+    --from out/macos-arm64
 ```
 
-`check_release_ready.sh` proves the files are there and signed.
-`stranger.sh` proves they **run**, and it is the one step in this runbook
-that uses nothing from the working tree: the binaries come out of the
-published archives, the verification is the `verify_release.sh` the website
-serves, and the chain is made from an empty directory. It then starts the
-node, runs the miner's `--check` against it, brings the pool and the
-explorer up against that node, counts refusals from both rate limiters, and
-renders the announcement through the bot's own code.
+`check_macos_files.py` reads every program when it is built and again when it
+is packed: the chip it is for, the oldest macOS it asks for, the signature an
+Apple chip will not run it without, and that it wants no library a stranger's
+Mac does not have.
 
-It hashes nothing. `--check` builds one block from the template and asks the
-node whether it is valid; proof of work is proved by `test_platform_solo.sh`
-on hardware this project owns, for the reason in `scripts/test/stranger.sh`.
-
-**Run it here, between uploading and publishing.** The files are reachable
-at `wamcoin.org/downloads/<version>/` from the step above and nothing has
-been announced, so a failure costs a re-upload instead of a correction in
-six channels. Before anything is uploaded at all it takes `--from <dir>`
-against the staged archives, which is how a candidate is tested; that run
-prints `skip` for the website's own copies of the verifier and the key,
-because it had to take them from the checkout, and a skip is a gap in the
-evidence rather than a pass.
-
-Why this exists, in one line: v0.1.15 passed the release gate, the sweep,
-four test suites and a three-agent review, and two readers then sent
-twenty-eight defects in it. Every report they sent carried a number and
-every check of ours carried an argument. They ran it; we read it.
-
-## 4c. Our own machines run it, immediately after publishing
+Nothing made this way has been started yet. The tests are built too, in
+`out/macos-arm64-tests`, and somebody with an Apple chip runs them, on the
+archives and not on the programs that went into them:
 
 ```
-bash scripts/upgrade_seeds.sh v0.1.15
+bash scripts/test/try_on_a_mac.sh <folder of the archives> <folder of tests>
 ```
 
-**Publishing moves files. It does not upgrade a node, not even ours.** On
-2026-11-22, minutes after v0.1.15 reached the website, the releases page, the
-three mirrors and both channels, the explorer's version panel read:
+It asks what the table above asks of the other two, leaves nothing on that Mac,
+connects to nobody, and writes `wam-mac-report.txt`. The report has to end with
+ALL PASSED, and the three sums above that line have to be the ones that are
+signed: a trial says nothing about any other file. The release waits for it. It
+does not go out without macOS.
+
+## 4. Sign it
+
+All nine archives go into one folder: a node, a miner and a wallet for each of
+the three systems. The lines of `SHA256SUMS` are computed from the files on this
+disk, not copied out of a log:
 
 ```
-/WAM:0.1.14/ x39  /WAM:0.1.13/ x21  /WAM:0.1.12/ x15
-/WAM:0.1.11/ x17  /WAM:0.1.8/ x3    /WAM:0.1.10/ x1
+cd <folder> && sha256sum wam-*.tar.gz wam-*.zip > SHA256SUMS
+python3 scripts/lib/components.py v0.1.18 <folder>/SHA256SUMS     # what is missing
 ```
 
-No 0.1.15 anywhere, because nothing on the network was running it — all three
-of our own seeds reported `/WAM:0.1.14/`. The panel counts nodes, not
-releases, and it was right. The first machines to run a WAM release had been
-other people's every time, and the panel a stranger reads to decide whether a
-release is real showed the authors had not installed it.
+The founder signs, on the machine with the USB stick. **Git Bash, not
+PowerShell**, which has no `gpg` on its path:
 
-**It does not copy binaries from here.** Each host downloads the published
-archive from `wamcoin.org` and `install_release.sh` verifies the signature
-against this repository's key before moving anything. So our own upgrade
-exercises the exact path a stranger uses, on every release, and a download
-that cannot be verified stops ours the way it stops theirs.
+```
+bash scripts/sign_release.sh <folder>
+bash scripts/sign_channels.sh          # when CHANNELS.txt has a new revision
+```
 
-One host at a time, each asked what version it is running and whether it is
-answering before the next is touched. A host that does not come back stops
-the run with the others untouched. `--dry-run` says what it would do.
+`sign_release.sh` refuses until every file of the list is there and hashes to
+its line, every name carries the version this checkout builds, no platform is
+missing, and no file names the person who built it. It makes its keyring on the
+USB stick, destroys it on the way out, and verifies its own signature against
+the published fingerprint before it says it is done.
+
+`SHA256SUMS` is not the release. It is a list of promises about the release,
+and signing one that came over the network turns somebody else's list into our
+word. That is why the files are on the disk and the hashes are made again.
+
+## 4b. Put it on our host, and fetch it back
+
+Every page this project publishes sends readers to
+`wamcoin.org/downloads/<version>/`, which is `/var/www/wam-downloads/<version>/`
+on the machine that serves the site.
+
+```
+ssh root@<host> mkdir -p /var/www/wam-downloads/v0.1.18
+scp SHA256SUMS SHA256SUMS.asc wam-*.tar.gz wam-*.zip \
+    root@<host>:/var/www/wam-downloads/v0.1.18/
+bash scripts/check_release_ready.sh v0.1.18
+bash scripts/test/stranger.sh v0.1.18
+```
+
+`check_release_ready.sh` fetches every file as a stranger fetches it and
+verifies the signature against the fingerprint in SECURITY.md. `stranger.sh`
+then installs and runs them: the binaries come out of the published archives,
+the verification is the one we tell readers to use, and the chain is made from
+an empty directory.
+
+Nobody has been told yet, so a failure here costs another upload and not a
+correction in six places.
+
+## 4c. `main`, the site, the laboratory, and the tag last
+
+The files exist, so the documents may name them. `main` goes to every home and
+the site is deployed in the same minute, because a page and the repository it
+quotes must not disagree for long:
+
+```
+WAM_SHIP=1 git push origin main
+bash scripts/deploy.sh <host>
+git push gitea main
+git push github main
+```
+
+Then the laboratory's repository, because the note links to it. Then the tag:
+
+```
+git tag -a v0.1.18 -F posts/v0.1.18/TAG_MESSAGE.txt
+python3 scripts/check_tag.py v0.1.18
+git push origin v0.1.18 && git push gitea v0.1.18 && git push github v0.1.18
+python3 scripts/check_mirrors.py
+```
+
+`check_tag.py` reads the tag against the file the founder read. The push guard
+runs it too, together with the question of step 0, for every home. A tag that is
+refused is corrected here. One that has left stays as it is.
+
+## 4d. Our own machines run it
+
+```
+bash scripts/upgrade_seeds.sh v0.1.18 --hosts "<the addresses that are up>"
+```
+
+Publishing moves files. It does not upgrade a node, not even ours, and the
+explorer's version panel counts nodes. Each host downloads the published
+archive and `install_release.sh` verifies it before moving anything, so our own
+upgrade takes the path a stranger takes. One host at a time: one that does not
+come back stops the run with the others untouched.
 
 ## 5. Afterwards
 
+The bot announces the release to Telegram and Discord when it sees the signed
+files. If it is not running, the command of step 2 prints its text and a person
+posts it. The founder publishes the other posts.
+
 ```
-bash scripts/sweep.sh --nodes "169.58.159.165 5.223.52.200"
+bash scripts/sweep.sh --nodes "<the addresses that are up>"
 ```
 
-`published download is this network` and `the published release is signed`
-both read the release page directly. They are the check that step 4 actually
-happened, and they are why the sweep is worth running after a release rather
-than before.
-
----
-
-## Why the version is set before the tag, not after
-
-`patch_upstream.py` carries `WAM_CLIENT_VERSION`, which is what the built
-binary reports. The workflow refuses to publish if that string and the tag
-disagree — so the documents, the source and the tag either all say v0.1.7 or
-nothing ships. Setting the version afterwards would mean a binary that
-reports one number sitting on a page that names another.
+`published download is this network` and `the published release is signed` read
+what the public is served, and they are why the sweep is worth running after a
+release as well as before it. The listings that name a version are brought up to
+date one venue at a time, by hand.

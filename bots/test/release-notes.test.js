@@ -105,6 +105,11 @@ test('an empty body does not throw', () => {
     assert.strictEqual(A.headParagraphs('', 12), '');
 });
 
+test('the announcement ends at a rule of dashes, and does not print it', () => {
+    const out = A.headParagraphs(`One.\n\nTwo.\n\n${'-'.repeat(78)}\n\nThree.`, 12);
+    assert.strictEqual(out, 'One.\n\nTwo.\n\nFull notes at the link below.');
+});
+
 console.log('\n=== a live chain is never announced as testnet software ===');
 
 const rel = (extra) => A.releaseMessage(Object.assign({

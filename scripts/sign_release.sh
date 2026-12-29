@@ -12,36 +12,31 @@
 #
 #  WHY IT EXISTS
 #
-#  The GitHub runner builds the release and cannot sign it: the secret key is
-#  on a USB stick and is never on a machine that faces the internet. So there
-#  is a gap between "built" and "signed" that a person has to close by hand,
-#  and RELEASING.md used to close it with four commands typed from memory:
-#
-#      gh release download v0.1.7 -p SHA256SUMS
-#      gpg --detach-sign --armor SHA256SUMS
-#      ...
-#
-#  Two things are wrong with that. The small one is that `gh` is not installed
-#  on the machine that holds the key, so the first command fails and the
-#  procedure stops at its first line. The large one is the second command:
-#  it signs whatever file is sitting there.
+#  The machines that build a release cannot sign it: the secret key is on a USB
+#  stick and is never on one of them. So a person closes the gap by hand, and
+#  `gpg --detach-sign SHA256SUMS` typed from memory signs whatever file is
+#  sitting there.
 #
 #  WHAT A SIGNATURE OVER AN UNCHECKED FILE MEANS
 #
-#  SHA256SUMS is not the release. It is a list of promises about the release,
-#  and it arrives over the network from a service this project does not own.
-#  Signing it without looking at the files it describes converts "GitHub gave
-#  me this list" into "the founder personally vouches for these bytes" -- and
-#  that is exactly the sentence every reader of verify_release.sh is trusting.
-#  The key's whole value is that it says something the network cannot say.
+#  SHA256SUMS is not the release. It is a list of promises about the release.
+#  Signing it without looking at the files it describes turns "somebody gave me
+#  this list" into "the founder personally vouches for these bytes" -- and that
+#  is exactly the sentence every reader of verify_release.sh is trusting. The
+#  key's whole value is that it says something the network cannot say.
+#
+#  AND A LIST CAN BE TRUE AND SHORT
+#
+#  A release is Linux, Windows and macOS together. So the list is held to what
+#  scripts/lib/components.py says is shipped, and one that lacks a platform is
+#  not signed. WAM_SIGN_WITHOUT=macos (or linux, or windows) is the way past
+#  that, for the day it is meant.
 #
 #  So this refuses to sign until every file named in SHA256SUMS is present in
 #  the directory and hashes to the value written beside it. Not
 #  --ignore-missing, which is right for a reader who wanted one package and
 #  wrong for the person whose signature will cover all of them: you cannot
-#  vouch for a file you never downloaded.
-#
-#  The packages are about 11 MB together. Download both.
+#  vouch for a file you have not got.
 #
 #  WHERE THE KEY GOES, AND WHERE IT DOES NOT
 #
@@ -85,7 +80,7 @@ command -v gpg       >/dev/null 2>&1 || { bad "gpg is not on PATH -- run this in
 
 [ -f SHA256SUMS ] || {
     bad "SHA256SUMS is not in $DIR"
-    say "Download it, and both packages, from the release page."
+    say "Give the directory that holds the nine archives and their list."
     echo; exit 2; }
 
 # ---- 1. is the list itself intact? ---------------------------------------
@@ -151,7 +146,7 @@ fi
 # written. `sha256sum -c` accepts both, and so must this. A leading `\` means
 # coreutils escaped a name containing a newline or a backslash, which no
 # release artifact has any business doing.
-count=0
+count=0; files=()
 while read -r _hash name; do
     [ -n "${name:-}" ] || continue
     name="${name#\*}"
@@ -162,15 +157,11 @@ while read -r _hash name; do
     if [ ! -f "$name" ]; then
         bad "SHA256SUMS lists a file that is not here: $name"
         say ""
-        say "Every file in the list has to be downloaded before it can be"
-        say "signed. Your signature will say these bytes are ours; you cannot"
-        say "say that about a file you have not got."
-        say ""
-        say "The Linux packages are on the release page. The Windows archives"
-        say "are NOT -- they come from the platform-build workflow and have to"
-        say "be added to SHA256SUMS by hand; docs/RELEASING.md section 3b."
+        say "Your signature will say these bytes are ours, and you cannot say"
+        say "that about a file you have not got."
         echo; exit 1
     fi
+    files+=("$name")
     count=$((count + 1))
 done < SHA256SUMS
 
@@ -187,8 +178,7 @@ if [ "${failed:-0}" -gt 0 ] || [ "${passed:-0}" -ne "$count" ]; then
     bad "the files do not match the list"
     printf '%s\n' "$res" | sed 's/^/       /'
     say ""
-    say "Do not sign this. Either the download is damaged, or what is on the"
-    say "release page is not what the runner built."
+    say "Do not sign this. The list was made from other bytes than these."
     echo; exit 1
 fi
 ok "$passed file(s) present and matching the list, byte for byte"
@@ -225,6 +215,51 @@ elif [ -n "$want" ] && [ "$got" != "$want" ]; then
 else
     ok "v$got, which is what this checkout builds"
 fi
+
+# ---- 3b. is the release whole? -------------------------------------------
+if [ -n "$got" ]; then
+    . "$ROOT/scripts/lib/python.sh" || { echo; exit 2; }
+    case "${WAM_SIGN_WITHOUT:-}" in
+        "")      without='^$' ;;
+        linux)   without='linux-gnu' ;;
+        windows) without='mingw32' ;;
+        macos)   without='apple-darwin' ;;
+        *) bad "WAM_SIGN_WITHOUT is linux, windows or macos, not $WAM_SIGN_WITHOUT"; echo; exit 2 ;;
+    esac
+    absent="$("$PY" "$ROOT/scripts/lib/components.py" "v$got" SHA256SUMS)"
+    case $? in
+        0) absent="" ;;
+        1) absent="$(printf '%s\n' "$absent" | tr -d '\r' | grep -vE -- "$without" || true)" ;;
+        *) bad "what this release should hold could not be read"; echo; exit 2 ;;
+    esac
+    if [ -n "$absent" ]; then
+        bad "this release is not whole. The list does not have:"
+        printf '%s\n' "$absent" | sed 's/^/         /'
+        say ""
+        say "Linux, Windows and macOS go out together. Build what is missing and"
+        say "add it to SHA256SUMS. To sign without one of them, on purpose:"
+        say "    WAM_SIGN_WITHOUT=macos bash scripts/sign_release.sh $DIR"
+        echo; exit 1
+    fi
+    if [ -n "${WAM_SIGN_WITHOUT:-}" ]; then
+        say "${YLW}signing without $WAM_SIGN_WITHOUT, because WAM_SIGN_WITHOUT says so${OFF}"
+    else
+        ok "the node, the miner and the wallet, for Linux, Windows and macOS"
+    fi
+fi
+
+# ---- 3c. does it name whoever built it? ----------------------------------
+. "$ROOT/scripts/lib/python.sh" || { echo; exit 2; }
+names="$("$PY" "$ROOT/scripts/check_builder_name.py" "${files[@]}" 2>&1)"
+case $? in
+    0) ok "no file names the person who built it" ;;
+    1) bad "a file in this release names the person who built it"
+       printf '%s\n' "$names" | grep -v '^  ok ' | sed 's/^/     /'
+       echo; exit 1 ;;
+    *) bad "these files could not be read"
+       printf '%s\n' "$names" | grep -v '^  ok ' | sed 's/^/     /'
+       echo; exit 2 ;;
+esac
 
 # ---- 4. the key, on the USB, in a keyring that dies with this script -----
 [ -f "$KEY" ] || {
@@ -305,11 +340,7 @@ say "  $DIR/SHA256SUMS.asc"
 say ""
 say "The USB keyring has been destroyed; the key never touched this disk."
 say ""
-say "Next, on the release page:"
-say "  1. upload SHA256SUMS.asc as an asset"
-say "  2. take the release out of draft"
-say "  3. check it as a stranger would, in a clean directory:"
-say "         bash scripts/verify_release.sh <that directory>"
-say ""
-say "Until step 2, nobody can download it -- which is the point of the draft."
+say "Next: upload the directory to the download server, then ask what a"
+say "stranger can download:"
+say "    bash scripts/check_release_ready.sh v$got"
 echo

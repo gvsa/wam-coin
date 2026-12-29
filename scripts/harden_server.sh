@@ -389,7 +389,7 @@ echo "=================================================================="
 #   fatal: expected flush after ref listing
 #   fatal: the remote end hung up unexpectedly
 #
-# The founder's laptop has a newer git and never failed once, which is exactly
+# The machine we push from has a newer git and never failed once, which is exactly
 # why this went unnoticed: every push succeeded, and the servers quietly
 # stayed behind. The ops panel showed "deployed code is origin/main" going red
 # a few minutes after every green, over and over, and it was telling the

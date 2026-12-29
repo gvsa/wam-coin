@@ -21,7 +21,7 @@
 #  nine download commands in it and the list could not see it. The auditor was
 #  not changed. So afterwards:
 #
-#      written but not audited : deploy/systemd/laptop/README.md, docs/MINE.md
+#      written but not audited : docs/MINE.md, and a README under deploy/
 #      audited but not written : site/index.html
 #
 #  -- and site/index.html contains no download instruction at all, while the
@@ -74,7 +74,7 @@ CONTEXTS = [
     # own, which is why it would have survived a quick read.
     (r"releases/download/v", r"/"),
     (r"/downloads/v", r"/"),
-    (r"wam-(?:coin|miner)-v", r""),      # the tarball, and the directory they cd into
+    (r"wam-(?:coin|miner|qt)-v", r""),   # the tarball, and the directory they cd into
     (r"\[v", r"\]\("),                   # "the release is [v0.1.5](...)"
 ]
 
@@ -120,9 +120,9 @@ PAGE_GLOBS = ["site/*.html", "site/*/*.html"]
 # Prose that quotes an old version ON PURPOSE, and must survive every release.
 #
 # The contexts above are narrow but they cannot read intent. On 5 September
-# set_version.py rewrote this line in deploy/systemd/laptop/README.md:
+# set_version.py rewrote this line in a README under deploy/systemd:
 #
-#     ExecStart=/home/grgo/wam-v0.1.4/wam-coin-v0.1.4/bin/wamd
+#     ExecStart=/home/you/wam-v0.1.4/wam-coin-v0.1.4/bin/wamd
 #
 # into `.../wam-v0.1.4/wam-coin-v0.1.7/bin/wamd` -- a path that has never
 # existed and never can. The paragraph above it says "The first version of
@@ -138,7 +138,7 @@ PAGE_GLOBS = ["site/*.html", "site/*/*.html"]
 # quotation, so the author says which, in the file, where it can be seen:
 #
 #     <!-- wam:quote-begin -->
-#         ExecStart=/home/grgo/wam-v0.1.4/wam-coin-v0.1.4/bin/wamd
+#         ExecStart=/home/you/wam-v0.1.4/wam-coin-v0.1.4/bin/wamd
 #     <!-- wam:quote-end -->
 #
 # The auditor honours the same marks, from this same module, or it would

@@ -7,9 +7,9 @@
 # ===========================================================================
 #
 #      sudo bash scripts/install_release.sh 0.1.6 \
-#          --root /home/grgo --bin /home/grgo/wam-current-bin \
-#          --owner grgo --restart wam-miner,wam-node \
-#          --path-dir /home/grgo/bin
+#          --root /home/you --bin /home/you/wam-current-bin \
+#          --owner you --restart wam-miner,wam-node \
+#          --path-dir /home/you/bin
 #
 #  WHY THIS EXISTS
 #

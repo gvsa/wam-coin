@@ -45,7 +45,7 @@ GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m
 # $0 is whatever the caller typed, and the caller is not standing in the repo:
 # the command published in the announcement is
 #
-#     git clone https://github.com/wam-coin/wamcore
+#     git clone https://gitlab.com/WAMCoin/wam-coin
 #     bash wam-coin/scripts/verify_release.sh ~/Downloads
 #
 # so $0 is the relative path `wam-coin/scripts/verify_release.sh`. Resolving it
@@ -70,16 +70,32 @@ DIR="${1:-.}"
 cd "$DIR" 2>/dev/null || { echo "no such directory: $DIR" >&2; exit 2; }
 
 say()  { printf '  %s\n' "$1"; }
+# The name of a file somebody put here is text a terminal would obey: it could
+# clear the screen, write our own verdict on it, and hide the real one.
+shown() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?'; }
+HERE="$(pwd)"
+case "$HERE" in *[![:print:]]*) HERE="(this folder, whose name cannot be shown)" ;; esac
 ok()   { printf '  %sok%s    %s\n' "$GRN" "$OFF" "$1"; }
 bad()  { printf '  %sFAIL%s  %s\n' "$RED" "$OFF" "$1"; }
 
 echo
 echo "${BLD}is this really the WAM release?${OFF}"
-echo "  looking in: $(pwd)"
+echo "  looking in: $HERE"
 echo
+
+# What this system calls the tool that hashes, and which package is for it.
+case "$(uname -s)" in
+    Darwin)       SHA=(shasum -a 256); PKG=arm64-apple-darwin.tar.gz ;;
+    MINGW*|MSYS*) SHA=(sha256sum);     PKG=x86_64-w64-mingw32.zip ;;
+    *)            SHA=(sha256sum);     PKG=x86_64-linux-gnu.tar.gz ;;
+esac
 
 command -v gpg >/dev/null 2>&1 || {
     bad "gpg is not installed. On Debian or Ubuntu: sudo apt install gnupg"
+    say "      On macOS: brew install gnupg"
+    echo; exit 2; }
+command -v "${SHA[0]}" >/dev/null 2>&1 || {
+    bad "${SHA[0]} is not installed, so nothing here can be hashed"
     echo; exit 2; }
 
 # "Download it from the release page" is true, and it is not help.
@@ -94,20 +110,20 @@ command -v gpg >/dev/null 2>&1 || {
 # The message carries the commands now. The version is read from the checkout
 # he has just cloned, so they are commands and not a template.
 if [ ! -f SHA256SUMS ]; then
-    bad "SHA256SUMS is not in $(pwd) -- nothing has been downloaded yet"
+    bad "SHA256SUMS is not in $HERE -- nothing has been downloaded yet"
     V="$(sed -n 's/^WAM_CLIENT_VERSION *= *"\([0-9.]*\)".*/\1/p' \
          "${SELF_DIR:-.}/patch_upstream.py" 2>/dev/null | head -1)"
-    B="https://github.com/wam-coin/wamcore/releases"
+    B="https://wamcoin.org/downloads"
     say ""
     say "Fetch the release into this directory first:"
     say ""
     if [ -n "$V" ]; then
-        say "    cd $(pwd)"
-        say "    curl -LO $B/download/v$V/SHA256SUMS"
-        say "    curl -LO $B/download/v$V/SHA256SUMS.asc"
-        say "    curl -LO $B/download/v$V/wam-coin-v$V-x86_64-linux-gnu.tar.gz"
+        say "    cd $HERE"
+        say "    curl -LO $B/v$V/SHA256SUMS"
+        say "    curl -LO $B/v$V/SHA256SUMS.asc"
+        say "    curl -LO $B/v$V/wam-coin-v$V-$PKG"
     else
-        say "    $B"
+        say "    $B/"
         say ""
         say "Take SHA256SUMS, SHA256SUMS.asc and the package you want."
     fi
@@ -142,7 +158,7 @@ for c in SIGNING-KEY.asc \
     [ -f "$c" ] && { KEYFILE="$c"; break; }
 done
 
-TMPGPG="$(mktemp -d)"
+TMPGPG="$(mktemp -d)" || { bad "no temporary folder could be made, so nothing was checked"; echo; exit 2; }
 trap 'rm -rf "$TMPGPG"' EXIT
 chmod 700 "$TMPGPG"
 
@@ -185,13 +201,42 @@ ok "signed by the key published in SECURITY.md"
 # --ignore-missing so a person who downloaded only the node package is not
 # told the miner package is missing. But it also means a directory with none
 # of the files passes silently, so count what was actually checked.
-res="$(sha256sum --ignore-missing -c SHA256SUMS 2>/dev/null)"
-checked="$(printf '%s' "$res" | grep -c ': OK$' || true)"
-failed="$(printf '%s' "$res" | grep -c ': FAILED$' || true)"
+#
+# And count proof, never the absence of a complaint. A name on the list that
+# is here has to be a file, and has to come back as OK. About one that cannot
+# be read, or a folder under a listed name, the tool says "FAILED open or
+# read", which was counted as nothing at all, so one good file carried them to
+# the banner at the end.
+#
+# Reported by Lukman Arif, 26 December 2026.
+listed_names="$(sed -E 's/^[^ ]* +[*]?//' SHA256SUMS)"
+unread=""; res=""; said=0
+while IFS= read -r n; do
+    [ -e "$n" ] || [ -L "$n" ] || continue
+    { [ -f "$n" ] && [ -r "$n" ]; } || unread="$unread       $n
+"
+done <<< "$listed_names"
+if [ -z "$unread" ]; then
+    res="$("${SHA[@]}" --ignore-missing -c SHA256SUMS 2>/dev/null)"; said=$?
+    while IFS= read -r n; do
+        [ -e "$n" ] || continue
+        printf '%s\n' "$res" | grep -qxF -e "$n: OK" -e "$n: FAILED" || unread="$unread       $n
+"
+    done <<< "$listed_names"
+fi
+checked="$(printf '%s\n' "$res" | grep -c ': OK$' || true)"
+failed="$(printf '%s\n' "$res" | grep -c ': FAILED$' || true)"
 
 if [ "${failed:-0}" -gt 0 ]; then
     bad "$failed file(s) do not match what was signed"
     printf '%s\n' "$res" | grep ': FAILED$' | sed 's/^/       /'
+    echo; exit 1
+fi
+if [ -n "$unread" ]; then
+    bad "these are on the signed list, they are here, and they could not be read:"
+    printf '%s' "$unread"
+    say "Nothing is known about a file that was not read. Give yourself the right"
+    say "to read it, or delete it and download it again."
     echo; exit 1
 fi
 if [ "${checked:-0}" -eq 0 ]; then
@@ -199,6 +244,10 @@ if [ "${checked:-0}" -eq 0 ]; then
     say "SHA256SUMS lists:"
     awk '{print "       " $2}' SHA256SUMS
     say "Nothing was verified. Download the file you want into this directory."
+    echo; exit 1
+fi
+if [ "$said" -ne 0 ]; then
+    bad "${SHA[0]} ended with an error, so its answer is not one"
     echo; exit 1
 fi
 ok "$checked file(s) match the signed list, byte for byte"
@@ -261,7 +310,11 @@ ok "$checked file(s) match the signed list, byte for byte"
 # anything else here is unlisted by construction.
 #
 # Reported by mpit, 10 December 2026.
-listed_names="$(sed 's/^[^ ]*  *[*]\?//' SHA256SUMS)"
+#
+# A folder find may not enter hides what is in it. find says so and ends with
+# an error, and both were thrown away. They are kept now, and refused below.
+# Reported by Lukman Arif, 26 December 2026.
+LC_ALL=C find . ! -type d -print0 > "$TMPGPG/entries" 2> "$TMPGPG/unseen"; walked=$?
 NL=$'\n'
 unlisted_count=0
 unlisted_show=""
@@ -306,17 +359,17 @@ while IFS= read -r -d '' f; do
     if [ "${f#*"$NL"}" != "$f" ]; then
         unlisted_count=$((unlisted_count + 1))
         if [ "$unlisted_count" -le 20 ]; then
-            unlisted_show="$unlisted_show$(printf '%s' "$f" | tr '\n' '?')$tag
+            unlisted_show="$unlisted_show$(shown "$f")$tag
 "
         fi
     elif ! printf '%s\n' "$listed_names" | grep -qxF -- "$f"; then
         unlisted_count=$((unlisted_count + 1))
         if [ "$unlisted_count" -le 20 ]; then
-            unlisted_show="$unlisted_show$f$tag
+            unlisted_show="$unlisted_show$(shown "$f")$tag
 "
         fi
     fi
-done < <(find . ! -type d -print0 2>/dev/null)
+done < "$TMPGPG/entries"
 
 if [ "$unlisted_count" -gt 0 ]; then
     bad "$unlisted_count file(s) are here and are NOT in the signed list:"
@@ -328,6 +381,15 @@ if [ "$unlisted_count" -gt 0 ]; then
     say "does not name is covered by nothing, whoever gave it to you."
     say "A '?' above is a character that cannot be printed -- a name holding"
     say "one is not a name this project ever wrote."
+    echo; exit 1
+fi
+if [ "$walked" -ne 0 ]; then
+    bad "part of this folder could not be read, so what is in it is not known:"
+    head -20 "$TMPGPG/unseen" | while IFS= read -r n; do
+        printf '       %s\n' "$(shown "$n")"
+    done
+    say "Give yourself the right to read it, or put the release files in a new"
+    say "folder by themselves, and run this again there."
     echo; exit 1
 fi
 

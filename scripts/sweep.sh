@@ -167,6 +167,14 @@ run "nothing of ours hashes on CI" "$PY" scripts/check_ci_mining.py
 # to the benefits provided to users". This counts; it cannot stop a click.
 run "a failure is read, not repeated" "$PY" scripts/check_ci_reruns.py
 
+# The one build asked for there waits for its Mac in turns, and no turn may
+# begin because the build before it failed.
+run "a Mac is built on once" "$PY" scripts/test/test_one_mac_build.py
+
+# A Mac program made on Linux is first started on somebody else's Mac. What can
+# be asked of the file before that is asked here, of files made for the purpose.
+run "a file no Mac would start is refused" "$PY" scripts/test/test_macos_files.py
+
 # That one reads the count after the fact. These two are ahead of it: no push
 # starts a build there, and nothing there is deleted, moved or pushed at all
 # hours. The test replays, on a throwaway repository, a release day on which
@@ -310,6 +318,11 @@ run "the stranger test needs the signature" bash scripts/test/test_stranger_need
 # tells a stranger to run.
 run "every file means every entry" bash scripts/test/test_verify_release_unlisted.sh
 
+# And the checker run whole, with this machine's tools and with the least a Mac
+# may have. A Mac with no sha256sum was told that none of the files it had just
+# downloaded were there.
+run "the checker says the same on a Mac" bash scripts/test/test_checker_on_each_system.sh
+
 # That one reads the Windows checker and this one runs it. The fourth time was
 # there: a comma PowerShell took for a second argument, and a planted wamd.exe
 # was accepted while the grep above went on saying the walk was right.
@@ -318,6 +331,7 @@ run "the Windows checker, on Windows" "$PY" scripts/test/test_verify_release_win
 # And no release leaves that the laboratory did not attack as it stands. The
 # question itself is asked by the push guard, of the tag, on the day.
 run "a release is attacked first" "$PY" scripts/test/test_release_was_attacked.py
+run "a backup leaves its server" "$PY" scripts/test/test_copies_leave_the_server.py
 
 # And the installer calls that verifier, so the directory it hands it has to
 # hold what was signed and nothing the installer itself made. It did not,
@@ -415,6 +429,13 @@ run "every gated test is a decision" "$PY" scripts/check_gated_tests.py
 run "no signature check that cannot fail" "$PY" scripts/check_signature_verification.py
 run "the zone is signed and validates" "$PY" scripts/check_dnssec.py
 run "the seeds inside the binary answer" "$PY" scripts/check_fixed_seeds.py
+# A name that resolves is not a node that answers, and one of the names is
+# carried by another operator. This knocks, from a server, as a new node does.
+run "a newcomer gets in by every seed" "$PY" scripts/check_seed_doors.py
+run "a shut door is told from an open one" "$PY" scripts/test/test_seed_doors.py
+run "a server is given what its node needs" bash scripts/test/test_host_limits.sh
+run "a line that drops does not end a build" bash scripts/test/test_try_again.sh
+run "our seeds are one list"     "$PY" scripts/check_seed_lists.py
 run "a floor under what a node follows" "$PY" scripts/check_min_chain_work.py --network "$NETWORK" ${NODES:+--host ${NODES%% *}}
 
 # The listing entry repeats constants that live in src/wam. Hand-written
@@ -443,6 +464,13 @@ run "the 3 code copies of vesting agree"  "$PY" scripts/check_vesting_sync.py
 # has drifted is wrong everywhere that trusts it, at the same moment, so it
 # is asked whether it is still describing this repository.
 run "the manifest describes the repository" "$PY" scripts/check_components.py
+# What install.sh is told about the clone it runs from, for every answer.
+run "a clone learns its own age" bash scripts/test/test_checkout_check.sh
+# That answer, the floor below which a node is on another chain, and the word
+# MANDATORY in a tag all rest on one tool seeing every rule. It saw none of the
+# numbers in wam-params.h until v0.1.18.
+run "a rule that moves is seen to move" "$PY" scripts/test/test_consensus_floor.py
+run "a tag is read before it leaves" "$PY" scripts/test/test_check_tag.py
 run "no consensus field is unset" "$PY" scripts/check_consensus_params.py
 run "supply arithmetic"          "$PY" scripts/verify_supply.py
 
@@ -497,6 +525,8 @@ run "one script is one payee"    "$PY" scripts/check_address_fold.py
 # in this directory once against a shipped config". This file did not exist
 # for two days, and the sweep found the dangling reference, not a person.
 run "operator scripts start"     bash scripts/test/test_pool_scripts_start.sh
+run "every key the pool reads is one a config writes" \
+    "$PY" scripts/check_pool_config_keys.py
 
 # And the phone runs the same miner as the desktop. contrib/ carries its own
 # copy of miner/src for the Gradle build, and on 8 November two reported and
@@ -531,6 +561,11 @@ run "the functional tests we wrote" \
 # have told us whether any of them still passed.
 run "the miner's unit tests" \
     bash scripts/test_miner.sh
+
+# And every one of them is on that list, and none sends the miner to a pool
+# that would have it mining on the computer of whoever runs this.
+run "every miner test is run, and none of them mines" \
+    bash scripts/test/test_miner_suite_complete.sh
 
 # And the one thing no unit test can reach: the real binary, driven the way
 # the page drives it. --ui must WAIT when no address was given, because the
@@ -592,6 +627,10 @@ run "a hung ssh is not a failing service" "$PY" scripts/test/test_panel_ssh_sile
 # that the packaging is parameterised by platform and only one branch was ever
 # run -- on Linux. This exercises all three, needing none of them.
 run "each platform note is true of it" bash scripts/test/test_release_note.sh
+# And the list that is signed holds all three platforms, or it is not signed.
+run "three platforms or no signature" bash scripts/test/test_sign_refuses_a_partial_release.sh
+run "hardening is read on three systems" bash scripts/test/test_hardening_reads_each_system.sh
+run "a release names nobody" "$PY" scripts/test/test_builder_name.py
 # A GUARD NOBODY RUNS IS NOT A GUARD.
 #
 # bots/test/ holds a hundred and twenty-seven cases over what reaches Telegram
@@ -625,6 +664,18 @@ run "service hardening"          bash scripts/test/test_harden.sh
 # person, hours after he wrote the check that would have caught the first
 # one. Knowing about a trap is not a guard rail.
 run "units that resolve ~ have a HOME"  bash scripts/test/test_service_home.sh
+
+# The backup opens what is in its archive and cannot know what never got there.
+# A node that would not name its wallets was written down as having none.
+run "a backup missing something is not written" bash scripts/test/test_backup_is_whole.sh
+
+# What a host does with a certificate it is sent, and whose keys the server that
+# answers strangers can read. Both were reported from outside: one took a
+# certificate nobody had signed and kept every real renewal out after it, the
+# other opened every key on the host to read one.
+run "only a certificate a browser would take is taken" bash scripts/test/test_accept_cert.sh
+run "the Electrum server reads its own key and no other" bash scripts/test/test_electrumx_certificate.sh
+run "a repaired helper reaches the hosts" bash scripts/test/test_installed_helpers.sh
 
 # And the reason that one had to be found by a person: a timer stays active
 # however often the service beneath it fails, so a check that failed every
@@ -778,6 +829,9 @@ run "the live site is this repository" "$PY" scripts/check_site_published.py
 # server in August, was fixed by hand, and happened again to the BitcoinTalk
 # thread three weeks later -- because the fix was a person remembering.
 run "the channel list names all of us"  "$PY" scripts/check_channels.py
+# It also refuses any file here that points at a GitHub name that is gone, and
+# this is that rule tried on every shape a link takes.
+run "a link to a lost name is refused" "$PY" scripts/test/test_dead_links.py
 
 # And that the signature on it still covers the bytes it names. CHANNELS.txt
 # tells its reader to run `gpg --verify`, and on 8 September the file was
@@ -1061,9 +1115,9 @@ else
         if [ "$NETWORK" = mainnet ]; then
             run "a server we do not own agrees" \
                 "$PY" scripts/check_electrum.py --node "$1" --network "$NETWORK" \
-                wam.zcd.lol
+                wam.zcd.lol wamcoin.vslabs.co.in
         else
-            skip "a server we do not own agrees" "it serves mainnet only"
+            skip "a server we do not own agrees" "they serve mainnet only"
         fi
 
         # The pool had found 150 blocks, owed 16,176 WAM to two miners and had

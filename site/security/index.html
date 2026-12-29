@@ -82,7 +82,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
 <p>Denial of service that requires more resources than it costs the attacker is interesting. A report that amounts to "I sent 10 Gbit/s at it" is not.</p>
 <h2 id="what-to-send">What to send</h2>
 <p>Enough to reproduce it. A patch is welcome but not required — a clear description of the mechanism is worth more than a proof of concept we cannot follow. If you have exploit code, send it; it will not be published.</p>
-<p>State whether you want to be credited, and how.</p>
+<p>Give your name. It is required for a payment, and it is all we ask: no identity document. Every payment is published with the name of whoever found the fault, so that everyone can see where the coins went.</p>
 <h2 id="what-happens-next">What happens next</h2>
 <p><strong>The published tiers, paid in mainnet WAM.</strong> These were announced before launch, on BitcoinTalk and in the channels:</p>
 <table><tr><th></th><th></th></tr><tr><td>Inflation beyond the 22,000,000 cap, or a way past the treasury rule</td><td>3,000 WAM</td></tr><tr><td>A consensus split, or a remote crash of nodes</td><td>2,000 WAM</td></tr><tr><td>Theft of funds held by software in this project</td><td>1,500 WAM</td></tr><tr><td>Credit without entitlement — paying out coins nobody earned</td><td>1,000 WAM</td></tr><tr><td>Bulk deanonymisation of miners or users</td><td>600 WAM</td></tr><tr><td>Denial of service against the pool, the explorer or a seed</td><td>400 WAM</td></tr><tr><td>Hardening, a misconfiguration, or a document that misleads</td><td>250 WAM</td></tr></table>
@@ -349,7 +349,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
 <p>The fix pins the two seeds the active chain legitimately needs rather than enlarging the cache. Each context is 256 MiB, so going from two to four would make an epoch boundary cost a further gigabyte on the smallest host this project runs, kill our own node at the next key rotation, and price out every stranger on a 2 GB VPS — while a third seed costs an attacker one block at the boundary. Making us initialise costs him work, and holding what he sent costs us no memory at all. The two seeds are derived from the consensus rule rather than chosen, so they stay correct on a network with a shorter epoch and will still be two when this chain is a thousand times larger.</p>
 <p><strong>1,000 WAM — the pool API leak, accepted 13 September 2026, unpaid.</strong> Three of four <code>/api/*</code> endpoints returned every miner's full payout address while the pool's own page said otherwise. Fixed at the response boundary in <code>pool/lib/api.js</code>; held down by <code>pool/test/api-redaction.test.js</code>.</p>
 <p>When each is paid, the amount, the reason for the amount and the transaction id are published here, and nothing is announced before it exists.</p>
-<p>Alongside it, and worth more in most cases: a real answer from someone who read your report, credit in the release notes in whatever name you choose, and a fix.</p>
+<p>Alongside it, and worth more in most cases: a real answer from someone who read your report, credit by name in the release notes, and a fix.</p>
 <p>For anything that affects consensus or funds, the fix is written and tested before it is described publicly. Once it is released, the report is published in full, including the timeline and the name of whoever found it.</p>
 <h2 id="scope">Scope</h2>
 <p>This repository: the node (<code>src/</code>), the reference miner (<code>miner/</code>), the mining pool (<code>pool/</code>), the explorer (<code>explorer/</code>), and the tooling in <code>scripts/</code>.</p>
@@ -367,7 +367,7 @@ RSA 4096 · created 2026-09-03 · expires 2031-09-02</code></pre>
 <p>To check a download:</p>
 <pre><code>gpg --import SIGNING-KEY.asc
 gpg --verify SHA256SUMS.asc SHA256SUMS
-curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
 # the checker and the key come from the repository, not from the host they check
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
 curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc

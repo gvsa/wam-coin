@@ -92,7 +92,11 @@ reason.
    in the sweep, over every vendor's CI definition and not only GitHub's.*
 2. **CI does only what builds, tests, packages or publishes this project.** No
    errand that would run just as well on a laptop, no job kept alive to hold a
-   machine, nothing unrelated to the software in this repository.
+   machine, nothing unrelated to the software in this repository. A node or a
+   wallet is started there only to test the file that was just built: on an
+   empty private chain, with its network switched off by `-networkactive=0`.
+   *Enforced by `scripts/test/test_ci_never_reaches_the_network.py`, in the
+   sweep and in the pre-push hook.*
 3. **Nothing automated is ever pointed at anyone else's account or
    repository.** Every listing request this project has opened was opened by
    hand, one venue at a time, and that is not a style — it is this rule. No
@@ -129,7 +133,14 @@ reason.
    `scripts/check_github_push.py`, in the hook.*
 10. **A handful of pushes in a day, and one request where one will do.** Six
     pushes at the most, so commits are batched. No upload and no request to
-    GitHub is retried in a loop. *The same script counts the pushes.*
+    GitHub is retried in a loop. *The same script counts the pushes.* The Mac
+    build waits for its machine in eight turns, inside one run, because GitHub
+    drops a job that was given none after fifteen minutes and its own staff say
+    to ask again (<https://github.com/actions/runner-images/issues/15291>). The
+    first turn that is given a machine is the last, whatever comes of the
+    build. *Held by `scripts/test/test_one_mac_build.py`, in the sweep.* No
+    release needs it: since v0.1.18 the Mac files are made on our own machine,
+    as [RELEASING](RELEASING.md) says.
 
 ## The account itself
 

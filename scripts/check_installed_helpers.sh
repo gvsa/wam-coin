@@ -11,12 +11,16 @@
 #  WHY THIS EXISTS
 #
 #  deploy.sh updates /opt/wam on each host and stops there, which is correct:
-#  it is a checkout, not an installer. But three of the files in deploy/ are
+#  it is a checkout, not an installer. But some of the files in deploy/ are
 #  not read from the checkout at all. They are COPIES, installed into
-#  /usr/local/bin, and that is what systemd runs:
+#  /usr/local/bin, and that is what runs:
 #
 #      wam-backup.sh                nightly, every host
+#      test-backup-pass.sh          by hand, every host
 #      wam-concentration-log.sh     hourly, the explorer host
+#      wam-send-cert                by certbot, the host that renews
+#      wam-accept-cert              by sshd, the hosts that are sent the result
+#      wam-reload-electrumx         by certbot, the hosts with an ElectrumX
 #
 #  So a change to one of them can be written, reviewed, committed, pushed,
 #  deployed to all three machines and still not be running anywhere. Nothing
@@ -58,9 +62,9 @@ FAIL=0
 READ_ANY=0
 
 # The helpers that are installed rather than run from the checkout. Not
-# everything in deploy/: rotate_announce_secrets.sh and test-backup-pass.sh
-# are run by hand from /opt/wam and have no installed copy to drift from.
-HELPERS='wam-backup.sh wam-concentration-log.sh'
+# everything in deploy/: rotate_announce_secrets.sh is run by hand from
+# /opt/wam and has no installed copy to drift from.
+. "$HERE/scripts/lib/installed_helpers.sh"
 
 if [ $# -lt 1 ]; then
     printf 'usage: %s HOST [HOST...]\n' "${0##*/}" >&2
@@ -83,8 +87,8 @@ for h in "$@"; do
     # different checkout state can both change, and would report a difference
     # that exists only here.
     out="$(rsh "$h" "
-        for f in $HELPERS; do
-            i=/usr/local/bin/\$f
+        for f in $INSTALLED_HELPERS; do
+            i=/usr/local/bin/\${f##*/}
             s=/opt/wam/deploy/\$f
             if [ ! -f \"\$i\" ]; then echo \"\$f absent\"; continue; fi
             if [ ! -f \"\$s\" ]; then echo \"\$f nosource\"; continue; fi
@@ -111,11 +115,11 @@ for h in "$@"; do
                 printf '  %s??%s     %s has no copy in /opt/wam/deploy to compare with\n' \
                     "$YLW" "$OFF" "$name" ;;
             DIFFERENT)
-                printf '  %sFAIL%s   %s is INSTALLED STALE -- systemd runs the old code\n' \
+                printf '  %sFAIL%s   %s is INSTALLED STALE -- the old code is what runs\n' \
                     "$RED" "$OFF" "$name"
                 printf '         installed %s\n         checkout  %s\n' "${a:0:16}" "${b:0:16}"
                 printf '         fix: install -m 0755 /opt/wam/deploy/%s /usr/local/bin/%s\n' \
-                    "$name" "$name"
+                    "$name" "${name##*/}"
                 FAIL=$((FAIL + 1)) ;;
         esac
     done <<EOF

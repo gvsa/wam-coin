@@ -230,22 +230,28 @@ if [ -f scripts/check_github_push.py ]; then
 fi
 
 # ===========================================================================
-#  AND FOR A RELEASE TAG, WHEREVER IT GOES: was this code attacked first?
+#  AND FOR A RELEASE TAG, WHEREVER IT GOES: does it say what was read, and was
+#  this code attacked first?
 # ===========================================================================
 #
-#  A tag is pushed once and never moved, so this is the last place the question
-#  can be asked. No laboratory to ask is a refusal here and not a shrug: a
-#  release is the one push that can always wait for the answer.
+#  A tag is pushed once and never moved, so this is the last place either
+#  question can be asked. No laboratory to ask is a refusal here and not a
+#  shrug: a release is the one push that can always wait for the answer.
 if [ -f scripts/check_release_was_attacked.py ]; then
     while read -r _lref lsha rref _rsha; do
         case "$rref" in refs/tags/v[0-9]*) ;; *) continue ;; esac
         case "$lsha" in *[!0]*) ;; *) continue ;; esac
-        attacked=1
+        read=1; attacked=1
         for cand in "${PY:-}" python3 python py; do
             [ -n "$cand" ] && [ "$("$cand" -c 'print("ok")' 2>/dev/null)" = "ok" ] || continue
+            "$cand" scripts/check_tag.py "${rref#refs/tags/}" "$lsha" && read=0
             "$cand" scripts/check_release_was_attacked.py "${rref#refs/tags/}" "$lsha^{commit}" && attacked=0
             break
         done
+        [ "$read" = 0 ] || {
+            printf '\n%s%sthis tag is not ready, and it cannot be moved later%s\n\n' "$BLD" "$RED" "$OFF"
+            printf '  Delete it here, correct it, and make it again: docs/RELEASING.md.\n\n'
+            exit 1; }
         [ "$attacked" = 0 ] || {
             printf '\n%s%sthis release has not been attacked as it stands%s\n\n' "$BLD" "$RED" "$OFF"
             printf '  The laboratory comes before the tag: docs/RELEASING.md.\n\n'

@@ -9,6 +9,8 @@
 //  Storage layout (Redis, all keys prefixed with `coin:`):
 //
 //    <p>:round            HASH   worker -> difficulty accumulated this round
+//    <p>:round:pow        SET    the proofs of work counted this round
+//    <p>:pow:credited     ZSET   score = unix seconds, member = a proof counted
 //    <p>:pplns            LIST   newest-first JSON shares, trimmed to the window
 //    <p>:hashrate         ZSET   score = unix seconds, member = JSON share
 //    <p>:blocks:pending   HASH   blockHash -> JSON {height, payouts, ...}
@@ -39,7 +41,7 @@ const path = require('path');
 const { computeBlockRewards, estimateHashrate, pplnsWindowDifficulty } = require('./rewards');
 const { decodeBech32 } = require('./util');
 const { PaymentJournal, reconcile, DEFAULT_JOURNAL } = require('./journal');
-const { COIN, COINBASE_MATURITY } = require('./constants');
+const { COIN, COINBASE_MATURITY, PROOF_MEMORY_SECONDS } = require('./constants');
 const { defineAtomicCommands, CLAIM_AND_RECORD_NAME,
         CLAIM_FROM_LIST_AND_RECORD_NAME, REWRITE_IF_PENDING_NAME,
         RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
@@ -463,8 +465,9 @@ class ShareProcessor extends EventEmitter {
         // it in hand here. SADD returns 0 if the member was already present,
         // and it is atomic, so two shares racing cannot both pass.
         //
-        // Scoped to the round and deleted with it, so the set is bounded by
-        // the shares in one block and never grows without end.
+        // Held for as long as the round, in a set deleted with it, and for
+        // PROOF_MEMORY_SECONDS whatever becomes of the round, in one that
+        // forgets by the clock. Neither grows without end.
         // THE CLAIM IS TAKEN WHERE THE ACCOUNTING HAPPENS, NOT HERE.
         //
         // This used to SADD round:pow by itself and refuse a duplicate on
@@ -548,8 +551,10 @@ class ShareProcessor extends EventEmitter {
             counted = Number(await this.redis[CREDIT_SHARE_NAME](
                 this.k('round:pow'), this.k('round'),
                 this.k('pplns'), this.k('hashrate'), this.k('blocks:winners'),
+                this.k('pow:credited'),
                 share.powHash || entry, share.worker, String(share.difficulty),
-                entry, String(windowSize), String(now), share.blockHash || ''));
+                entry, String(windowSize), String(now), share.blockHash || '',
+                String(PROOF_MEMORY_SECONDS)));
         } catch (err) {
             // Nothing was written and no claim was taken, so "send it again"
             // is the truth rather than an invitation to be paid twice.
@@ -557,14 +562,14 @@ class ShareProcessor extends EventEmitter {
         }
 
         if (counted !== 1) {
-            // Already counted this round. Not an error in the accounting --
-            // the work is simply not owed twice.
+            // Already counted. Not an error in the accounting -- the work is
+            // simply not owed twice.
             this.log.warn(`share from ${share.worker} carries a proof of work `
-                          + 'already credited this round -- not credited again');
+                          + 'already credited -- not credited again');
             this.stats = this.stats || {};
             this.stats.replayedShares = (this.stats.replayedShares || 0) + 1;
             throw Object.assign(
-                new Error('proof of work already credited this round'),
+                new Error('proof of work already credited'),
                 { duplicateShare: true });
         }
     }
@@ -600,27 +605,6 @@ class ShareProcessor extends EventEmitter {
         this.log.info(`the share that found block ${share.height} had not been ` +
                       `recorded; it is credited to ${share.worker} now, before ` +
                       'the payout is computed');
-    }
-
-    /**
-     * Give back the proof-of-work claim a share took but was not credited for.
-     *
-     * Only ever called when the accounting that was supposed to follow the
-     * claim did not happen. Its own failure is logged and swallowed: the
-     * share is already being refused, and throwing from here would replace a
-     * "send it again" with an internal error for the same miner.
-     */
-    async _releasePowClaim(share) {
-        if (!share || !share.powHash) return;
-        try {
-            await this.redis.srem(this.k('round:pow'), share.powHash);
-        } catch (err) {
-            this.log.error(`a share from ${share.worker} was not credited and ` +
-                           `its proof of work could not be released ` +
-                           `(${err.message}) -- a resubmission of this exact ` +
-                           'share will be refused as a duplicate until the ' +
-                           'round ends');
-        }
     }
 
     /**

@@ -41,6 +41,56 @@ namespace wam {
 using Bytes = std::vector<uint8_t>;
 
 // ---------------------------------------------------------------------------
+// Somebody else's words
+// ---------------------------------------------------------------------------
+
+/**
+ * Text from outside, as one line that can only be read.
+ *
+ * A pool chooses its job ids and the words it refuses with, and so does anyone
+ * on the path when the connection has no TLS. A terminal obeys what is in
+ * them: one sequence fills the clipboard with another address, another hides
+ * every line that follows. So nothing the miner prints or shows goes out
+ * without passing here.
+ *
+ * What is replaced is what pool/lib/logger.js replaces in the pool's log: the
+ * control characters, one byte wide or two, the line separators, and the marks
+ * that turn a line around. Each becomes text that says what it was.
+ */
+constexpr size_t kMaxOneLine = 1000;
+
+inline std::string OneLine(const std::string& in)
+{
+    std::string out;
+    for (size_t i = 0; i < in.size();) {
+        if (out.size() >= kMaxOneLine) {
+            return out + "...[" + std::to_string(in.size()) + " bytes]";
+        }
+        // One character of UTF-8, or one byte that is not part of any.
+        const uint32_t c = static_cast<unsigned char>(in[i]);
+        size_t   len  = c < 0xC2 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        uint32_t code = len == 1 ? c : c & (0x7Fu >> len);
+        for (size_t k = 1; k < len; k++) {
+            const uint32_t next = i + k < in.size() ? static_cast<unsigned char>(in[i + k]) : 0;
+            if ((next & 0xC0) != 0x80) { len = 1; code = c; break; }
+            code = (code << 6) | (next & 0x3F);
+        }
+        if (code < 0x20 || (code >= 0x7F && code <= 0x9F) ||
+            code == 0x2028 || code == 0x2029 ||
+            (code >= 0x202A && code <= 0x202E) || (code >= 0x2066 && code <= 0x2069)) {
+            char said[8];
+            std::snprintf(said, sizeof(said), code < 0x100 ? "\\x%02x" : "\\u%04x",
+                          static_cast<unsigned>(code));
+            out += said;
+        } else {
+            out.append(in, i, len);
+        }
+        i += len;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Hex
 // ---------------------------------------------------------------------------
 

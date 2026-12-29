@@ -64,6 +64,10 @@ function Write-Ok   ($m) { Write-Host "  ok    " -ForegroundColor Green -NoNewli
 function Write-Bad  ($m) { Write-Host "  FAIL  " -ForegroundColor Red   -NoNewline; Write-Host $m }
 function Write-Warn ($m) { Write-Host "  !!    " -ForegroundColor Yellow -NoNewline; Write-Host $m }
 function Write-Say  ($m) { Write-Host "        $m" }
+# A name on the list, or of a file somebody put here, is text a terminal would
+# obey: it could clear the screen, write our own verdict on it, and hide the
+# real one. The list is read before its signature is.
+function Get-Shown  ($n) { $n -replace '[^\x20-\x7E]', '?' }
 
 # Git for Windows ships an MSYS build of gpg, and MSYS resolves a Windows path
 # against its own root. Given a --homedir of C:\Users\me\tmp it looked for
@@ -148,7 +152,7 @@ $Directory = (Resolve-Path -LiteralPath $Directory).Path
 
 Write-Host ""
 Write-Host "=================================================================="
-Write-Host " verifying the WAM Coin release in $Directory"
+Write-Host " verifying the WAM Coin release in $($Directory -replace '[\x00-\x1F\x7F-\x9F\u2028-\u202E\u2066-\u2069]', '?')"
 Write-Host "=================================================================="
 Write-Host ""
 
@@ -168,17 +172,17 @@ if (-not (Test-Path -LiteralPath $sums)) {
              Select-Object -First 1
         if ($m) { $ver = $m.Matches[0].Groups[1].Value }
     }
-    $base = "https://github.com/wam-coin/wamcore/releases"
+    $base = "https://wamcoin.org/downloads"
     Write-Say ""
     Write-Say "Fetch the release into this directory first:"
     Write-Say ""
     if ($ver) {
         Write-Say "    cd $Directory"
-        Write-Say "    curl -LO $base/download/v$ver/SHA256SUMS"
-        Write-Say "    curl -LO $base/download/v$ver/SHA256SUMS.asc"
-        Write-Say "    curl -LO $base/download/v$ver/wam-coin-v$ver-x86_64-w64-mingw32.zip"
+        Write-Say "    curl -LO $base/v$ver/SHA256SUMS"
+        Write-Say "    curl -LO $base/v$ver/SHA256SUMS.asc"
+        Write-Say "    curl -LO $base/v$ver/wam-coin-v$ver-x86_64-w64-mingw32.zip"
     } else {
-        Write-Say "    $base"
+        Write-Say "    $base/"
     }
     Write-Say ""
     Write-Say "Then run this again. SHA256SUMS.asc is the one that matters: it is"
@@ -215,15 +219,25 @@ foreach ($line in Get-Content -LiteralPath $sums) {
     $name = $parts[1].TrimStart('*').Trim()
 
     $path = Join-Path $Directory $name
-    if (-not (Test-Path -LiteralPath $path)) { $missing += $name; continue }
+    # Quietly: PowerShell would print a name it cannot take as it came.
+    if (-not (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue)) { $missing += $name; continue }
 
-    $got = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
-    if ($got -eq $want) {
-        Write-Ok ("{0,-46} matches" -f $name)
+    # A folder under a listed name has no hash, and a file this account may not
+    # read gives none. Neither is a file that matches.
+    $got = $null
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $h = Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue
+        if ($h) { $got = $h.Hash.ToLower() }
+    }
+    if (-not $got) {
+        Write-Bad ("{0,-46} COULD NOT BE READ" -f (Get-Shown $name))
+        $failed += $name
+    } elseif ($got -eq $want) {
+        Write-Ok ("{0,-46} matches" -f (Get-Shown $name))
         $checked++
     } else {
-        Write-Bad ("{0,-46} DOES NOT MATCH" -f $name)
-        Write-Say "  expected : $want"
+        Write-Bad ("{0,-46} DOES NOT MATCH" -f (Get-Shown $name))
+        Write-Say "  expected : $(Get-Shown $want)"
         Write-Say "  this file: $got"
         $failed += $name
     }
@@ -299,8 +313,12 @@ $unlisted = @()
 # is a fix for half the people who are told to run it.
 #
 # Reported by mpit, 10 December 2026.
-foreach ($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force `
-                    -ErrorAction SilentlyContinue) {
+#
+# And a folder this account may not enter hides what is in it. The error that
+# says so was thrown away. Reported by Lukman Arif, 26 December 2026.
+$items = @(Get-ChildItem -LiteralPath $Directory -Recurse -Force `
+             -ErrorAction SilentlyContinue -ErrorVariable unseen)
+foreach ($item in $items) {
     $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
     if ($item.PSIsContainer -and -not $isLink) { continue }
 
@@ -319,10 +337,20 @@ foreach ($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force `
 if ($unlisted.Count -gt 0) {
     Write-Host ""
     Write-Bad "these file(s) are here and are NOT in the signed list:"
-    foreach ($f in $unlisted) { Write-Say "    $f" }
+    foreach ($f in $unlisted) { Write-Say "    $(Get-Shown $f)" }
     Write-Say "A name marked <- a link is a reparse point. This project ships none."
     Write-Say "SHA256SUMS.asc signs SHA256SUMS and nothing else. A file the list"
     Write-Say "does not name is covered by nothing, whoever gave it to you."
+    Write-Host ""
+    exit 1
+}
+
+if ($unseen.Count -gt 0) {
+    Write-Host ""
+    Write-Bad "part of this folder could not be read, so what is in it is not known:"
+    foreach ($e in $unseen) { Write-Say "    $(Get-Shown ([string]$e.TargetObject))" }
+    Write-Say "Give yourself the right to read it, or put the release files in a new"
+    Write-Say "folder by themselves, and run this again there."
     Write-Host ""
     exit 1
 }
@@ -331,7 +359,7 @@ if ($checked -eq 0) {
     Write-Host ""
     Write-Bad "none of the files in SHA256SUMS are here"
     Write-Say "It lists:"
-    foreach ($n in $missing) { Write-Say "    $n" }
+    foreach ($n in $missing) { Write-Say "    $(Get-Shown $n)" }
     Write-Say "Nothing was verified. Download the file you want into this directory."
     Write-Host ""
     exit 1

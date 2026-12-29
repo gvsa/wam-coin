@@ -30,6 +30,7 @@ laboratory's, before each release.
     exit 0  pass      exit 1  fail      exit 2  no Windows PowerShell here
 """
 import hashlib
+import os
 import pathlib
 import shutil
 import subprocess
@@ -62,6 +63,45 @@ def nested(d):
     (d / "bin").mkdir()
     (d / "bin" / LISTED).write_bytes(b"x")
 
+
+def deny(path, rights):
+    """Takes rights away from whoever runs this. check() gives them back."""
+    subprocess.run(["icacls", str(path), "/deny", f"{os.environ['USERNAME']}:{rights}"],
+                   check=True, capture_output=True)
+
+
+def closed_file(d):
+    deny(d / LISTED, "(RD)")
+
+
+def closed_folder(d):
+    (d / "bin").mkdir()
+    (d / "bin" / "wamd.exe").write_bytes(b"x")
+    deny(d / "bin", "(OI)(CI)(RD)")
+
+
+def folder_as_file(d):
+    (d / LISTED).unlink()
+    (d / LISTED).mkdir()
+    (d / LISTED / "wamd.exe").write_bytes(b"x")
+
+
+def too_deep(d):
+    """Past 260 characters, which is as far as this PowerShell walks."""
+    far = "\\\\?\\" + str(d.joinpath("bin", *["d" * 60] * 5))
+    os.makedirs(far)
+    with open(far + "\\wamd.exe", "wb") as f:
+        f.write(b"x")
+
+
+# Reported by Lukman Arif, 26 December 2026: what the checker could not read,
+# it passed over.
+UNREAD = [
+    ("a listed file that cannot be read", "COULD NOT BE READ", closed_file),
+    ("a folder under a listed name", "COULD NOT BE READ", folder_as_file),
+    ("a folder that cannot be entered", "what is in it is not known", closed_folder),
+    ("a program deeper than PowerShell can walk", "what is in it is not known", too_deep),
+]
 
 PLANTED = [
     ("a program", "wamd.exe", lambda d: (d / "wamd.exe").write_bytes(b"x")),
@@ -102,8 +142,11 @@ def main():
             r = subprocess.run(
                 [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT), str(d)],
                 capture_output=True, timeout=60)
-            if (d / "bin").exists() and not (d / "bin" / LISTED).exists():
+            subprocess.run(["icacls", str(d), "/reset", "/T", "/C", "/Q"], capture_output=True)
+            try:
                 (d / "bin").rmdir()             # the junction, and not what it leads to
+            except OSError:                     # or a folder, which may go deep
+                shutil.rmtree("\\\\?\\" + str(d / "bin"), ignore_errors=True)
             return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
 
     code, text = check(None)
@@ -120,12 +163,16 @@ def main():
             continue
         named = UNLISTED in text and seen in text.split(UNLISTED, 1)[1]
         say(code == 1 and named, f"{name} is refused, by name", f"exit {code}")
+    for name, seen, plant in UNREAD:
+        code, text = check(plant)
+        say(code == 1 and seen in text and "FullyQualifiedErrorId" not in text,
+            f"{name} is refused", f"exit {code}")
 
     print()
     if failed:
         print(f"  {RED}{BLD}{len(failed)} failed{OFF}\n")
         return 1
-    print(f"  {GRN}{BLD}what the signed list does not name is refused on Windows too{OFF}\n")
+    print(f"  {GRN}{BLD}what is not on the signed list, or cannot be read, is refused on Windows too{OFF}\n")
     return 0
 
 

@@ -54,7 +54,7 @@ const rpc = (height) => ({
 
 const cfg = {
     heartbeatHours: 24, heartbeatHourUtc: 12, stallMinutes: 60,
-    milestoneHeights: [], githubRepo: null,
+    milestoneHeights: [], announceReleases: false,
     opsChatId: 'OPS', telegram: { token: 'x', chatId: 'PUBLIC' }
 };
 

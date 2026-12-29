@@ -175,9 +175,9 @@ Releases, with SHA256SUMS, are published at:
 
     https://wamcoin.org/downloads/
 
-Built by GitHub Actions from the tagged commit on ubuntu-22.04, so the binaries
-run on Ubuntu 22.04 and newer; the workflow is `.github/workflows/release.yml`
-and the build is reproducible from source with `./install.sh --build-only`.
+The Linux binaries are built on Ubuntu 22.04 and need glibc 2.35 or newer. The
+Windows ones are 64-bit and are tested on Windows 11. Anybody can build the same
+source with `./install.sh --build-only`.
 
 | Binary | Purpose |
 |---|---|
@@ -187,8 +187,8 @@ and the build is reproducible from source with `./install.sh --build-only`.
 | `wam-util` | block/header utility |
 | `wam-wallet` | offline wallet tool |
 
-Runtime dependencies: libevent and libsqlite3. Nothing else — ZMQ is disabled
-deliberately.
+Nothing else has to be installed: every other library is inside the binaries,
+ZeroMQ included, so a node can notify an indexer of a block.
 
 ### Electrum protocol
 
@@ -204,10 +204,8 @@ it is useful whether or not any venue asks.
 | WebSocket | 50004 |
 | Implementation | spesmilo/electrumx, with the WAM coin class in `integration/electrumx/` |
 
-It serves testnet today, because that is the only WAM network that exists. The
-same installer produces the mainnet server; `integration/electrumx/install.sh`
-is the whole recipe, and `integration/komodo/electrums-WAM.json` is the entry
-their repository takes.
+It serves mainnet. `integration/electrumx/install.sh` is the whole recipe, and
+`integration/komodo/electrums-WAM.json` is the entry their repository takes.
 
 The server holds no keys and can spend nothing. It reads the node and answers
 questions.

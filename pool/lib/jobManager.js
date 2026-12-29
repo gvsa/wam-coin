@@ -14,7 +14,7 @@ const { seedHeightFor, blocksUntilNextSeed } = require('./randomxSeed');
 const {
     reverseBuffer, hashToBigIntLE, difficultyToTarget, targetToDifficulty
 } = require('./util');
-const { HEADER_SIZE, EXTRANONCE2_SIZE } = require('./constants');
+const { HEADER_SIZE, EXTRANONCE2_SIZE, NTIME_ROLL_SECONDS } = require('./constants');
 // What the node meant by its answer is decided in daemon.js and nowhere else.
 const { SUBMIT } = require('./daemon');
 const VerifyQueue = require('./verifyQueue');
@@ -342,10 +342,9 @@ class JobManager extends EventEmitter {
         const nonce = parseInt(nonceHex, 16);
 
         // A miner may roll ntime forward, but not backwards past the template
-        // and not more than 2 minutes into the future -- beyond that the block
-        // would be rejected by peers for a bad timestamp.
+        // and not more than two minutes into the future.
         const nowSec = Math.floor(Date.now() / 1000);
-        if (nTime < job.curTime || nTime > nowSec + 120) {
+        if (nTime < job.curTime || nTime > nowSec + NTIME_ROLL_SECONDS) {
             return this._reject(REJECT.BAD_NTIME, workerName);
         }
 

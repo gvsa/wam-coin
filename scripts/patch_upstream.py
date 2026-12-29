@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 # inside reported /WAM:0.1.0/ to every peer it met.
 #
 # Raise it in the same commit that gets tagged, never separately.
-WAM_CLIENT_VERSION = "0.1.17"
+WAM_CLIENT_VERSION = "0.1.18"
 
 # ===========================================================================
 # Framework
@@ -1378,7 +1378,7 @@ def build_changes() -> list[Change]:
                         "[https://github.com/bitcoin/bitcoin/issues],[bitcoin],[https://bitcoincore.org/])"),
                 replacement=("AC_INIT([WAM Coin],m4_join([.], _CLIENT_VERSION_MAJOR, _CLIENT_VERSION_MINOR, "
                              "_CLIENT_VERSION_BUILD)m4_if(_CLIENT_VERSION_RC, [0], [], [rc]_CLIENT_VERSION_RC),"
-                             "[https://github.com/wam-coin/wamcore/issues],"
+                             "[https://wamcoin.org/security/],"
                              "[wam],[https://wamcoin.org/])"),
             ),
         ]))
@@ -1442,14 +1442,14 @@ def build_changes() -> list[Change]:
             Edit(
                 file="src/clientversion.cpp",
                 description="point --version at this project's source, not Bitcoin's",
-                marker="github.com/wam-coin/wamcore",
+                marker="gitlab.com/WAMCoin/wam-coin",
                 anchor='    const std::string URL_SOURCE_CODE = "<https://github.com/bitcoin/bitcoin>";',
                 replacement=(
                     '    // Telling a user the source is at bitcoin/bitcoin is not modesty,\n'
                     '    // it is wrong: the binary they are holding is not built from there.\n'
                     '    // Bitcoin Core keeps its credit in the copyright line above, which\n'
                     '    // CopyrightHolders() adds automatically for any fork.\n'
-                    '    const std::string URL_SOURCE_CODE = "<https://github.com/wam-coin/wamcore>";'),
+                    '    const std::string URL_SOURCE_CODE = "<https://gitlab.com/WAMCoin/wam-coin>";'),
             ),
             Edit(
                 file="configure.ac",
@@ -3502,6 +3502,34 @@ MAGIC_BYTES = {
                  anchor=truc_anchor,
                  replacement=truc_replacement,
                  marker="if (!args.m_bypass_limits) {\n        if (const auto err{SingleTRUCChecks("),
+        ],
+    ))
+
+    changes.append(Change(
+        id="WAM-036",
+        title="The wallet reads no translation from the folder it was built in",
+        rationale=(
+            "Qt's own translations are looked for in the folder Qt was "
+            "compiled in. On a release that folder is nowhere, and on Windows "
+            "it is then a path from the root of the drive, where every "
+            "account of the computer may make one. A file put there by one of "
+            "them decides what the buttons say in another one's wallet, and "
+            "every other sentence this wallet has no translation for. In a "
+            "static build they are now looked for inside the program, where "
+            "nobody can add one. The wallet's own translations were always "
+            "read from there. Not consensus."),
+        edits=[
+            Edit(
+                file="src/qt/bitcoin.cpp",
+                description="look for Qt's translations inside a static build",
+                marker='":/qt-translations/"',
+                anchor='#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))\n'
+                       '    const QString translation_path{QLibraryInfo::location(QLibraryInfo::TranslationsPath)};\n',
+                replacement='#ifdef QT_STATIC\n'
+                            '    const QString translation_path{":/qt-translations/"};\n'
+                            '#elif (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))\n'
+                            '    const QString translation_path{QLibraryInfo::location(QLibraryInfo::TranslationsPath)};\n',
+            ),
         ],
     ))
 

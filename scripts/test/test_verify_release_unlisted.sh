@@ -70,7 +70,7 @@ unlisted_in() {
     local dir="$1"
     ( cd "$dir" || return 1
       local listed NL f
-      listed="$(sed 's/^[^ ]*  *[*]\?//' SHA256SUMS)"
+      listed="$(sed -E 's/^[^ ]* +[*]?//' SHA256SUMS)"
       NL=$'\n'
       while IFS= read -r -d '' f; do
           f="${f#./}"

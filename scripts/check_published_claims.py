@@ -546,27 +546,15 @@ def main() -> int:
     # author is not recognised is read as somebody else's statement and
     # LEFT ALONE, so the rule simply stops being applied to our own text.
     #
-    # The project has had four author identities, not one, because three
-    # GitHub accounts have been BANNED and each ban moved the address commits
-    # were authored with. None of the three was lost or abandoned: the
-    # addresses are all still ours and still read. It is the accounts that
-    # were taken, which is why the addresses cannot simply be reused -- a
-    # banned account still holds its verified email, so GitHub will not let a
-    # live account claim it back.
-    #
-    # 561 commits in this history are wam.coin.official@proton.me and 297 are
-    # wamcoin.core@gmail.com, so this constant was already wrong about the
-    # majority of the repository before it was changed again: every line last
-    # written under an older identity was escaping the rule.
-    #
-    # It is a set now, it keeps every identity this project has ever used,
-    # and nothing is ever removed from it -- a retired address still authored
-    # the lines it authored, and git blame will keep naming it for ever.
+    # The project has had four author addresses, not one, and all of them are
+    # still ours. So this is a set, and nothing is ever removed from it: a
+    # retired address still authored the lines it authored, and git blame will
+    # keep naming it for ever.
     PROJECT_AUTHORS = {
-        "wamcoin@proton.me",            # wamcore-dev, live, from 7 Dec 2026
-        "wamcoin.core@gmail.com",       # wamcoin-core-dev, banned 29 Oct 2026
-        "wam.coin.official@proton.me",  # wam-coin-official, banned
-        "wamcoin.core@proton.me",       # wamcoin-core, banned
+        "wamcoin.core@gmail.com",       # today's
+        "wamcoin@proton.me",
+        "wam.coin.official@proton.me",
+        "wamcoin.core@proton.me",
     }
 
     # A GENERATED PAGE HAS NO AUTHOR OF ITS OWN.

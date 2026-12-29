@@ -509,8 +509,8 @@ public:
         // A machine that was suspended cannot measure how long it was gone,
         // and the silence watchdog above is blind to it.
         //
-        // The founder's miner runs inside WSL on a laptop. On 25 August that
-        // laptop slept from 07:19 to 11:05. The VM was paused by Windows
+        // One of the test network's miners ran inside WSL on a laptop. On 25
+        // August it slept from 07:19 to 11:05. The VM was paused by Windows
         // without the guest kernel recording a suspend, so steady_clock did
         // not advance -- CLOCK_MONOTONIC and CLOCK_BOOTTIME were still equal
         // afterwards, and the process printed nothing for three hours and

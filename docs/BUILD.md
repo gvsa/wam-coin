@@ -305,9 +305,9 @@ already runs a node — which is every machine anybody would test a build on.
 
 ## 9. Building on macOS
 
-There is no `.dmg` either. This one is a native build, not a cross-compile, so
-it must run on the Mac itself — `scripts/build_macos.sh` checks `uname -s` and
-stops immediately anywhere else rather than failing forty minutes later.
+There is no `.dmg` either. On a Mac, `scripts/build_macos.sh` builds for that
+Mac, and that is what this section is about. On Linux the same script makes the
+Apple Silicon files of a release; [RELEASING.md](RELEASING.md) has the steps.
 
 Xcode's command line tools, and five things from Homebrew:
 
@@ -333,16 +333,15 @@ already how the Windows build here works:
 make -C depends HOST=$(uname -m)-apple-darwin NO_QT=1 NO_ZMQ=1 NO_UPNP=1 NO_NATPMP=1 NO_USDT=1
 ```
 
-The script does this for you. No SDK question arises — `depends/README.md`
-lists the macOS SDK under *cross*-compiling, and this is not that.
+The script does this for you, with the SDK that came with Xcode's command line
+tools.
 
 On an Intel Mac RandomX is configured with `-DARCH=x86-64`; on Apple Silicon
 that flag is not passed at all. It must never be `native`, on any platform:
 a binary tuned to the machine that built it computes proof-of-work that
 machine agrees with and can disagree with everyone else's.
 
-About twenty minutes on Apple Silicon — CI measured 739 seconds for the build
-and 279 more to sync the test chain. The binaries land in
+About twenty minutes on Apple Silicon. The binaries land in
 `out/macos-$(uname -m)/`, and each is checked with `file -bL` to be genuinely
 Mach-O before it is kept.
 

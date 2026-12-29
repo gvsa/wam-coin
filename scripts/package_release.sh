@@ -339,204 +339,24 @@ for f in COPYING README.md WHITEPAPER.md SECURITY.md; do
 done
 cp "$REPO/COPYING" "$REPO/miner/README.md" "$MINER_DIR/" 2>/dev/null || true
 
-# Named in the node's own notes as a SEPARATE download, so a reader who
-# wants a window knows where to get one and a reader who does not is not
-# made to carry it.
-GUI_LINE=""
+# The notes for all three platforms are written by one script, and the node's
+# names the wallet's file, so a reader who wants a window knows where it is.
+NOTE_GUI=""
 if [ "$HAVE_GUI" = "1" ]; then
-    GUI_LINE="
-
-The graphical wallet is a separate download, so that a node is not four times
-larger for people who never open a window:
-  wam-qt-$VERSION-$PLATFORM.tar.gz"
+    NOTE_GUI="--with-gui"
     cp "$REPO/COPYING" "$WALLET_DIR/" 2>/dev/null || true
 
-    # WHAT IT NEEDS, READ OUT OF THE BINARY RATHER THAN REMEMBERED.
-    #
-    # This comment used to say: "The node and the miner are self-contained:
-    # the portability gate below holds them to a bare glibc and that is the
-    # whole of their requirement." That was not true and the gate below never
-    # tested it -- it reads symbol versions, which cannot see a DT_NEEDED. The
-    # node loaded libevent and sqlite from the system the whole time, and on
-    # 2026-10-18 it failed to start for Jeeves for exactly that reason. The
-    # sentence was the most confident thing in the file and the only false one.
-    #
-    # check_shared_deps.sh asks the question the sentence assumed, and
-    # build_linux.sh makes the answer true by running depends. The wallet is
-    # still the one that can need Qt -- a user whose machine has none gets a
-    # loader error naming a file, which is the least helpful failure a program
-    # can have, and it is the failure the whole release just made.
-    #
-    # The list is taken from the binary with ldd, so it cannot drift away from
-    # what was actually built. If Qt is ever linked statically this produces
-    # nothing and the sentence disappears with it.
-    #
-    # AND THAT DAY CAME, AND THIS LINE KILLED THE RELEASE ON IT.
-    #
-    # grep exits 1 when it matches nothing, pipefail carries that out of the
-    # pipeline, and set -e kills the shell. So on 2026-10-29, the first build
-    # in which Qt actually came out of depends and wam-qt named no libQt5 at
-    # all, packaging died here -- at the moment the sentence above came true.
-    # The intent was right and the exit status was never handled: the block
-    # below already treats an empty list as "nothing to warn about", which is
-    # the correct behaviour it could not reach.
-    QT_SONAMES="$(ldd "$WALLET_DIR/bin/wam-qt" 2>/dev/null \
-                  | grep -oE 'libQt5[A-Za-z]+\.so\.[0-9]+' | sort -u | tr '\n' ' ' || true)"
-    if [ -n "$QT_SONAMES" ]; then
-        NEEDS="
-WHAT THIS NEEDS ON YOUR MACHINE
--------------------------------
-The node and the miner need nothing but a working glibc. The wallet is
-different: it uses the Qt libraries your distribution ships, and will not
-start without them.
-
-  Debian, Ubuntu:  sudo apt install libqt5gui5 libqt5widgets5 libqt5network5 libqrencode4
-  Fedora:          sudo dnf install qt5-qtbase-gui qrencode-libs
-  Arch:            sudo pacman -S qt5-base qrencode
-
-Read out of this build, it loads: $QT_SONAMES
-If it starts and says a library is missing, that is the line to install.
-"
-    else
-        NEEDS=""
-    fi
-
-    cat > "$WALLET_DIR/README.txt" <<WALLETEOF
-WAM Coin graphical wallet $VERSION -- $PLATFORM
-
-  bin/wam-qt       the wallet, with a window
-$NEEDS
-
-It is the same node underneath: the wallet starts one, keeps the chain in the
-same data directory, and can be used instead of wamd, not beside it. Do not
-run both against one data directory at the same time.
-
-  ./bin/wam-qt
-
-Nothing else is needed. If you already run wamd, stop it first.
-
-Verify what you downloaded before running it:
-  curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
-  curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
-  bash verify_release.sh .
-
-That one command does three things these two did not. It compares the
-signing key against the fingerprint this project publishes, instead of
-trusting whatever key is already in your keyring -- `gpg --verify` exits 0
-for ANY key that signed the file. It refuses a directory holding a file
-SHA256SUMS does not name, which `sha256sum -c` never opens. And it says
-which files it actually checked.
-The fingerprint to check it against is at https://wamcoin.org/security/
-WALLETEOF
+    # It needs nothing installed: what it links that a bare glibc system lacks
+    # was just put in lib/ beside it, and check_shared_deps.sh refuses the
+    # release below if anything is left over.
+    bash "$REPO/scripts/release_note.sh" --platform linux --version "$VERSION" \
+        --part wallet > "$WALLET_DIR/README.txt" \
+        || fail "release_note.sh failed for the wallet"
 fi
 
-cat > "$WORK/stage/wam-coin-$VERSION/RELEASE.txt" <<EOF
-WAM Coin $VERSION -- $PLATFORM
-=====================================================================
-
-RUN A NODE IN FOUR COMMANDS
----------------------------
-
-  1.  Check what you downloaded is what we built, and that we signed it:
-
-          curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
-          curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
-          bash verify_release.sh .
-
-      This file used to print `sha256sum --ignore-missing -c SHA256SUMS`
-      and nothing else. That compares the files SHA256SUMS NAMES. It never
-      opens a file the list does not name, so an archive added beside the
-      genuine ones passed without being looked at -- and it says nothing
-      at all about who signed the list.
-
-      verify_release.sh compares the signing key against the fingerprint
-      published at https://wamcoin.org/security/ before it believes the
-      signature, refuses a directory carrying a file the list does not
-      name, and prints what it checked. If it refuses, do not run
-      anything in that directory.
-
-  2.  Make sure the two libraries are present. On Ubuntu or Debian:
-
-          sudo apt-get install -y libevent-2.1-7t64 libsqlite3-0
-
-      On Ubuntu 22.04 the first is named libevent-2.1-7 instead. That is
-      all this needs; there is no third package.
-
-  3.  Start the node on the test network:
-
-          ./bin/wamd -testnet -daemon
-
-      It finds the network by itself through DNS. Give it a minute.
-
-  4.  Ask it how it is doing:
-
-          ./bin/wam-cli -testnet getblockchaininfo
-          ./bin/wam-cli -testnet getsupplyinfo
-
-That is a full node. It validates every block for itself and trusts
-nobody, including us.
-
-
-TO MINE
--------
-
-  Download the miner package beside this one, then:
-
-      ./wam-miner -o stratum+tcp://pool.wamcoin.org:3333 \\
-                  -u YOUR_WAM_ADDRESS.rig1
-
-  Get an address first:
-
-      ./bin/wam-cli -testnet createwallet mine
-      ./bin/wam-cli -testnet getnewaddress
-
-  TESTNET COINS ARE WORTH NOTHING. They do not carry over to mainnet on
-  15 September 2026. This is for testing the software, and that is all.
-
-
-WHAT IS IN HERE
----------------
-  bin/wamd         the node
-  bin/wam-cli      talk to a running node$GUI_LINE
-  bin/wam-tx       build and inspect raw transactions
-  bin/wam-util     miscellaneous utilities
-  bin/wam-wallet   wallet maintenance, offline
-
-  DEPENDENCIES.txt what this needs installed, and how to check
-  WHITEPAPER.md    the design and its limits
-  SECURITY.md      how to report a vulnerability
-
-
-CHECK OUR CLAIMS RATHER THAN BELIEVING THEM
--------------------------------------------
-
-  ./bin/wam-cli -testnet getsupplyinfo     what the chain says about its money
-  ./bin/wam-cli -testnet getdevfeeinfo     the 5% treasury and when it ends
-  ./bin/wam-cli -testnet getrandomxinfo    the proof-of-work key schedule
-
-  From the source tree, "$PY" scripts/verify_supply.py replays all 33
-  halvings with exact integer arithmetic and asserts the 22,000,000 cap,
-  and "$PY" scripts/patch_upstream.py --list prints every difference
-  from Bitcoin Core with the reason for each.
-
-
-THE FINE PRINT, WHICH IS THE IMPORTANT PART
--------------------------------------------
-
-  These binaries are built for the plain x86-64 baseline and run on any
-  64-bit Intel or AMD processor.
-
-  They are NOT reproducible builds. The checksums prove your download
-  arrived intact; they do not prove it was compiled from this source.
-  If that distinction matters to you -- and for a currency it should --
-  build it yourself. README.md has the steps and it takes about twenty
-  minutes.
-
-  There has been no third-party security audit.
-
-Source:   https://wamcoin.org
-Website:  https://wamcoin.org
-EOF
+bash "$REPO/scripts/release_note.sh" --platform linux --version "$VERSION" \
+    $NOTE_GUI > "$WORK/stage/wam-coin-$VERSION/RELEASE.txt" \
+    || fail "release_note.sh failed"
 
 # ---------------------------------------------------------------------------
 # What will this actually need on a machine that is not this one?
@@ -760,14 +580,23 @@ TARBALL_NODE="wam-coin-$VERSION-$PLATFORM.tar.gz"
 TARBALL_MINER="wam-miner-$VERSION-$PLATFORM.tar.gz"
 TARBALL_WALLET="wam-qt-$VERSION-$PLATFORM.tar.gz"
 
-tar -czf "$OUT/$TARBALL_NODE"  -C "$WORK/stage" "wam-coin-$VERSION"
-tar -czf "$OUT/$TARBALL_MINER" -C "$WORK/stage" "wam-miner-$VERSION"
+# Owned by root, by number. tar would write the login name and the number of
+# whoever packed this, and root unpacking it would hand the programs to the
+# account that has the number there.
+pack() { tar --owner=0 --group=0 --numeric-owner -czf "$OUT/$1" -C "$WORK/stage" "$2"; }
+
+ARCHIVES=("$TARBALL_NODE" "$TARBALL_MINER")
+pack "$TARBALL_NODE"  "wam-coin-$VERSION"
+pack "$TARBALL_MINER" "wam-miner-$VERSION"
 ok "$TARBALL_NODE  ($(( $(stat -c%s "$OUT/$TARBALL_NODE") / 1024 / 1024 )) MB)"
 ok "$TARBALL_MINER  ($(( $(stat -c%s "$OUT/$TARBALL_MINER") / 1024 )) KB)"
 if [ "$HAVE_GUI" = "1" ]; then
-    tar -czf "$OUT/$TARBALL_WALLET" -C "$WORK/stage" "wam-qt-$VERSION"
+    ARCHIVES+=("$TARBALL_WALLET")
+    pack "$TARBALL_WALLET" "wam-qt-$VERSION"
     ok "$TARBALL_WALLET  ($(( $(stat -c%s "$OUT/$TARBALL_WALLET") / 1024 / 1024 )) MB)"
 fi
+( cd "$OUT" && "$PY" "$REPO/scripts/check_builder_name.py" "${ARCHIVES[@]}" ) \
+    || fail "an archive names the person who built it"
 
 # ---------------------------------------------------------------------------
 step "4d. instructions the machine downloading this may not have"
@@ -810,50 +639,19 @@ fi
 cat "$OUT/SHA256SUMS" | sed 's/^/  /'
 
 # ---------------------------------------------------------------------------
-step "6. signature"
-
-# The fingerprint published in SECURITY.md, and nowhere else.
-SIGNING_KEY="4BD4A8D3AFD43F5CBCB500E23798462FE00ADBA4"
-
-# Until 3 September 2026 this script ended by printing "sign it" as advice.
-# Advice at the end of a script is a step that gets skipped on the night it
-# matters, and an unsigned release is one a stranger cannot tell from a
-# substituted one. It signs, or it says loudly that it did not.
-if ! command -v gpg >/dev/null 2>&1; then
-    echo "  ${YLW:-}gpg is not installed -- THIS RELEASE IS UNSIGNED${OFF:-}"
-elif ! gpg --list-secret-keys "$SIGNING_KEY" >/dev/null 2>&1; then
-    echo "  the signing key $SIGNING_KEY is not on this machine."
-    echo "  THIS RELEASE IS UNSIGNED. Do not publish it."
-else
-    ( cd "$OUT" && gpg --batch --yes --local-user "$SIGNING_KEY" \
-        --detach-sign --armor --output SHA256SUMS.asc SHA256SUMS )
-    if [ -s "$OUT/SHA256SUMS.asc" ]; then
-        echo "  SHA256SUMS.asc written"
-        # Verified here, not assumed. A signature that does not verify is
-        # worse than none: it is published, it looks like protection, and it
-        # fails in the hands of the first person who checks it.
-        if gpg --verify "$OUT/SHA256SUMS.asc" "$OUT/SHA256SUMS" 2>&1 \
-             | grep -q "Good signature"; then
-            echo "  and it verifies against the published key"
-        else
-            fail "the signature was written but does not verify"
-        fi
-    else
-        fail "signing produced nothing -- do not publish this release"
-    fi
-fi
-
+# NOTHING IS SIGNED HERE, WHATEVER KEYS THIS MACHINE HAS.
+#
+# One signature covers the nine files of a release. scripts/sign_release.sh
+# makes it, by the founder's hand, from the key on the USB stick. This list
+# holds one system of three, and a signature over it would look like the whole.
 echo
 echo "=================================================================="
-echo " Release staged in $OUT"
+echo " Staged in $OUT, and not signed"
 echo
-echo " Publish them together:"
 echo "   $TARBALL_NODE"
 echo "   $TARBALL_MINER"
 [ "$HAVE_GUI" = "1" ] && echo "   $TARBALL_WALLET"
 echo "   SHA256SUMS"
-echo "   SHA256SUMS.asc     <- without this the other three prove nothing"
 echo
-echo " Anyone can then check the download with one command:"
-echo "   bash scripts/verify_release.sh <the directory they downloaded into>"
+echo " Windows and macOS join it before it is signed: docs/RELEASING.md."
 echo "=================================================================="

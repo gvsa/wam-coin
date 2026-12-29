@@ -7,6 +7,15 @@
 # ===========================================================================
 #
 #      bash scripts/test/test_platform_consensus.sh <dir-with-wamd-and-wam-cli>
+#      bash scripts/test/test_platform_consensus.sh <dir> --from <a blocks folder>
+#
+#  WITH --from, NOTHING IS CONNECTED TO. The blocks come out of a copy of
+#  another node's testnet3/blocks and are validated one by one from genesis,
+#  signatures included, with the network switched off. It answers the same
+#  question, and it is the way on a personal computer, whose address does not
+#  belong in anybody's list of nodes. Give two platforms the same folder and
+#  the last two lines they print, the tip and the hash of the whole coin set,
+#  have to be the same.
 #
 #  WHY COMPILING IS NOT THE GATE
 #
@@ -84,8 +93,12 @@ ok()   { printf '  %sok%s    %s\n' "$GRN" "$OFF" "$*"; }
 bad()  { printf '  %sFAIL%s  %s\n' "$RED" "$OFF" "$*"; }
 warn() { printf '  %s!!%s    %s\n' "$YLW" "$OFF" "$*"; }
 
-BIN_DIR="${1:-}"
-[ -n "$BIN_DIR" ] || { printf 'usage: %s <dir-with-wamd-and-wam-cli>\n' "${0##*/}" >&2; exit 2; }
+BIN_DIR="${1:-}"; BLOCKS=""
+[ "${2:-}" = "--from" ] && BLOCKS="${3:?--from needs a blocks folder}"
+[ -n "$BIN_DIR" ] || { printf 'usage: %s <dir-with-wamd-and-wam-cli> [--from <blocks folder>]\n' "${0##*/}" >&2; exit 2; }
+if [ -n "$BLOCKS" ] && ! ls "$BLOCKS"/blk*.dat >/dev/null 2>&1; then
+    printf 'no blk*.dat in %s\n' "$BLOCKS" >&2; exit 2
+fi
 [ -d "$BIN_DIR" ] || { printf 'not a directory: %s\n' "$BIN_DIR" >&2; exit 2; }
 [ -f "$KNOWN" ]   || { printf 'missing %s\n' "$KNOWN" >&2; exit 2; }
 
@@ -176,9 +189,20 @@ printf '  rpc port %s -- the default is taken on any machine already running a n
 # The seeds are named explicitly. Leaving it to DNS would make a DNS problem
 # look like a consensus problem, and the question being asked is about the
 # binary.
+if [ -n "$BLOCKS" ]; then
+    # xor.dat goes along: the files are written through that key, and without
+    # it the node reads noise and calls it an empty chain.
+    mkdir -p "$DATADIR/testnet3/blocks"
+    cp "$BLOCKS"/blk*.dat "$DATADIR/testnet3/blocks/" || exit 2
+    [ -f "$BLOCKS/xor.dat" ] && cp "$BLOCKS/xor.dat" "$DATADIR/testnet3/blocks/"
+    SOURCE=(-networkactive=0 -dnsseed=0 -fixedseeds=0 -reindex -assumevalid=0)
+    HOW="from the blocks it was given, with its network off"
+else
+    SOURCE=(-addnode=169.58.159.165 -addnode=5.223.52.200)
+    HOW="from genesis, over the real network"
+fi
 "$WAMD" -testnet -datadir="$DATADIR_NATIVE" -rpcport="$RPCPORT" \
-        -addnode=169.58.159.165 -addnode=5.223.52.200 \
-        -listen=0 -printtoconsole=0 \
+        "${SOURCE[@]}" -listen=0 -printtoconsole=0 \
         > "$DATADIR/node.out" 2>&1 &
 NODE_PID=$!
 
@@ -200,21 +224,27 @@ while [ "$ELAPSED" -lt "$TIMEOUT_SEC" ]; do
     case "$H" in
         ''|*[!0-9]*) printf '.' ; continue ;;
     esac
+    # Given blocks, it goes to the end of them: when two looks in a row see the
+    # same height, past the last one that will be asked about.
+    if [ -n "$BLOCKS" ]; then
+        [ "$HEIGHT" -ge "$TARGET" ] && [ "$H" = "$HEIGHT" ] && break
+    fi
     HEIGHT="$H"
     printf '\r  syncing  height %-8s (%ss)' "$HEIGHT" "$ELAPSED"
-    [ "$HEIGHT" -ge "$TARGET" ] && break
+    [ -z "$BLOCKS" ] && [ "$HEIGHT" -ge "$TARGET" ] && break
 done
 echo
 
 if [ "$HEIGHT" -lt "$TARGET" ]; then
     bad "reached only height $HEIGHT of $TARGET in ${TIMEOUT_SEC}s"
     echo
-    echo "        This is not necessarily a consensus failure -- it may be a"
-    echo "        network one. The last lines the node wrote:"
+    [ -n "$BLOCKS" ] \
+        && echo "        No network was involved. The last lines the node wrote:" \
+        || echo "        It may be the network and not the binary. The node's last lines:"
     tail -20 "$DATADIR"/testnet*/debug.log 2>/dev/null | sed 's/^/          /'
     exit 1
 fi
-ok "synced to height $HEIGHT from genesis, over the real network"
+ok "validated to height $HEIGHT, $HOW"
 
 echo
 FAILED=0
@@ -248,6 +278,9 @@ fi
 if [ "$FAILED" -eq 0 ]; then
     printf ' %s%severy one of %d blocks matches the running chain%s\n' \
         "$GRN" "$BLD" "$CHECKED" "$OFF"
+    ask() { "$CLI" -testnet -datadir="$DATADIR_NATIVE" -rpcport="$RPCPORT" "$@" 2>/dev/null </dev/null | tr -d '\r'; }
+    printf ' tip   %s %s\n' "$(ask getblockcount)" "$(ask getbestblockhash)"
+    printf ' coins %s\n' "$(ask gettxoutsetinfo muhash | sed -n 's/.*"muhash": "\([0-9a-f]*\)".*/\1/p')"
     echo "=================================================================="
     echo
     exit 0

@@ -253,6 +253,7 @@ function keyset() {
         pplns: `${p}:pplns`,
         hashrate: `${p}:hashrate`,
         winners: `${p}:blocks:winners`,
+        proofs: `${p}:pow:credited`,
         poolfees: `${p}:poolfees`,
         done: `${p}:payments:done`,
         paid: `${p}:paid`,
@@ -449,16 +450,22 @@ function isError(v, what) {
 
     // ---- the share credit, and the money going out ------------------------
 
+    const MEMORY = 100;
+    const credit = (k, proof, block, now) => r.script('wamCreditShare',
+        [k.pow, k.round, k.pplns, k.hashrate, k.winners, k.proofs],
+        [proof, ADDR, '4', `entry-${proof}-${now}`, '100', String(now), block,
+         String(MEMORY)]);
+
     await test('a refused share credit takes no claim on the proof', async () => {
         const k = keyset();
         await r.cmd('SET', k.pplns, 'not-a-list');
 
-        const said = await r.script('wamCreditShare',
-            [k.pow, k.round, k.pplns, k.hashrate, k.winners],
-            [HASH, ADDR, '0.0000077', 'entry', '100', String(Date.now()), HASH]);
+        const said = await credit(k, HASH, HASH, 1000);
         isError(said, 'wamCreditShare with a wrong-typed pplns');
         assert.strictEqual(await r.cmd('EXISTS', k.winners), 0,
             'the block remembers a share that nobody was credited for');
+        assert.strictEqual(await r.cmd('EXISTS', k.proofs), 0,
+            'the proof is remembered and the work was not credited');
 
         assert.strictEqual(await r.cmd('SISMEMBER', k.pow, HASH), 0,
             'the proof is claimed and the work was not credited; the miner is '
@@ -468,13 +475,11 @@ function isError(v, what) {
     await test('the share that found a block is credited once, whatever round it is',
                async () => {
         const k = keyset();
-        const keys = [k.pow, k.round, k.pplns, k.hashrate, k.winners];
-        const share = (proof, block) => r.script('wamCreditShare', keys,
-            [proof, ADDR, '4', `entry-${proof}`, '100', String(Date.now()), block]);
+        const share = (proof, block) => credit(k, proof, block, 1000);
 
         assert.strictEqual(await share('p1', HASH), 1);
-        // another block closes the round, and the proofs in it go too
-        await r.cmd('DEL', k.round, k.pow);
+        // another block closes the round, and nothing else is left to refuse it
+        await r.cmd('DEL', k.round, k.pow, k.proofs);
 
         assert.strictEqual(await share('p1', HASH), 0,
             'the same share was credited to a second round');
@@ -487,6 +492,44 @@ function isError(v, what) {
         assert.strictEqual(await share('p3', ''), 1);
         assert.strictEqual(await r.cmd('HGET', k.round, ADDR), '8');
         assert.strictEqual(await r.cmd('SCARD', k.winners), 1);
+    });
+
+    // Reported by Sayuri Jo, 8 December 2026: the proofs went with the round
+    // and the window kept the shares they had been counted for.
+    await test('a proof is counted once, and the block that closes its round changes nothing',
+               async () => {
+        const k = keyset();
+        assert.strictEqual(await credit(k, 'p1', '', 1000), 1);
+        assert.strictEqual(await r.script('wamRecordBlock',
+            [k.pending, k.round, k.pow, k.poolfees], [HASH, RECORD, '0']), 1);
+        assert.strictEqual(await r.cmd('EXISTS', k.pow), 0,
+            'the round is still open, so this says nothing about the next one');
+
+        assert.strictEqual(await credit(k, 'p1', '', 1001), 0,
+            'one unit of work was credited in two rounds');
+        assert.strictEqual(await r.cmd('LLEN', k.pplns), 1);
+        assert.strictEqual(await r.cmd('EXISTS', k.round), 0);
+        assert.strictEqual(await credit(k, 'p2', '', 1001), 1,
+            'honest work after the block was refused');
+    });
+
+    await test('the memory of proofs is emptied by the clock', async () => {
+        const k = keyset();
+        await credit(k, 'p1', '', 1000);
+        await credit(k, 'p2', '', 1000 + MEMORY - 1);
+        assert.strictEqual(await r.cmd('ZCARD', k.proofs), 2);
+        await credit(k, 'p3', '', 1000 + MEMORY);
+        assert.deepStrictEqual(await r.cmd('ZRANGE', k.proofs, '0', '-1'), ['p2', 'p3']);
+    });
+
+    await test('a memory of proofs that is not one refuses, and claims nothing',
+               async () => {
+        const k = keyset();
+        await r.cmd('SET', k.proofs, 'not-a-sorted-set');
+        isError(await credit(k, 'p1', '', 1000), 'a wrong-typed memory of proofs');
+        for (const key of [k.pow, k.round, k.pplns, k.hashrate]) {
+            assert.strictEqual(await r.cmd('EXISTS', key), 0, `${key} was written`);
+        }
     });
 
     await test('a refused payment commit keeps the marker that pauses the pool',

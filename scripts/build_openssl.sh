@@ -78,6 +78,7 @@ warn() { printf '  %s!!%s    %s\n' "$YLW" "$OFF" "$*" >&2; }
 die()  { printf '\n  %sFAIL%s  %s\n\n' "$RED" "$OFF" "$*" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$HERE/scripts/lib/try_again.sh"
 
 # --- the pin ---------------------------------------------------------------
 #
@@ -87,6 +88,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OSSL_VERSION="3.5.10"
 OSSL_SHA256="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
 OSSL_URL="https://github.com/openssl/openssl/releases/download/openssl-${OSSL_VERSION}/openssl-${OSSL_VERSION}.tar.gz"
+
+# Each one is explained where it is used, under "configure and build".
+OSSL_OPTIONS="no-shared no-asm no-tests no-docs no-legacy no-comp no-weak-ssl-ciphers no-autoload-config no-dso no-engine"
 
 TARGET=""
 BUILD_DIR="${BUILD_DIR:-$HERE/build}"
@@ -125,8 +129,15 @@ esac
 WORK="$BUILD_DIR/openssl"
 SRC_DIR="$WORK/openssl-$OSSL_VERSION"
 TARBALL="$WORK/openssl-$OSSL_VERSION.tar.gz"
-PREFIX="$WORK/$TARGET-$OSSL_VERSION"
-BUILD_SUB="$WORK/build-$TARGET-$OSSL_VERSION"
+# The macOS these archives are compiled for is part of their name, for the
+# reason the version is: asked for another one, this must not answer with a
+# library built for the last.
+FLOOR=""
+case "$TARGET" in
+    macos-*) [ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ] && FLOOR="-min$MACOSX_DEPLOYMENT_TARGET" ;;
+esac
+PREFIX="$WORK/$TARGET-$OSSL_VERSION$FLOOR"
+BUILD_SUB="$WORK/build-$TARGET-$OSSL_VERSION$FLOOR"
 
 printf '\n==================================================================\n' >&2
 printf ' %sOpenSSL %s, static, no-asm%s  (%s)\n' "$BLD" "$OSSL_VERSION" "$OFF" "$CONFIG_TARGET" >&2
@@ -136,8 +147,10 @@ printf '==================================================================\n\n' 
 #
 # The prefix carries the version in its name, so a bump cannot be answered by
 # a stale tree: a new version is a new directory and the old one is simply
-# not consulted.
+# not consulted. The options are written inside it, and a library built with
+# other ones is built again.
 if [ "$FORCE" = "0" ] \
+   && [ "$(cat "$PREFIX/options" 2>/dev/null)" = "$OSSL_OPTIONS" ] \
    && [ -f "$PREFIX/lib/libssl.a" ] && [ -f "$PREFIX/lib/libcrypto.a" ] \
    && [ -f "$PREFIX/include/openssl/ssl.h" ]; then
     ok "already built    $PREFIX"
@@ -151,10 +164,10 @@ mkdir -p "$WORK" || die "could not create $WORK"
 if [ ! -f "$TARBALL" ]; then
     log "fetching openssl-$OSSL_VERSION.tar.gz"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --max-time 300 -o "$TARBALL.part" "$OSSL_URL" \
+        try_again curl -fsSL --max-time 300 -o "$TARBALL.part" "$OSSL_URL" \
             || die "could not download $OSSL_URL"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$TARBALL.part" "$OSSL_URL" \
+        try_again wget -q -O "$TARBALL.part" "$OSSL_URL" \
             || die "could not download $OSSL_URL"
     else
         die "neither curl nor wget is here, and the source has to come from somewhere"
@@ -213,14 +226,22 @@ fi
 #                         nobody should negotiate is surface for nothing
 #  no-comp                TLS compression is CRIME; it has no business here
 #  no-weak-ssl-ciphers    says what it is
+#  no-autoload-config     OpenSSL opens <openssldir>/openssl.cnf by itself and
+#  no-dso no-engine       loads any library that file names. On Windows that
+#                         folder is at the root of the drive, where every
+#                         account may create one, so another person's code
+#                         could run inside this miner. It reads no such file
+#                         now, on any system, and has no code left to load a
+#                         library with. check_miner_tls.sh asks the finished
+#                         program
 #  --openssldir           the OPENSSLDIR compiled into the library. It is
 #                         deliberately the most common Linux path rather than
 #                         something under build/: miner/src/tls.h loads the
 #                         defaults FIRST and then adds every store a
 #                         distribution actually ships, so this is one
 #                         candidate among several and never the only one. On
-#                         Windows it is meaningless and the certificates come
-#                         from the system store instead.
+#                         Windows the certificates come from the system store
+#                         instead.
 rm -rf "$BUILD_SUB"
 mkdir -p "$BUILD_SUB" || die "could not create $BUILD_SUB"
 
@@ -230,7 +251,7 @@ INST_LOG="$BUILD_SUB/install.log"
 
 CONF_ARGS=(
     "$CONFIG_TARGET"
-    no-shared no-asm no-tests no-docs no-legacy no-comp no-weak-ssl-ciphers
+    $OSSL_OPTIONS
     --prefix="$PREFIX"
     --openssldir=/etc/ssl
 )
@@ -268,6 +289,7 @@ fi
 [ -f "$PREFIX/lib/libssl.a" ]    || die "no libssl.a under $PREFIX/lib"
 [ -f "$PREFIX/lib/libcrypto.a" ] || die "no libcrypto.a under $PREFIX/lib"
 [ -f "$PREFIX/include/openssl/ssl.h" ] || die "no headers under $PREFIX/include"
+printf '%s\n' "$OSSL_OPTIONS" > "$PREFIX/options"
 
 # -L, because lib/ may be the symlink to lib64 made just above, and du on a
 # symlink measures the link.

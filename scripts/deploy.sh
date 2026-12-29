@@ -165,9 +165,10 @@ for h in "${HOSTS[@]}"; do
         ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes "root@$h" '
             install -m 755 /opt/wam/scripts/wam-facts.sh /usr/local/bin/wam-facts
             install -m 755 /opt/wam/scripts/wam-maint.sh /usr/local/bin/wam-maint
-            for f in wam-backup.sh wam-concentration-log.sh; do
-                [ -f "/usr/local/bin/$f" ] || continue
-                install -m 755 "/opt/wam/deploy/$f" "/usr/local/bin/$f"
+            . /opt/wam/scripts/lib/installed_helpers.sh
+            for f in $INSTALLED_HELPERS; do
+                [ -f "/usr/local/bin/${f##*/}" ] || continue
+                install -m 755 "/opt/wam/deploy/$f" "/usr/local/bin/${f##*/}"
             done
         ' >/dev/null 2>&1
         if [ "$before" = "$SHORT" ]; then

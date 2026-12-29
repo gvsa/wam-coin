@@ -194,16 +194,31 @@ function attachAtomic(fake, hash, list, store) {
     // a proof already counted returns 0 and writes nothing, whether it
     // arrived twice from a miner, from a race, or from the client re-sending
     // a command whose reply was lost.
+    //
+    // The proofs that outlive their round are kept here, proof -> when it was
+    // counted. Nothing in the pool reads that key outside the script; a test
+    // that has to look at it calls _proofs.
+    const proofs = new Map();
+    fake._proofs = (key) => {
+        if (!proofs.has(key)) proofs.set(key, new Map());
+        return proofs.get(key);
+    };
     fake[CREDIT_SHARE_NAME] =
-        async (powKey, roundKey, pplnsKey, hashrateKey, winnersKey,
-               proof, worker, difficulty, entry, windowSize, now, block) => {
+        async (powKey, roundKey, pplnsKey, hashrateKey, winnersKey, creditedKey,
+               proof, worker, difficulty, entry, windowSize, now, block, memory) => {
             if (fake._shareFails) {
                 throw new Error(typeof fake._shareFails === 'string'
                     ? fake._shareFails : 'the share accounting was refused');
             }
             if (block !== '' && sets(winnersKey).has(block)) return 0;
+            const remembered = fake._proofs(creditedKey);
+            if (remembered.has(proof)) return 0;
             if (sets(powKey).has(proof)) return 0;
             sets(powKey).add(proof);
+            remembered.set(proof, Number(now));
+            for (const [old, when] of remembered) {
+                if (when <= Number(now) - Number(memory)) remembered.delete(old);
+            }
             if (block !== '') sets(winnersKey).add(block);
             // a number, not a string: this mirrors HINCRBYFLOAT, which is
             // what the doubles that read this field implement themselves
