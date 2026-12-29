@@ -34,13 +34,10 @@
 
 #pragma once
 
-#include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <deque>
-#include <fstream>
-#include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -49,21 +46,6 @@
 #include "util.h"
 
 namespace wam {
-
-/**
- * The most the remembered templates may hold, in bytes.
- *
- * A job is kept so that a share arriving against it can still be turned into
- * a block, which is two generations of the chain -- a handful of entries on
- * any real network. The cap is a backstop against a peer that chooses the
- * size, and 256 MiB is far above anything honest. See Refresh().
- */
-// A test may lower it; nothing else should. A bound that cannot be
-// exercised is a bound nobody has seen work.
-#ifndef WAM_MINER_MAX_ISSUED_BYTES
-#define WAM_MINER_MAX_ISSUED_BYTES 256u * 1024u * 1024u
-#endif
-constexpr size_t kMaxIssuedBytes = WAM_MINER_MAX_ISSUED_BYTES;
 
 class SoloSession {
 public:
@@ -86,89 +68,32 @@ public:
                 m_rpc.Call("getblocktemplate", "[{\"rules\":[\"segwit\"]}]");
             SoloTemplate st = BuildSoloTemplate(t, m_address, m_net, m_signature,
                                                 m_extranonce1, 4);
-            const bool isNew = st.prevHashHex != m_current.prevHashHex ||
-                               st.job.height  != m_current.job.height;
+            // Whether the TIP moved and whether the WORK changed are two
+            // questions. Asked through the static predicates below, so the
+            // answers can be read back in a test without a node.
+            const bool tipMoved = TipMoved(st, m_current);
+            m_isNew = ShouldPublish(st, m_current, m_haveTemplate);
 
-            // A NEW ID ONLY FOR NEW WORK, AND A JOB IS KEPT WHILE IT CAN
-            // STILL BE MINED.
-            //
-            // Two templates at the same height can carry different
-            // transactions, so a worker solving the older one must be given
-            // the transactions THAT job promised -- hence ids at all. But the
-            // node answers every poll whether or not anything moved, and
-            // minting an id per reply meant a job that no worker had finished
-            // was already being forgotten.
-            //
-            // What that cost, on 2026-09-26: a miner solved height 7838
-            // ninety-nine seconds after starting and this code refused to send
-            // the block, because the job it had been hashing was one of eight
-            // that had scrolled out of a deque bounded by COUNT. The poll is
-            // five seconds, so the memory was forty seconds; a worker holds a
-            // job until the tip moves, which is two minutes. Roughly two
-            // blocks in three were unsendable, on the feature this release was
-            // built for.
-            //
-            // So: an unchanged template keeps the id it already has and adds
-            // nothing, and what is retained is bounded by RELEVANCE instead --
-            // every job for the current tip, plus the one before it. Jobs for
-            // an older tip are dropped because they cannot be mined any more:
-            // a block on a grandparent is not a competitor, it is nothing. The
-            // previous tip is kept because a block solved against it moments
-            // after the tip moved IS a competitor at the same height, and has
-            // won races before.
-            if (m_haveTemplate && SameWork(st, m_current)) {
-                st.job.jobId = m_current.job.jobId;
-            } else {
+            // A NEW ID ONLY FOR NEW WORK. The node answers every poll whether
+            // or not anything moved, and an unchanged template is the job the
+            // workers already have -- with the body they already have, so that
+            // an idle chain does not hold two copies of one block.
+            if (m_isNew) {
                 st.job.jobId = std::to_string(st.job.height) + "." +
                                std::to_string(++m_serial);
-                std::lock_guard<std::mutex> lock(m_mutex);
-                m_issued.push_back({st.job.jobId, st.prevHashHex, st.txs});
-                if (st.prevHashHex != m_prevTipHex) {
-                    // The tip moved. What was current is now the generation
-                    // behind it, and anything older than that goes.
-                    const std::string grandparent = m_olderTipHex;
-                    m_olderTipHex = m_prevTipHex;
-                    m_prevTipHex  = st.prevHashHex;
-                    if (!grandparent.empty()) {
-                        for (auto it = m_issued.begin(); it != m_issued.end(); ) {
-                            it = (it->prevHashHex != m_prevTipHex &&
-                                  it->prevHashHex != m_olderTipHex)
-                                 ? m_issued.erase(it) : it + 1;
-                        }
-                    }
-                }
-                // A backstop, not the policy. Two generations of an idle
-                // chain is a handful of entries; this only ever fires if a
-                // mempool churns hard enough to mint thousands of templates
-                // between blocks, and it drops the oldest, which is the least
-                // likely to still be under a worker.
-                //
-                // AND A COUNT IS NOT A SIZE.
-                //
-                // Each entry holds that template's whole transaction set, so
-                // 4,096 of them is 4,096 times whatever the other end chose
-                // to send -- about 400 MB at 100 KB a template and 4 GB at
-                // one megabyte. Measured by Martam, 13 November 2026: a
-                // hundred refreshes of a 100 KB template on an unmoving tip
-                // took the miner from 3.4 MB to 15.2 MB, linear, with the
-                // count cap nowhere near firing.
-                //
-                // The honest bound is bytes, because bytes are what the
-                // other end chooses. 256 MiB is far above two generations of
-                // a real chain and far below hurting a machine that mines.
-                while (m_issued.size() > 4096) m_issued.pop_front();
-
-                size_t held = 0;
-                for (const auto& e : m_issued) held += IssuedBytes(e);
-                while (held > kMaxIssuedBytes && m_issued.size() > 1) {
-                    held -= IssuedBytes(m_issued.front());
-                    m_issued.pop_front();
-                }
+            } else {
+                st.job.jobId = m_current.job.jobId;
+                st.job.txs   = m_current.job.txs;
             }
+
+            // cleanJobs is the tip question, because that is what it means to
+            // a miner: throw away work in progress. A same-tip template is
+            // better work, not different work, and the line main.cpp prints
+            // reads "(new block)" off this flag.
+            st.job.cleanJobs = tipMoved;
 
             m_current = std::move(st);
             m_haveTemplate = true;
-            m_isNew = isNew;
             return true;
         } catch (const std::exception& e) {
             error = e.what();
@@ -176,29 +101,42 @@ public:
         }
     }
 
-    bool HaveTemplate() const { return m_haveTemplate; }
+    /**
+     * Has the chain tip moved under us?
+     *
+     * This is what cleanJobs means to a miner: throw away work in progress,
+     * because the block it was for is gone.
+     */
+    static bool TipMoved(const SoloTemplate& fresh, const SoloTemplate& held)
+    {
+        return fresh.prevHashHex != held.prevHashHex ||
+               fresh.job.height  != held.job.height;
+    }
 
     /**
-     * Can a solution for this job still be turned into a block?
+     * Should the workers be given this template?
      *
-     * Submit() answers this implicitly by throwing, which is the wrong moment
-     * to find out: by then the proof of work exists and is about to be
-     * discarded. Exposed so it can be asserted in a test instead of being
-     * discovered by a miner losing a block.
+     * THE TIP MOVING AND THE WORK CHANGING ARE NOT THE SAME EVENT.
+     *
+     * Refresh used to publish on the tip test alone, so a template on the
+     * SAME tip with a different transaction set was recorded, kept, and never
+     * handed to anybody. The workers hashed a header the node had already
+     * improved on, for up to a whole block.
+     *
+     * SameWork is the comparison that owns this question -- it was written
+     * for the job-forgetting bug of 2026-09-26 and lists what makes work
+     * different -- so this asks it rather than repeating any part of it.
+     *
+     * Reported by mpit, 10 December 2026.
      */
-    bool KnowsJob(const std::string& jobId) const
+    static bool ShouldPublish(const SoloTemplate& fresh, const SoloTemplate& held,
+                              bool haveTemplate)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        for (const auto& e : m_issued) if (e.jobId == jobId) return true;
-        return false;
+        return !haveTemplate || !SameWork(fresh, held);
     }
 
-    /** How many jobs are still submittable. For tests and diagnostics. */
-    size_t IssuedCount() const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_issued.size();
-    }
+    bool HaveTemplate() const { return m_haveTemplate; }
+
     bool WasNew() const { return m_isNew; }
     const SoloTemplate& Current() const { return m_current; }
 
@@ -229,7 +167,7 @@ public:
         WriteLE32(header + 76, 0);          // no proof of work is being claimed
 
         const Bytes coinbase = SerializeCoinbaseWithWitness(job, en2);
-        const Bytes block    = SerializeBlock(header, coinbase, m_current.txs);
+        const Bytes block    = SerializeBlock(header, coinbase, *job.txs);
         const std::string hex = ToHex(block);
         if (blockHexOut) *blockHexOut = hex;
 
@@ -243,16 +181,31 @@ public:
      * Hand a solved block to the node.
      *
      * `job` is the job the worker actually hashed, which may be older than
-     * the template held here if a new block arrived mid-hash. It carries
-     * everything the block needs, so it is used rather than m_current: a
-     * block built from a different template than the one that was hashed
-     * would have a merkle root that does not match its own header.
+     * the template held here if a new one arrived mid-hash. It carries
+     * everything the block needs, its transactions included, so it is used
+     * rather than m_current: a block built from a different template than the
+     * one that was hashed has a body that does not match its own header.
      *
-     * The transactions are looked up by the job's own id for the same reason.
-     * Reaching for the CURRENT template's transactions instead builds a block
-     * whose body does not match the merkle root in its header -- rare, since
-     * it needs the mempool to move between handing out the job and solving
-     * it, and silent when it is not rare enough.
+     * A JOB CARRIES ITS OWN TRANSACTIONS. THIS SESSION USED TO REMEMBER THEM
+     * FOR IT, AND EVERY BOUND ON THAT MEMORY WAS WRONG IN ONE DIRECTION.
+     *
+     *   the last 8 jobs       26 September 2026: a miner solved height 7838
+     *                         and this function refused to send it, because
+     *                         the job he was hashing had scrolled out.
+     *   4,096 jobs            13 November, Martam: a count is not a size, and
+     *                         every entry held a whole block's transactions.
+     *   256 MiB, oldest out   26 November, Radenlingga: the oldest is the one
+     *                         being hashed. The loss of September again.
+     *   256 MiB, but never    10 December, mpit: while the tip stands still
+     *   a job for this tip    that is every job there is, so the bound could
+     *                         not drop anything and memory grew until the
+     *                         process died.
+     *
+     * The right bound was never a number. What has to be kept is what a worker
+     * is holding, and only the worker knows what that is -- so the body is
+     * shared with his copy of the job, and goes when the last copy does.
+     * Nothing is looked up here, so nothing can be missing; and what is held
+     * is the current template and whatever is still under a thread.
      *
      * `blockHexOut` receives the exact bytes sent, whatever the answer. A
      * rejected block is a solved block thrown away; keeping what was sent is
@@ -262,18 +215,10 @@ public:
                        uint32_t nonce, const uint8_t hashedHeader[80],
                        std::string* blockHexOut = nullptr)
     {
-        std::vector<TemplateTx> txs;
-        bool known = false;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (const auto& e : m_issued) {
-                if (e.jobId == job.jobId) { txs = e.txs; known = true; break; }
-            }
-        }
-        if (!known) {
+        if (!job.txs) {
             throw std::runtime_error(
-                "job " + job.jobId + " is no longer held, so the transactions "
-                "it was built from are unknown. The block is not sent rather "
+                "job " + job.jobId + " carries no transactions, so it was not "
+                "built from a node's template. The block is not sent rather "
                 "than sent wrong.");
         }
 
@@ -299,7 +244,7 @@ public:
         }
 
         const Bytes coinbase = SerializeCoinbaseWithWitness(job, extranonce2);
-        const Bytes block    = SerializeBlock(header, coinbase, txs);
+        const Bytes block    = SerializeBlock(header, coinbase, *job.txs);
         const std::string hex = ToHex(block);
         if (blockHexOut) *blockHexOut = hex;
 
@@ -322,29 +267,6 @@ private:
     bool         m_haveTemplate = false;
     bool         m_isNew        = false;
 
-    // Workers submit from their own threads, so the issued list is shared.
-    //
-    // The tip each job was built on is kept beside it, because what decides
-    // whether a job is still worth remembering is whether it can still become
-    // a block -- not how many templates have arrived since.
-    struct IssuedJob {
-        std::string             jobId;
-        std::string             prevHashHex;
-        std::vector<TemplateTx> txs;
-    };
-
-    /** What one remembered job costs, near enough to bound it. */
-    static size_t IssuedBytes(const IssuedJob& j)
-    {
-        size_t n = j.jobId.size() + j.prevHashHex.size()
-                 + j.txs.size() * sizeof(TemplateTx);
-        for (const auto& t : j.txs) n += t.data.size();
-        return n;
-    }
-    mutable std::mutex m_mutex;
-    std::deque<IssuedJob> m_issued;
-    std::string m_prevTipHex;    // tip the newest job was built on
-    std::string m_olderTipHex;   // the one before it, still submittable
     uint64_t m_serial = 0;
 };
 

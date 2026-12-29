@@ -30,9 +30,9 @@ the day it was written, and its header has always said why:
 
     Everything else here can be true while the published release is not. The
     signing key can be present, package_release.sh can sign correctly, the
-    local files can verify perfectly -- and the asset uploaded to GitHub two
-    weeks ago can still be the unsigned one, because uploading is a manual
-    step and manual steps get half-done.
+    local files can verify perfectly -- and the file uploaded two weeks ago
+    can still be the unsigned one, because uploading is a manual step and
+    manual steps get half-done.
 
 The check was right, was written down, and ran only when a person happened to
 run the sweep. Nothing asked it at the moment it mattered. This is the timer
@@ -52,7 +52,7 @@ more when it recovers -- because the Germany rehearsal on 11 September proved
 that the missing half of an alert is not "something broke" but "it is over".
 
 Exit 2 from the check means the question could not be asked: no gpg, no curl,
-GitHub unreachable. That is neither a pass nor a finding. It is reported and
+the server unreachable. That is neither a pass nor a finding. It is reported and
 nothing is sent, and the question is asked again on the next run.
 """
 
@@ -141,7 +141,7 @@ def main():
 
     if code is None or code == 2:
         # Could not ask. Not a pass, not a finding, and nothing is sent: a
-        # watcher that alarms because GitHub was slow is a watcher that gets
+        # watcher that alarms because a server was slow is a watcher that gets
         # muted, and a muted watcher is worse than none.
         print(f"the check could not run -- nothing was compared\n{said}")
         return 2
@@ -178,8 +178,7 @@ def main():
     # code == 1: it is published, and it does not verify.
     if not state.get("alarmed"):
         state.update(alarmed=True, since=now)
-        msg = ("ALARM  the release on the GitHub releases page DOES NOT "
-               "VERIFY.\n"
+        msg = ("ALARM  the release on our download page DOES NOT VERIFY.\n"
                f"{said}\n"
                "Anyone downloading it and following our own instructions is "
                "being told the signature is not valid and not to run the "
@@ -188,9 +187,9 @@ def main():
                "replaced while SHA256SUMS was not, or an archive named in the "
                "list that was never attached. Check with:\n"
                "    bash scripts/check_release_signed.sh\n"
-               "If it cannot be fixed within a few minutes, set the release "
-               "back to Draft: a link that 404s is better than a page telling "
-               "people our file is forged.")
+               "If it cannot be fixed within a few minutes, move that "
+               "version's directory out of downloads: a link that 404s is "
+               "better than a page telling people our file is forged.")
         print(msg)
         notify(msg, a.dry_run)
     else:

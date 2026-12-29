@@ -189,13 +189,9 @@ def main():
         print("  --dry-run: nothing was written\n")
         return 0
 
-    print(f"  {len(touched)} file(s) written. Next:\n")
-    print(f"    git add -A && git commit")
-    print(f"    git tag -a v{v} -m ...        # the tag message is the release note")
-    print(f"    git push origin main && git push origin v{v}\n")
-    print("  check_docs_version.py will fail until the release is published.")
-    print("  That is the correct order: the documents name the tag, the tag is")
-    print("  built from the documents.\n")
+    print(f"  {len(touched)} file(s) written. They name files that are not on")
+    print("  wamcoin.org yet, so this commit does not go to main before the")
+    print("  files do. docs/RELEASING.md has the order.\n")
     return 0
 
 

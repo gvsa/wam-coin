@@ -1,0 +1,23 @@
+HOLD -- DO NOT PUBLISH.
+Decided 4 December 2026. Nothing goes to the channels that the community
+cannot use from end to end. A library merge on its own is not something
+anybody can use: the chain is NBitcoin -> NBXplorer -> BTCPay Server, and it
+is blocked at step two by a published package -- posts/listings/README.md has
+the pins and the dates. These texts go out when a person can actually use WAM
+through them, as one announcement, or they do not go out at all.
+=================================================
+
+BLUESKY -- 252 of 300. Bluesky counts the characters it is given, with no link
+shortening, so the same text costs more here than the number X reports. It
+still fits, and it is deliberately the same text: two wordings of one
+announcement is how one of them gets posted and the other forgotten.
+
+WAM is in NBitcoin — the C# library BTCPay Server and the .NET wallets build on. Merged by its maintainer, unchanged.
+
+Not a listing. A library.
+
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.org
+wamcoin.net

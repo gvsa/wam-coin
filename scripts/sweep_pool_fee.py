@@ -75,13 +75,26 @@ def wamcli(host, args, wallet=None):
 def redis_cmd(host, args):
     """Run a redis command using the password from the pool's own config.
 
-    The password is read on the far side and never crosses the wire or
-    appears in any argument list here.
+    The password is read on the far side, never crosses the wire, and never
+    appears in any argument list -- on either side.
+
+    IT USED TO SAY THAT AND IT WAS HALF TRUE.
+
+    The local half was right: what ssh carries is the text `-a "$P"`, not a
+    password. The remote half was wrong. `$P` is expanded by the far shell
+    before it execs redis-cli, so the password became an argv element of the
+    redis-cli process, and /proc/<pid>/cmdline is world-readable: any other
+    local account on the node host could read the pool's Redis password with
+    `ps` for as long as a sweep ran. Reported 27 November 2026.
+
+    REDISCLI_AUTH as a command prefix puts it in the child's ENVIRONMENT
+    instead. /proc/<pid>/environ is readable by the process's own user and
+    root, and by nobody else. The shell text still contains only `$P`.
     """
     script = (
         'P=$(python3 -c \'import json;print(json.load('
         'open("/opt/wam/pool/config.json"))["redis"].get("password",""))\'); '
-        f'redis-cli --no-auth-warning -a "$P" --raw {args}'
+        f'REDISCLI_AUTH="$P" redis-cli --no-auth-warning --raw {args}'
     )
     rc, out, err = rsh(host, script)
     if rc != 0:

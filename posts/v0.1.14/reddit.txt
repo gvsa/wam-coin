@@ -36,7 +36,7 @@ Check what you downloaded before you run it. `SHA256SUMS.asc` is a signature ove
 
 * https://gitlab.com/WAMCoin/wam-coin
 
-* https://github.com/wamcoin-Project/wam-coin
+* https://github.com/wam-coin/wamcore
 
 * https://gitea.com/WAMCoin/wam-coin
 

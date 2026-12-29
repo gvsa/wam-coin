@@ -174,15 +174,27 @@ fi
 [ -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ] || fail "no certificate"
 ok "certificate for $DOMAIN, renewing automatically"
 
-# ElectrumX reads the certificate as its own unprivileged user, so it needs to
-# traverse letsencrypt's directories. Group-readable rather than world.
+# ElectrumX reads the certificate as its own unprivileged user, through a
+# group, and only its own: this host may hold the website's as well. The rule
+# is in one place, and the renewal hook below is that place.
+install -m 0755 "$REPO/deploy/cert/wam-reload-electrumx" \
+        /usr/local/bin/wam-reload-electrumx
 groupadd -f ssl-cert
 usermod -aG ssl-cert "$EX_USER"
-chgrp -R ssl-cert /etc/letsencrypt/live /etc/letsencrypt/archive 2>/dev/null || true
-chmod -R g+rX /etc/letsencrypt/live /etc/letsencrypt/archive 2>/dev/null || true
-ok "certificate readable by $EX_USER, and by nobody else"
+/usr/local/bin/wam-reload-electrumx --permissions "$DOMAIN"
 
-# THAT WAS A ONE-TIME ACT, AND ONE-TIME TURNED OUT NOT TO BE ENOUGH.
+# Asked as that user, not assumed.
+readable=""
+for key in /etc/letsencrypt/live/*/privkey.pem; do
+    runuser -u "$EX_USER" -- head -c 1 "$key" >/dev/null 2>&1 \
+        && readable="$readable $(basename "$(dirname "$key")")"
+done
+case " $readable " in
+    *" $DOMAIN "*) ok "the keys $EX_USER can read on this host:$readable" ;;
+    *) fail "$EX_USER cannot read the key of $DOMAIN" ;;
+esac
+
+# THAT IS A ONE-TIME ACT, AND ONE-TIME TURNED OUT NOT TO BE ENOUGH.
 #
 # It survives renewals, because certbot preserves a private key's group and
 # mode when it renews a lineage it already knows. It does not survive a
@@ -197,8 +209,6 @@ ok "certificate readable by $EX_USER, and by nobody else"
 # electrum2.wamcoin.org was issued a real certificate for the first time --
 # it had been running on one hand-copied from another host in August. The
 # hook closes both, after every renewal, on every host this installs on.
-install -m 0755 "$REPO/deploy/cert/wam-reload-electrumx" \
-        /usr/local/bin/wam-reload-electrumx
 install -d /etc/letsencrypt/renewal-hooks/deploy
 ln -sf /usr/local/bin/wam-reload-electrumx \
        /etc/letsencrypt/renewal-hooks/deploy/wam-reload-electrumx

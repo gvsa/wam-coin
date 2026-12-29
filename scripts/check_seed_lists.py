@@ -38,6 +38,7 @@
 # ===========================================================================
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -114,15 +115,18 @@ else:
 # some of them and not the others: that is a list written by hand, going
 # stale the next time one is added.
 addrs = set(PLACES)
-skip_parts = ('build/', 'node_modules/', '.git/', 'depends/')
 short = []
 
-for path in ROOT.rglob('*'):
-    if not path.is_file():
-        continue
-    rel = path.relative_to(ROOT).as_posix()
-    if any(s in rel + '/' for s in skip_parts):
-        continue
+# The files of the repository, asked of git: a tree somebody has built in also
+# holds other people's sources, and links that lead nowhere on this system.
+tracked = subprocess.run(['git', 'ls-files', '-z'], cwd=str(ROOT),
+                         capture_output=True, text=True, encoding='utf-8')
+if tracked.returncode != 0:
+    print(f'  {YLW}!!{OFF}    git could not list the tree, so no file was read')
+    sys.exit(2)
+
+for rel in filter(None, tracked.stdout.split('\0')):
+    path = ROOT / rel
     if path.suffix.lower() not in ('.js', '.py', '.sh', '.json', '.conf', '.yml', '.yaml'):
         continue
     try:

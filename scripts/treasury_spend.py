@@ -25,13 +25,14 @@ It does not read, store, log or transmit the private key. `sign` prompts for
 it, holds it in memory for one call, and never writes it anywhere -- not to
 the plan, not to the signed file, not to a log.
 
-It does not trust the file it is given. `broadcast` decodes the signed
-transaction and compares its outputs against the plan before sending: the
-destination, the amount, the change address and the fee. A file altered
-between the two machines is refused with the difference named, not sent.
+It does not trust the file it is given. `sign` decodes the transaction and
+compares it with the plan before the key is asked for, and reads what every
+coin is worth out of the transaction that made it. `broadcast` decodes the
+signed one and compares it again. A file altered between the two machines, or
+written by one that was not ours any more, is refused with the difference named.
 
-It does not guess the fee. The plan states it, `broadcast` recomputes it from
-the decoded transaction, and a disagreement stops everything.
+It does not guess the fee. It is a fixed price for a byte, the plan states it,
+and `sign` refuses one that is higher.
 
 THE SHAPE OF A TREASURY SPEND
 
@@ -50,10 +51,12 @@ import base64
 import decimal
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 TREASURY = "WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE"
@@ -62,6 +65,17 @@ COINBASE_MATURITY = 100
 # own fallback; a 30 KB transaction pays well under a hundredth of a coin
 # either way. Stated here rather than estimated so the two machines agree.
 FEERATE_PER_KVB = 0.0002
+# Change smaller than this cannot be paid back, and is left to the fee.
+DUST = 0.00000546
+
+
+def _size(inputs):
+    """148 bytes for a P2PKH input, 34 for each of two outputs, 10 around them."""
+    return inputs * 148 + 2 * 34 + 10
+
+
+def _fee(inputs):
+    return round(FEERATE_PER_KVB * _size(inputs) / 1000.0, 8)
 
 
 def die(msg):
@@ -95,8 +109,15 @@ class Rpc:
             headers={"Authorization": "Basic " + self.auth,
                      "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=600) as r:
-                out = json.load(r)
+            try:
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    out = json.load(r)
+            except urllib.error.HTTPError as e:
+                # A node that refuses a call answers 500, and puts the reason
+                # in the body.
+                if e.code != 500:
+                    raise
+                out = json.load(e)
         except Exception as e:
             die("%s: %s" % (method, e))
         if out.get("error"):
@@ -208,6 +229,152 @@ def _verify_against_plan(plan, tx, where):
 
 
 # ---------------------------------------------------------------------------
+#  What a coin is worth, when whoever says so is not trusted
+# ---------------------------------------------------------------------------
+#
+#  A SIGNATURE ON ONE OF THESE COINS DOES NOT COVER WHAT THE COIN IS WORTH.
+#
+#  A plan could spend 1,500 WAM and say that it spent 502. The destination, the
+#  amount and the change were all as approved, the fee on the screen was a
+#  fraction of a coin, and a thousand went to whoever mined the block. The
+#  check in `broadcast` came too late: by then the signature exists, and
+#  whoever holds the file can send it with a program that asks nothing.
+#
+#  Adding up the amounts in the plan would not have settled it. They were
+#  written by the same machine as the total, and that machine is the one this
+#  design exists to distrust. The id of a coin is another matter: the signature
+#  does cover it, and it is the hash of the transaction that made the coin. So
+#  the plan carries those transactions, and what a coin is worth is read out of
+#  bytes that hash to the id being spent.
+#
+#  Reported by Fa, 27 December 2026.
+
+def _sha256d(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def _script_of(address):
+    """The script that pays a legacy address, in hex."""
+    return "76a914" + _b58_bytes(address)[1:21].hex() + "88ac"
+
+
+def _outputs_of(raw_hex, txid, where):
+    """[(atoms, script)] for each output of the transaction with this id.
+
+    The bytes need not be trusted, because they hash to the id or they are
+    refused. An id does not cover a witness, so a witness is read past.
+    """
+    try:
+        raw, at = bytes.fromhex(raw_hex), 0
+
+        def take(n):
+            nonlocal at
+            if n > len(raw) - at:
+                raise ValueError("it is cut short")
+            at += n
+            return raw[at - n:at]
+
+        def count():
+            n = take(1)[0]
+            return n if n < 253 else int.from_bytes(take(1 << (n - 252)), "little")
+
+        version = take(4)
+        witness = raw[4:6] == b"\0\1"
+        if witness:
+            take(2)
+        start = at
+        inputs = count()
+        for _ in range(inputs):
+            take(36)
+            take(count())
+            take(4)
+        outputs = []
+        for _ in range(count()):
+            atoms = int.from_bytes(take(8), "little")
+            outputs.append((atoms, take(count()).hex()))
+        body = raw[start:at]
+        for _ in range(inputs if witness else 0):
+            for _ in range(count()):
+                take(count())
+        locktime = take(4)
+        if at != len(raw):
+            raise ValueError("something follows it")
+    except (TypeError, ValueError) as e:
+        die("the transaction that made the coin %s cannot be read in %s (%s)"
+            % (txid, where, e))
+    if _sha256d(version + body + locktime)[::-1].hex() != txid:
+        die("%s carries bytes for the transaction %s that are not that "
+            "transaction. What its coins are worth cannot be known" % (where, txid))
+    return outputs
+
+
+def _coins(plan, where):
+    """The coins this plan spends, and what they are worth together in atoms.
+
+    They come out in the shape the node takes them in, so that the node is told
+    what was read here and not what the file says.
+    """
+    made = plan.get("previous")
+    if not isinstance(made, dict):
+        die("%s does not carry the transactions its coins came from -- it was "
+            "written by an older version of this script. Re-run `plan`." % where)
+    ours, read, coins, worth = _script_of(TREASURY), {}, [], 0
+    for txid, vout in _outpoints(plan.get("inputSet", []), where):
+        if txid not in made:
+            die("%s does not carry the transaction that made the coin %s"
+                % (where, txid))
+        if txid not in read:
+            read[txid] = _outputs_of(made[txid], txid, where)
+        if not 0 <= vout < len(read[txid]):
+            die("%s spends output %d of %s, which has no such output"
+                % (where, vout, txid))
+        atoms, script = read[txid][vout]
+        if script != ours:
+            die("%s spends a coin that is not the treasury's: %s:%d"
+                % (where, txid, vout))
+        coins.append({"txid": txid, "vout": vout, "scriptPubKey": script,
+                      "amount": wam(atoms / 1e8)})
+        worth += atoms
+    if worth != _atoms(plan["inputTotal"], "the input total"):
+        die("the coins %s spends are worth %s WAM, and it says %s. The "
+            "difference would go to whoever mines the block"
+            % (where, wam(worth / 1e8), wam(plan["inputTotal"])))
+    return coins, worth
+
+
+def _texts(x):
+    """Every piece of text in a file, however deep."""
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for k, v in x.items():
+            yield k
+            yield from _texts(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _texts(v)
+
+
+def _read_plan(path, outcome):
+    """A plan, or a signed one, as it came across. `outcome` is what has not happened."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            plan = json.load(f)
+    except OSError as e:
+        die("cannot read %s: %s. %s" % (path, e, outcome))
+    except ValueError as e:
+        die("%s is not readable as a plan (%s). %s" % (path, e, outcome))
+    if not isinstance(plan, dict):
+        die("%s is not a plan. %s" % (path, outcome))
+    # It is judged by a person, on the screen it is printed to. A reason that
+    # moves the cursor puts any fee it likes over the one that is true.
+    if not all(text.isprintable() for text in _texts(plan)):
+        die("%s holds characters that command a terminal, and this tool writes "
+            "none. It is not the plan that was made. %s" % (path, outcome))
+    return plan
+
+
+# ---------------------------------------------------------------------------
 # plan -- runs where the chain is
 # ---------------------------------------------------------------------------
 
@@ -265,6 +432,8 @@ def drop_excluded(mature, paths):
 
 
 def cmd_plan(args):
+    if not (args.to + args.reason).isprintable():
+        die("--to and --reason are plain text on one line. Nothing was planned.")
     rpc = Rpc(args.conf, port=args.port)
     tip = rpc.call("getblockcount")
 
@@ -499,9 +668,7 @@ def _plan_part(rpc, pool, target, to, reason, tip, part, parts):
             "asked for %s. Nothing was planned."
             % (wam(got), part, parts, wam(target)))
 
-    # Size, then fee. 148 bytes per P2PKH input, 34 per output, 10 overhead.
-    size = len(chosen) * 148 + 2 * 34 + 10
-    fee = round(FEERATE_PER_KVB * size / 1000.0, 8)
+    fee = _fee(len(chosen))
     change = round(got - target - fee, 8)
     if change < 0:
         die("the chosen inputs do not cover the amount and the fee")
@@ -510,7 +677,7 @@ def _plan_part(rpc, pool, target, to, reason, tip, part, parts):
     outputs = [{to: target}]
     # A change output below the dust threshold cannot be created, and
     # dropping it silently would pay the difference to miners.
-    if change >= 0.00000546:
+    if change >= DUST:
         outputs.append({TREASURY: change})
     else:
         fee = round(fee + change, 8)
@@ -518,16 +685,19 @@ def _plan_part(rpc, pool, target, to, reason, tip, part, parts):
 
     raw = rpc.call("createrawtransaction", [inputs, outputs])
 
-    # signrawtransactionwithkey needs the scriptPubKey and amount of every
-    # input, because the offline machine has no chain to look them up in.
-    prevtxs = [{"txid": u["txid"], "vout": u["vout"],
-                "scriptPubKey": u["scriptPubKey"], "amount": float(u["amount"])}
-               for u in chosen]
+    # The offline machine has no chain to look these coins up in, and is not
+    # asked to take their worth from here. See _coins.
+    previous = {}
+    for u in chosen:
+        if u["txid"] not in previous:
+            block = u.get("blockhash") or rpc.call("getblockhash", [u["height"]])
+            previous[u["txid"]] = rpc.call("getrawtransaction",
+                                           [u["txid"], False, block])
 
     # The pool is a list, and `chosen` came off its front in order.
     del pool[:len(chosen)]
 
-    return {
+    plan = {
         "network": "mainnet",
         "from": TREASURY,
         "to": to,
@@ -542,14 +712,17 @@ def _plan_part(rpc, pool, target, to, reason, tip, part, parts):
         # after this one compare against this list, in this order.
         "inputSet": inputs,
         "inputTotal": round(got, 8),
-        "sizeBytes": size,
+        "sizeBytes": _size(len(chosen)),
         "plannedAtHeight": tip,
         "unsignedHex": raw,
-        "prevtxs": prevtxs,
+        "previous": previous,
         "reason": reason,
         "part": part,
         "parts": parts,
     }
+    # What the signer will ask of it, asked here, where a refusal costs nothing.
+    _coins(plan, "the plan")
+    return plan
 
 
 # ---------------------------------------------------------------------------
@@ -631,6 +804,15 @@ WAM_WIF_VERSION = 190            # mainnet, consensus; see chainparams.cpp
 SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 
+def _b58_bytes(s):
+    """What a base58 string spells, its checksum included."""
+    n = 0
+    for c in s:
+        n = n * 58 + _B58.index(c)
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    return bytes(len(s) - len(s.lstrip("1"))) + raw
+
+
 def _wif_problem(s):
     """None if this is a usable WAM mainnet private key, else why not.
 
@@ -639,15 +821,11 @@ def _wif_problem(s):
     """
     if any(c not in _B58 for c in s):
         return "it contains a character that is not base58"
-    n = 0
-    for c in s:
-        n = n * 58 + _B58.index(c)
-    raw = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
-    raw = bytes(len(s) - len(s.lstrip("1"))) + raw
+    raw = _b58_bytes(s)
     if len(raw) < 5:
         return "it is too short to be a key"
     body, check = raw[:-4], raw[-4:]
-    if hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] != check:
+    if _sha256d(body)[:4] != check:
         return ("its own checksum does not match, which means a mistyped or "
                 "missing character")
     if body[0] != WAM_WIF_VERSION:
@@ -666,20 +844,68 @@ def _wif_problem(s):
     return None
 
 
+LOOPBACK_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost")
+
+
+def _require_loopback(host):
+    """Refuse any signing node that is not on this machine.
+
+    THE ONE SUBCOMMAND THAT HOLDS THE KEY WOULD SEND IT ANYWHERE.
+
+    `sign` is described in its own help text as "sign it where the key is
+    (offline)", and the whole design of this tool is a plan that crosses
+    removable media to a machine that has never been on a network. But
+    --rpcconnect defaulted to 127.0.0.1 and accepted anything, and
+    signrawtransactionwithkey sends the WIF to whatever node it reaches.
+
+    So one wrong word on the command line -- a host copied from the plan
+    step, which legitimately talks to a remote node, or a tab-complete from
+    shell history -- posts the treasury private key to another machine over
+    HTTP with no transport encryption at all. There is no error, because the
+    remote node signs it perfectly well and returns a valid transaction. The
+    key has simply been somewhere else, which for this key is the entire
+    threat model.
+
+    There is no override. A node reachable only at a bridge or VLAN address
+    is a node the key crosses a network to reach, and the answer there is a
+    port forward to loopback, not a flag.
+
+    Reported by mpit, 10 December 2026.
+    """
+    h = str(host or "").strip().strip("[]").lower()
+    if h in LOOPBACK_NAMES:
+        return
+    try:
+        addr = ipaddress.ip_address(h)
+    except ValueError:
+        die("--rpcconnect must name this machine, and %r is a name this tool\n"
+            "    will not resolve for you. The key would be sent to whatever\n"
+            "    that name points at. Use 127.0.0.1, ::1, or localhost.\n"
+            "    Nothing was signed and no key was asked for." % host)
+    if not addr.is_loopback:
+        die("--rpcconnect is %s, which is NOT this machine.\n"
+            "\n"
+            "    signrawtransactionwithkey sends the private key to the node it\n"
+            "    reaches, over HTTP, with no transport encryption. This\n"
+            "    subcommand signs where the key is; it does not carry the key to\n"
+            "    a node.\n"
+            "\n"
+            "    If the node is in a container or a VM, forward its RPC port to\n"
+            "    127.0.0.1 and point this at that. There is no flag for the\n"
+            "    other thing.\n"
+            "\n"
+            "    Nothing was signed and no key was asked for." % addr)
+
+
 def cmd_sign(args):
+    # BEFORE THE FILES ARE READ AND LONG BEFORE THE KEY IS TYPED.
+    _require_loopback(getattr(args, "rpcconnect", "127.0.0.1"))
+
     parts = max(1, int(getattr(args, "parts", 1) or 1))
     names = ([args.infile] if parts == 1
              else [_part_name(args.infile, i, parts)
                    for i in range(1, parts + 1)])
-    plans = []
-    for n in names:
-        try:
-            plans.append(json.load(open(n, encoding="utf-8")))
-        except OSError as e:
-            die("cannot read %s: %s. Nothing was signed." % (n, e))
-        except ValueError as e:
-            die("%s is not readable as a plan (%s). Nothing was signed."
-                % (n, e))
+    plans = [_read_plan(n, "Nothing was signed.") for n in names]
 
     # ONE PAYMENT, OR IT IS NOT ONE SIGNING.
     #
@@ -693,17 +919,17 @@ def cmd_sign(args):
     if why:
         die("%s Nothing was signed." % why)
 
-    for n, plan in zip(names, plans):
-        _sign_preflight(args, plan, n)
+    read = [_sign_preflight(args, plan, n) for n, plan in zip(names, plans)]
 
     print("=" * 66)
     print(" WHAT YOU ARE ABOUT TO SIGN")
     print("=" * 66)
     if len(plans) == 1:
-        plan = plans[0]
+        plan, (coins, worth) = plans[0], read[0]
         print("  paying       %s WAM" % wam(plan["amount"]))
         print("  to           %s" % plan["to"])
-        print("  from         %s" % plan["from"])
+        print("  from         %s  (the treasury)" % TREASURY)
+        print("  spending     %d coins, worth %s WAM" % (len(coins), wam(worth / 1e8)))
         print("  change back  %s WAM" % wam(plan["change"]))
         print("  fee          %s WAM" % wam(plan["fee"]))
         print("  reason       %s" % plan.get("reason", "(none given)"))
@@ -711,18 +937,20 @@ def cmd_sign(args):
         print("  paying       %s WAM in %d parts"
               % (wam(sum(p["amount"] for p in plans)), len(plans)))
         print("  to           %s" % plans[0]["to"])
-        print("  from         %s" % plans[0]["from"])
+        print("  from         %s  (the treasury)" % TREASURY)
         print("  fees         %s WAM in total"
               % wam(sum(p["fee"] for p in plans)))
         print("  reason       %s" % plans[0].get("reason", "(none given)"))
         print()
-        for n, plan in zip(names, plans):
-            print("    %s WAM   %4d inputs   fee %s   %s"
-                  % (wam(plan["amount"]), plan["inputs"], wam(plan["fee"]),
+        for n, plan, (coins, _) in zip(names, plans, read):
+            print("    %s WAM   %4d coins   fee %s   %s"
+                  % (wam(plan["amount"]), len(coins), wam(plan["fee"]),
                      os.path.basename(n)))
         print()
         print("  the key is asked for once and used on all %d" % len(plans))
-    print("  verified             the bytes to be signed decode to exactly this")
+    print("  verified             the bytes to be signed decode to exactly this,")
+    print("                       and each coin is worth what the transaction that")
+    print("                       made it says")
     print("=" * 66)
     if input("  type the destination address again to confirm: ").strip() \
             != plans[0]["to"]:
@@ -731,9 +959,9 @@ def cmd_sign(args):
     wif = _ask_for_key()
     written = []
     try:
-        for i, (n, plan) in enumerate(zip(names, plans), 1):
+        for i, (plan, (coins, _)) in enumerate(zip(plans, read), 1):
             out = (args.out if parts == 1 else _part_name(args.out, i, parts))
-            _sign_one(args, plan, wif, out)
+            _sign_one(args, plan, coins, wif, out)
             written.append(out)
             if len(plans) > 1:
                 print("  signed %d of %d -> %s" % (i, len(plans), out))
@@ -817,7 +1045,7 @@ def _ask_for_key():
     die("three unusable keys; nothing was signed")
 
 
-def _sign_one(args, plan, wif, out):
+def _sign_one(args, plan, coins, wif, out):
     """Sign one plan with a key already in hand, and write the result."""
     # EVERYTHING GOES DOWN STDIN, NOTHING ON THE COMMAND LINE.
     #
@@ -835,7 +1063,7 @@ def _sign_one(args, plan, wif, out):
 
     payload = _cli_input(args, "\n".join([plan["unsignedHex"],
                                           json.dumps([wif]),
-                                          json.dumps(plan["prevtxs"])]) + "\n")
+                                          json.dumps(coins)]) + "\n")
     proc = subprocess.run(cli, input=payload, capture_output=True, text=True)
     del payload
     if proc.returncode != 0:
@@ -848,13 +1076,13 @@ def _sign_one(args, plan, wif, out):
 
     signed = dict(plan)
     signed["signedHex"] = res["hex"]
-    signed.pop("prevtxs", None)          # no longer needed, and it is bulky
+    signed.pop("previous", None)         # no longer needed, and it is bulky
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(signed, f, indent=2)
 
 
 def _sign_preflight(args, plan, name):
-
+    """Everything asked of a plan before the key is. Its coins, and their worth."""
     # READ THE TRANSACTION BEFORE SHOWING ANYTHING, AND LONG BEFORE THE KEY.
     #
     # What this used to do: print plan["to"], plan["amount"] and the rest --
@@ -874,10 +1102,21 @@ def _sign_preflight(args, plan, name):
     # read by something before it is approved by someone.
     #
     # Found by dang150296 (Urriki1502), 2026-10-04.
+    where = os.path.basename(name)
     decoded = _offline_decode(args, plan["unsignedHex"])
     _verify_against_plan(plan, decoded,
-                         "the unsigned transaction in %s"
-                         % os.path.basename(name))
+                         "the unsigned transaction in %s" % where)
+    coins, worth = _coins(plan, where)
+
+    # And the fee, which is now known, is one this tool would have written. A
+    # person who has read forty of these does not see that the next one is a
+    # thousand times larger.
+    most = _atoms(_fee(len(coins))) + _atoms(DUST)
+    if _atoms(plan["fee"], "the fee") > most:
+        die("the fee in %s is %s WAM. For %d coins this tool pays %s at most, "
+            "so it did not write this plan. Nothing was signed."
+            % (where, wam(plan["fee"]), len(coins), wam(most / 1e8)))
+    return coins, worth
 
 
 # ---------------------------------------------------------------------------
@@ -920,10 +1159,7 @@ def cmd_broadcast(args):
 
 
 def _broadcast_one(args, infile, rpc, ask=True, send=True):
-    try:
-        signed = json.load(open(infile, encoding="utf-8"))
-    except OSError as e:
-        die("cannot read %s: %s. Nothing was sent." % (infile, e))
+    signed = _read_plan(infile, "Nothing was sent.")
 
     # DECODE WHAT IS ACTUALLY THERE, not what the file claims.
     #
@@ -1063,7 +1299,11 @@ def main():
     p.add_argument("--in", dest="infile", default="treasury-plan.json")
     p.add_argument("--out", default="treasury-signed.json")
     p.add_argument("--cli", default="wam-cli")
-    p.add_argument("--rpcconnect", default="127.0.0.1")
+    p.add_argument("--rpcconnect", default="127.0.0.1",
+                   help="the signing node, which must be on THIS machine: "
+                        "127.0.0.1, ::1 or localhost. This subcommand sends "
+                        "the private key to the node it reaches, so a remote "
+                        "address is refused and there is no override.")
     p.add_argument("--port", type=int, default=9554)
     p.add_argument("--rpcuser", default="")
     p.add_argument("--rpcpassword", default="")
@@ -1083,6 +1323,35 @@ def main():
     p.set_defaults(func=cmd_broadcast)
 
     args = ap.parse_args()
+
+    # THE PASSWORD ON THIS SCRIPT'S OWN COMMAND LINE.
+    #
+    # The 13 November 2026 fix moved the RPC password out of the wam-cli
+    # CHILD's argv and onto its stdin, through -stdinrpcpass. That was the
+    # child. Whatever is typed after --rpcpassword here sits in this
+    # process's own /proc/<pid>/cmdline, which every user on the machine can
+    # read, for as long as a treasury spend runs. Reported by mpit,
+    # 26 November 2026.
+    #
+    # WAM_RPCPASSWORD does the same job through the environment:
+    # /proc/<pid>/environ is readable only by the process's own user and
+    # root. The flag still works, because a command somebody has written
+    # down must keep working, and it says what it costs.
+    if getattr(args, "rpcpassword", "") :
+        # Worded without writing the flag followed by anything that looks
+        # like a value: scripts/check_rpc_secrets.py reads argv-shaped text
+        # and cannot tell a warning about the hazard from the hazard.
+        sys.stderr.write(
+            "  warning: passing the RPC password as a command-line option\n"
+            "           puts it in this process's own /proc/<pid>/cmdline,\n"
+            "           which any user on this machine can read while it\n"
+            "           runs. Set WAM_RPCPASSWORD in the environment instead\n"
+            "           -- /proc/<pid>/environ is not world-readable -- or\n"
+            "           pass no credentials at all and let the node's cookie\n"
+            "           file answer.\n")
+    elif os.environ.get("WAM_RPCPASSWORD") and hasattr(args, "rpcpassword"):
+        args.rpcpassword = os.environ["WAM_RPCPASSWORD"]
+
     args.func(args)
 
 

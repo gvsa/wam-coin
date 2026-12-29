@@ -9,6 +9,8 @@
 //  Storage layout (Redis, all keys prefixed with `coin:`):
 //
 //    <p>:round            HASH   worker -> difficulty accumulated this round
+//    <p>:round:pow        SET    the proofs of work counted this round
+//    <p>:pow:credited     ZSET   score = unix seconds, member = a proof counted
 //    <p>:pplns            LIST   newest-first JSON shares, trimmed to the window
 //    <p>:hashrate         ZSET   score = unix seconds, member = JSON share
 //    <p>:blocks:pending   HASH   blockHash -> JSON {height, payouts, ...}
@@ -37,11 +39,14 @@ const EventEmitter = require('events');
 const path = require('path');
 
 const { computeBlockRewards, estimateHashrate, pplnsWindowDifficulty } = require('./rewards');
+const { decodeBech32 } = require('./util');
 const { PaymentJournal, reconcile, DEFAULT_JOURNAL } = require('./journal');
-const { COIN, COINBASE_MATURITY } = require('./constants');
+const { COIN, COINBASE_MATURITY, PROOF_MEMORY_SECONDS } = require('./constants');
 const { defineAtomicCommands, CLAIM_AND_RECORD_NAME,
+        CLAIM_FROM_LIST_AND_RECORD_NAME, REWRITE_IF_PENDING_NAME,
         RECORD_BLOCK_NAME, CREDIT_MATURED_NAME,
-        CREDIT_SHARE_NAME, COMMIT_PAYMENT_NAME } = require('./atomic');
+        CREDIT_SHARE_NAME, CLAIM_PAYMENT_NAME,
+        COMMIT_PAYMENT_NAME } = require('./atomic');
 
 // blocks:confirmed is a sample, not a count: it is trimmed, and the count
 // lives in blocks:confirmed:count because a number is not a collection.
@@ -54,6 +59,23 @@ const CONFIRMED_LIST_LIMIT = 5000;
 // inside the commit, and the commit is now a script that takes it as an
 // argument.
 const PAYMENTS_LIST_LIMIT = 1000;
+
+/**
+ * A batch of [address, amount] pairs, flattened the way the payment scripts
+ * take it: address, amount, address, amount.
+ *
+ * Written once because two scripts now read the same batch -- the claim and
+ * the commit -- and they have to be reading the SAME batch. Two hand-rolled
+ * flattenings of one array is how they stop being the same, and the whole
+ * point of the claim is that what it checked is what gets paid.
+ */
+function flatPayouts(batch) {
+    const flat = [];
+    for (const [address, amount] of batch) {
+        flat.push(address, String(amount));
+    }
+    return flat;
+}
 
 class ShareProcessor extends EventEmitter {
     /**
@@ -443,8 +465,9 @@ class ShareProcessor extends EventEmitter {
         // it in hand here. SADD returns 0 if the member was already present,
         // and it is atomic, so two shares racing cannot both pass.
         //
-        // Scoped to the round and deleted with it, so the set is bounded by
-        // the shares in one block and never grows without end.
+        // Held for as long as the round, in a set deleted with it, and for
+        // PROOF_MEMORY_SECONDS whatever becomes of the round, in one that
+        // forgets by the clock. Neither grows without end.
         // THE CLAIM IS TAKEN WHERE THE ACCOUNTING HAPPENS, NOT HERE.
         //
         // This used to SADD round:pow by itself and refuse a duplicate on
@@ -527,9 +550,11 @@ class ShareProcessor extends EventEmitter {
         try {
             counted = Number(await this.redis[CREDIT_SHARE_NAME](
                 this.k('round:pow'), this.k('round'),
-                this.k('pplns'), this.k('hashrate'),
+                this.k('pplns'), this.k('hashrate'), this.k('blocks:winners'),
+                this.k('pow:credited'),
                 share.powHash || entry, share.worker, String(share.difficulty),
-                entry, String(windowSize), String(now)));
+                entry, String(windowSize), String(now), share.blockHash || '',
+                String(PROOF_MEMORY_SECONDS)));
         } catch (err) {
             // Nothing was written and no claim was taken, so "send it again"
             // is the truth rather than an invitation to be paid twice.
@@ -537,37 +562,49 @@ class ShareProcessor extends EventEmitter {
         }
 
         if (counted !== 1) {
-            // Already counted this round. Not an error in the accounting --
-            // the work is simply not owed twice.
+            // Already counted. Not an error in the accounting -- the work is
+            // simply not owed twice.
             this.log.warn(`share from ${share.worker} carries a proof of work `
-                          + 'already credited this round -- not credited again');
+                          + 'already credited -- not credited again');
             this.stats = this.stats || {};
             this.stats.replayedShares = (this.stats.replayedShares || 0) + 1;
             throw Object.assign(
-                new Error('proof of work already credited this round'),
+                new Error('proof of work already credited'),
                 { duplicateShare: true });
         }
     }
 
     /**
-     * Give back the proof-of-work claim a share took but was not credited for.
+     * Credit the share that found a recovered block, if nothing has yet.
      *
-     * Only ever called when the accounting that was supposed to follow the
-     * claim did not happen. Its own failure is logged and swallowed: the
-     * share is already being refused, and throwing from here would replace a
-     * "send it again" with an internal error for the same miner.
+     * A block is submitted first and its share recorded second. When redis
+     * refused the share, the block came back through the spool without it:
+     * the payout table was computed from a round its finder was not in, he
+     * got nothing, and the others divided the whole reward.
+     *
+     * A share that was credited is remembered by its block, so this cannot
+     * count one twice, whichever round it was in.
+     *
+     * Reported by Yoga Pebriana, 28 November 2026.
      */
-    async _releasePowClaim(share) {
-        if (!share || !share.powHash) return;
+    async recordWinningShare(share) {
+        // An entry spooled before this was written carries no proof to credit.
+        if (!share.powHash || !(share.difficulty > 0)) return;
+        if (await this.redis.sismember(this.k('blocks:winners'),
+                                       share.blockHash)) return;
+        // Its payout table is written, so this share would land in a round
+        // it has nothing to do with.
+        if (await this.isAccountedFor(share.blockHash)) return;
+
         try {
-            await this.redis.srem(this.k('round:pow'), share.powHash);
+            await this.recordShare(share);
         } catch (err) {
-            this.log.error(`a share from ${share.worker} was not credited and ` +
-                           `its proof of work could not be released ` +
-                           `(${err.message}) -- a resubmission of this exact ` +
-                           'share will be refused as a duplicate until the ' +
-                           'round ends');
+            if (err && err.duplicateShare) return;
+            throw err;
         }
+        this.log.info(`the share that found block ${share.height} had not been ` +
+                      `recorded; it is credited to ${share.worker} now, before ` +
+                      'the payout is computed');
     }
 
     /**
@@ -621,11 +658,59 @@ class ShareProcessor extends EventEmitter {
      * Freezes the payout table and resets the round.
      */
     /**
+     * The balance key a worker name is owed into: the address, folded.
+     *
+     * ONE IMPLEMENTATION, for the same reason whereAccountedFor below has
+     * one. Two spellings of a bech32 address are one output script, and a
+     * batch carrying both is refused by the node for ever -- the whole
+     * reason this fold exists is written out on validateAddress in util.js.
+     *
+     * Authorize folds before a share is recorded, so this is about stored
+     * data: payout tables written before the fold, and any future caller who
+     * turns a worker name into a payee without going through here.
+     *
+     * It is deliberately conservative. A string that does not decode -- a
+     * corrupted table -- is returned unchanged. Guessing at an address that
+     * failed to decode is how a payout reaches nobody.
+     *
+     * AND IT ASKS THE STRING, NOT THE CONFIG. This asked validateAddress,
+     * which needs to be told the network, and a payer built without being told
+     * could read no address at all: the fold did nothing and said nothing.
+     * Two spellings of one bech32 string are one script on every network.
+     * Whether it is an address of THIS network was settled at authorize.
+     *
+     * Seen on 24 December 2026, by running a reporter's own proof against the
+     * fold instead of trusting that the fold was there.
+     */
+    _payee(worker) {
+        const bare = String(worker).split('.')[0];
+        try {
+            decodeBech32(bare);
+        } catch {
+            return bare;            // base58, whose case is its checksum, or nothing
+        }
+        return bare.toLowerCase();
+    }
+
+    /**
      * Where, if anywhere, this block's payout obligation is written down.
      *
-     * The three places are the two ends of a block's life and the step
-     * between them: blocks:pending holds the payout table, maturing holds
-     * the evidence mid-credit, and confirmed:hashes is the far end.
+     * The four places are the ends of a block's life and the step between
+     * them: blocks:pending holds the payout table, maturing holds the
+     * evidence mid-credit, and confirmed:hashes and orphaned:hashes are the
+     * two ways it finishes.
+     *
+     * ORPHANED WAS MISSING, AND THE COMMENT IN _checkPendingBlocks THAT ASKS
+     * THIS QUESTION ALREADY LISTED IT: "whether this block has already been
+     * accounted for -- ORPHANED, credited, or sitting in blocks:maturing".
+     * It was not asked. The evidence went to blocks:orphaned, a LIST, and a
+     * list is not a membership test; so the one log line that reports where a
+     * block went said "nowhere" for every orphan, and the guard that stops
+     * recordBlock running twice -- which deletes a live round's shares and
+     * double-counts the fee -- had one end of a block's life missing from it.
+     *
+     * Reported by mpit, 10 December 2026, as the other half of holding a
+     * block that is only temporarily off the chain.
      *
      * Extracted from recordBlock's own guard so that the question has ONE
      * implementation. The 'block' listener in server.js has to ask it too,
@@ -634,12 +719,18 @@ class ShareProcessor extends EventEmitter {
      * formatter fixed in one place out of three.
      */
     async whereAccountedFor(blockHash) {
-        const [pending, confirmed, maturing] = await Promise.all([
+        const [pending, confirmed, maturing, orphaned] = await Promise.all([
             this.redis.hexists(this.k('blocks:pending'), blockHash),
             this.redis.sismember(this.k('blocks:confirmed:hashes'), blockHash),
-            this._isMaturing(blockHash)
+            this._isMaturing(blockHash),
+            this.redis.sismember(this.k('blocks:orphaned:hashes'), blockHash)
         ]);
-        return { pending: !!pending, confirmed: !!confirmed, maturing: !!maturing };
+        return {
+            pending: !!pending,
+            confirmed: !!confirmed,
+            maturing: !!maturing,
+            orphaned: !!orphaned
+        };
     }
 
     /**
@@ -657,7 +748,8 @@ class ShareProcessor extends EventEmitter {
     async isAccountedFor(blockHash) {
         if (!blockHash) return false;
         const where = await this.whereAccountedFor(blockHash);
-        return where.pending || where.confirmed || where.maturing;
+        return where.pending || where.confirmed || where.maturing
+            || where.orphaned;
     }
 
     async recordBlock(share) {
@@ -873,10 +965,94 @@ class ShareProcessor extends EventEmitter {
                           `(${err.message}); stranded blocks, if any, wait`);
             return;
         }
+        const tip = this._tipReader();
         for (const raw of entries || []) {
             let record;
             try { record = JSON.parse(raw); } catch { continue; }
             if (!record || !record.blockHash) continue;
+
+            // ASK THE CHAIN AGAIN. THE CLAIM IS OLD AND THE CHAIN IS NOT.
+            //
+            // _checkPendingBlocks asks the node before it credits anything,
+            // and a block at confirmations === -1 is held rather than paid.
+            // This drain asked nothing: it took the frozen
+            // payout record and applied it on the strength of a maturation
+            // claim that may be arbitrarily old, because a refused credit
+            // leaves the block here until some later sweep finds the fault
+            // cleared.
+            //
+            // So a block claimed mature, refused, and then reorganised off
+            // the best chain while it sat here was credited in full on the
+            // next sweep. Measured by Radenlingga on 2026-11-26 against this
+            // class: 4,750,000,000 base units credited across two miners,
+            // the block written to blocks:confirmed, the maturing list
+            // drained -- with getBlock called ZERO times during the
+            // crediting sweep, while the daemon was reporting
+            // confirmations: -1 the whole time.
+            //
+            // A node that cannot be asked is not a reason to pay: the block
+            // stays where it is and the next sweep tries again. That is the
+            // same answer _checkPendingBlocks gives, and this is the same
+            // question.
+            let chain = null;
+            try {
+                chain = await this.daemon.getBlock(record.blockHash);
+            } catch (err) {
+                this.log.warn(`block ${record.height} could not be re-checked ` +
+                              `against the chain (${err.message}); it stays ` +
+                              'where it is rather than being credited unseen');
+                continue;
+            }
+            if (!chain || typeof chain.confirmations !== 'number') {
+                this.log.warn(`block ${record.height}: the node gave no ` +
+                              'confirmation count, so it stays where it is');
+                continue;
+            }
+            if (chain.confirmations < 0) {
+                // AND HELD UNTIL IT IS BURIED, FOR THE SAME REASON AS THE
+                // PENDING SWEEP.
+                //
+                // confirmations -1 says where a block is, not where it will
+                // stay, and this list holds the only copy of a stranded
+                // block's payout table. Orphaning it on the first -1 sent
+                // that copy to blocks:orphaned, which nothing reads back, so
+                // a side branch that later won came back to a pool with no
+                // record of the block at all.
+                //
+                // No mark is kept here, unlike the pending sweep: the depth
+                // test is a question about the chain and this drain asks the
+                // chain on every pass anyway. See _offTheChain.
+                const depth = ((h) => (h === null ? null : h - record.height))(
+                    await tip());
+                if (depth === null || depth < this.maturity) {
+                    this.log.warn(
+                        `block ${record.height} (${record.blockHash.slice(0, 12)}) ` +
+                        'was claimed mature and is now OFF the best chain. It ' +
+                        `is HELD in ${this.k('blocks:maturing')}, neither ` +
+                        'credited nor orphaned: it is orphaned when the active ' +
+                        `chain is ${this.maturity} blocks past its height` +
+                        `${depth === null ? ', and this node could not say how '
+                            + 'high the chain is' : ` (it is ${depth} now)`}.`);
+                    continue;
+                }
+                this.log.warn(
+                    `block ${record.height} (${record.blockHash.slice(0, 12)}) ` +
+                    'was claimed mature and the active chain has passed its ' +
+                    `side branch by ${depth} blocks. It is not credited; it ` +
+                    'is orphaned, which is what the pending sweep would have ' +
+                    'done had the credit not been refused first.');
+                // The removal from this list IS the claim, and it happens
+                // inside the same atom that writes the orphan record. It
+                // used to be a separate lrem after the fact, which ran
+                // whether or not anything had been recorded -- so a claim
+                // that found nothing still erased the block.
+                await this._orphan(record.blockHash, record,
+                                   `reorganised while stranded in ${this.k('blocks:maturing')}, ` +
+                                   `${depth} blocks behind the active chain`,
+                                   { list: this.k('blocks:maturing'), raw });
+                continue;
+            }
+
             try {
                 await this._credit(record, raw);
             } catch (err) {
@@ -895,6 +1071,8 @@ class ShareProcessor extends EventEmitter {
         const pending = await this.redis.hgetall(this.k('blocks:pending'));
         const hashes = Object.keys(pending);
         if (hashes.length === 0) return;
+
+        const tip = this._tipReader();
 
         for (const hash of hashes) {
             let record;
@@ -973,7 +1151,12 @@ class ShareProcessor extends EventEmitter {
                 // jobManager._onBestChain states the rule this file was
                 // breaking: not knowing is not a lost race, and the
                 // difference is a payout. Orphaning needs a positive
-                // statement from the chain, and confirmations === -1 is one.
+                // statement from the chain about where the block will STAY,
+                // and confirmations === -1 is not that either -- see
+                // _offTheChain, which holds such a block until the chain has
+                // buried it. "Not found" is weaker still: it is the absence
+                // of an answer rather than an answer, so it does not even
+                // start the hold.
                 //
                 // Found in the pre-release review of v0.1.15.
                 if (/not found/i.test(err.message)) {
@@ -990,8 +1173,21 @@ class ShareProcessor extends EventEmitter {
             }
 
             if (block.confirmations === -1) {
-                await this._orphan(hash, record, 'chain reorganisation');
+                await this._offTheChain(hash, record, await tip());
                 continue;
+            }
+
+            // Back on the active chain after a spell off it. The marks are
+            // cleared here rather than left to ride into the credit, because
+            // the evidence written at maturation is this record.
+            if (record.offChainSince) {
+                this.log.warn(
+                    `block ${record.height} is BACK on the active chain after ` +
+                    `${Math.max(1, Math.round((Date.now() - record.offChainSince) / 60000))} ` +
+                    'minute(s) off it. It was held rather than orphaned, so its ' +
+                    'payout table is intact and it will be credited normally.');
+                delete record.offChainSince;
+                delete record.offChainFromTip;
             }
 
             record.confirmations = block.confirmations;
@@ -1017,8 +1213,87 @@ class ShareProcessor extends EventEmitter {
             //
             // Credit when the coin can actually move. A pool that credits
             // earlier is promising money it cannot send.
+            // AND IT IS WRITTEN BACK ONLY IF IT IS STILL THERE TO WRITE.
+            //
+            // This was an unconditional hset, and the snapshot it writes was
+            // taken at the top of the sweep. Two pool processes, or one that
+            // failed over to a daemon at a different height, are enough:
+            // process B reads blocks:pending, stalls on a lagging daemon that
+            // still calls the block immature, and by the time it writes the
+            // field back, process A has claimed that same block through
+            // CLAIM_AND_RECORD and orphaned or credited it. The write-back
+            // puts the field back, and A's next sweep wins the exactly-once
+            // claim a second time.
+            //
+            // Measured by Radenlingga on 2026-11-26 against this class and
+            // the real atomic scripts: one block orphaned twice, poolfees
+            // 500 -> 0 -> -500, blocks:orphaned:count 2 for a single block --
+            // the double fee reversal the claim check was written to stop,
+            // reached by rewriting the field the claim had consumed. The
+            // credit variant did not double-credit (the SADD holds) but
+            // stranded the block in blocks:maturing for ever.
+            //
+            // The first fix tried here was hsetnx, and the test written with
+            // it failed immediately: hsetnx refuses to overwrite a field that
+            // EXISTS, and the hazard is writing back a field that was
+            // deliberately REMOVED. A claimed block's field is gone, so
+            // hsetnx happily put it back.
+            //
+            // The question is not whether the field is free. It is whether
+            // this block has already been accounted for -- orphaned,
+            // credited, or sitting in blocks:maturing with its claim spent --
+            // and whereAccountedFor is the answer this class already has.
+            // A block that is accounted for is never written back, whatever
+            // this sweep's daemon believes about its depth.
             if (block.confirmations <= this.maturity) {
-                await this.redis.hset(this.k('blocks:pending'), hash, JSON.stringify(record));
+                // WHAT THE QUESTION ACTUALLY IS: is the field still there?
+                //
+                // whereAccountedFor returns {pending, confirmed, maturing} --
+                // an object, so `if (settled)` was taken on every single
+                // block and the hset below it has never run. The guard meant
+                // to stop a resurrection stopped the write-back as well, and
+                // an operator watching an immature block saw its confirmation
+                // count frozen at whatever it was when the block was found.
+                // The log line printed "[object Object]", so it could not
+                // even say which state it thought the block was in.
+                //
+                // The write-back is safe exactly while the block is STILL in
+                // blocks:pending. If it is not -- because another run's
+                // claim consumed the field, whether it went on to be
+                // credited, to blocks:maturing, or to blocks:orphaned --
+                // putting the field back hands that block to the next sweep,
+                // which wins the exactly-once claim a second time. That is
+                // the double fee reversal measured on 26 November 2026.
+                //
+                // Reported by mpit the same day: the guard was always true.
+                //
+                // AND THE GUARD AND THE WRITE ARE ONE COMMAND, NOT TWO.
+                //
+                // The fix for that was HEXISTS, then HSET -- two round trips,
+                // and a second process claiming this block between them gets
+                // its claim restored by the first one's write. The comment
+                // above said "A block that is accounted for is never written
+                // back", and that holds for one sweeping process and not for
+                // two, which is the only arrangement that could ever have
+                // reached any of this. Reported by Gufir on 9 December 2026
+                // against the already-fixed code.
+                //
+                // So the question is asked where it can be acted on: inside
+                // the script, where nothing runs between the answer and the
+                // write.
+                const wrote = Number(await this.redis[REWRITE_IF_PENDING_NAME](
+                    this.k('blocks:pending'), hash, JSON.stringify(record)));
+                if (!wrote) {
+                    // Read AFTER the decision, and only to say where it went.
+                    // It cannot affect what was written, because nothing was.
+                    const settled = await this.whereAccountedFor(hash);
+                    const where = Object.keys(settled)
+                        .filter((k) => settled[k]).join(', ') || 'nowhere';
+                    this.log.info(
+                        `[blocks] ${hash.slice(0, 12)} left blocks:pending ` +
+                        `while this sweep ran (now: ${where}); its snapshot ` +
+                        'was not written back');
+                }
                 continue;
             }
 
@@ -1053,7 +1328,110 @@ class ShareProcessor extends EventEmitter {
         }
     }
 
-    async _orphan(hash, record, reason) {
+    /**
+     * @param from  where this block is being claimed FROM. Omitted means
+     *              blocks:pending, which is where all but one caller finds
+     *              it. { list, raw } means it is stranded in that list and
+     *              the exact entry to remove is `raw` -- see
+     *              CLAIM_FROM_LIST_AND_RECORD in lib/atomic.js for why the
+     *              claim has to be made where the block actually is.
+     */
+    /**
+     * How high the active chain is, asked at most once per sweep and only if
+     * something needs the answer.
+     *
+     * An orphan is a statement about DEPTH, and the two places that orphan a
+     * block both need the same number. A node that cannot say how high the
+     * chain is has not said that any side branch is buried, so this answers
+     * null and both callers hold rather than bury.
+     */
+    _tipReader() {
+        let height;
+        return async () => {
+            if (height !== undefined) return height;
+            try {
+                const info = await this.daemon.getBlockchainInfo();
+                const n = Number(info && info.blocks);
+                height = Number.isFinite(n) ? n : null;
+            } catch (err) {
+                this.log.warn(`the chain height could not be read ` +
+                              `(${err.message}), so nothing is orphaned on ` +
+                              'this sweep');
+                height = null;
+            }
+            return height;
+        };
+    }
+
+    /**
+     * A block the node says is not on the active chain.
+     *
+     * CONFIRMATIONS -1 SAYS WHERE A BLOCK IS, NOT WHERE IT WILL STAY.
+     *
+     * This orphaned on the first -1 it saw, and an orphan is final here: the
+     * payout table leaves blocks:pending for blocks:orphaned, a capped list
+     * nothing reads back, and the round that produced the table was deleted
+     * when the block was recorded. So a side branch that WINS -- which is
+     * what a reorg of a reorg is, and the reason Core keeps side branches in
+     * the index for ever rather than discarding them -- came back to a pool
+     * that had no record it had ever found the block. Nothing re-checked it,
+     * because the only thing that walks blocks is the pending loop and it had
+     * just removed it from pending. The coinbase matured in the pool's wallet
+     * and every miner in that round was paid nothing, with no error anywhere.
+     *
+     * Reported by mpit, 10 December 2026, resent 15 December.
+     *
+     * SO IT IS HELD UNTIL THE ANSWER CANNOT CHANGE, AND THAT COSTS NOTHING.
+     *
+     * The depth is this.maturity, the same number the block would have to
+     * reach to be credited at all. A block held for 100 blocks and then
+     * recovered is credited on the tick it recovers; a block orphaned at 100
+     * blocks deep was never going to be paid sooner. There is no waiting that
+     * this introduces -- only an orphan that is now a statement about a chain
+     * rather than about an instant.
+     *
+     * jobManager._onBestChain already states the rule this was breaking, and
+     * the comment above the "not found" branch quotes it: not knowing is not
+     * a lost race, and the difference is a payout.
+     */
+    async _offTheChain(hash, record, tipHeight) {
+        if (!record.offChainSince) {
+            record.offChainSince = Date.now();
+            record.offChainFromTip = tipHeight;
+            this.log.warn(
+                `block ${record.height} is NOT on the active chain. It is ` +
+                `HELD in ${this.k('blocks:pending')}, not orphaned: it is ` +
+                `orphaned when the active chain is ${this.maturity} blocks ` +
+                'past its height, which is the same depth it would have to ' +
+                'reach to be credited. Its payout table is untouched.');
+            const wrote = Number(await this.redis[REWRITE_IF_PENDING_NAME](
+                this.k('blocks:pending'), hash, JSON.stringify(record)));
+            if (!wrote) {
+                this.log.info(
+                    `block ${record.height} left ${this.k('blocks:pending')} ` +
+                    'while this sweep ran, so the side-branch note was not ' +
+                    'written back. Whatever claimed it owns it.');
+            }
+            return;
+        }
+
+        if (tipHeight === null) {
+            this.log.warn(
+                `block ${record.height} is still off the active chain and ` +
+                'this node could not say how high the chain is, so it stays ' +
+                'held. How deep a side branch is buried is the whole question, ' +
+                'and a node that cannot answer it has not answered it.');
+            return;
+        }
+
+        const depth = tipHeight - record.height;
+        if (depth < this.maturity) return;      // undecided; no line per tick
+
+        await this._orphan(hash, record,
+            `on a side branch the active chain has passed by ${depth} blocks`);
+    }
+
+    async _orphan(hash, record, reason, from = null) {
         this.log.warn(`block ${record.height} ORPHANED (${reason}); ` +
                       `${(record.minerPot / COIN).toFixed(8)} WAM will not be paid`);
 
@@ -1071,9 +1449,23 @@ class ShareProcessor extends EventEmitter {
         //
         // It also now checks that it won the claim. It never did, so two runs
         // could each orphan the same block and decrement poolfees twice.
-        const claimed = Number(await this.redis[CLAIM_AND_RECORD_NAME](
-            this.k('blocks:pending'), this.k('blocks:orphaned'),
-            hash, JSON.stringify(record)));
+        //
+        // AND THE CLAIM IS MADE WHERE THE BLOCK IS.
+        //
+        // This always claimed out of blocks:pending. A block stranded in
+        // blocks:maturing is not there -- it left pending when its credit
+        // was claimed and the credit then failed -- so the HDEL removed
+        // nothing, returned 0, and this function took the branch below and
+        // returned without writing anything. _drainMaturing removed the
+        // maturing entry regardless, and the block ended in no state at all.
+        // Reported by mpit, 26 November 2026.
+        const claimed = from
+            ? Number(await this.redis[CLAIM_FROM_LIST_AND_RECORD_NAME](
+                from.list, this.k('blocks:orphaned'),
+                from.raw, JSON.stringify(record)))
+            : Number(await this.redis[CLAIM_AND_RECORD_NAME](
+                this.k('blocks:pending'), this.k('blocks:orphaned'),
+                hash, JSON.stringify(record)));
         if (claimed !== 1) {
             this.log.warn(`block ${record.height} was already orphaned by ` +
                           'another run; not counting it again');
@@ -1094,6 +1486,19 @@ class ShareProcessor extends EventEmitter {
         // "it would have been cheap" is not a reason to be unable to see it.
         const pipe = this.redis.pipeline();
         pipe.ltrim(this.k('blocks:orphaned'), 0, 999);
+        // The membership test blocks:orphaned cannot be, because it is a list
+        // and it is capped. Derivable from that list exactly like the two
+        // counters below it, which is why it belongs in this pipeline and not
+        // in the atom above: a failure here costs a secondary guard, not a
+        // payout table.
+        //
+        // And the race that guard covers can no longer be reached from the
+        // spool, because _offTheChain holds a block for this.maturity blocks
+        // before it is orphaned at all, and the drain re-offers within
+        // minutes of a restart. The set is here so the question can be
+        // ASKED -- by whereAccountedFor, and by the log line that used to
+        // answer "nowhere" for every orphan.
+        pipe.sadd(this.k('blocks:orphaned:hashes'), hash);
         // Same reason as blocks:confirmed:count below. This list is capped at
         // 1000, so the orphan total would freeze there too -- later, quieter,
         // and in the number that tells a miner how often his work was wasted.
@@ -1223,7 +1628,16 @@ class ShareProcessor extends EventEmitter {
         for (const [worker, amount] of Object.entries(record.payouts)) {
             if (amount <= 0) continue;
             // Workers authorize as "<address>.<label>"; balances are per address.
-            payouts.push(worker.split('.')[0], String(amount));
+            //
+            // AND PER CANONICAL ADDRESS. Authorize folds the spelling before
+            // a share is ever recorded, but a payout table written before
+            // that fold existed -- or one sitting in blocks:pending or
+            // blocks:maturing right now -- still carries whatever was typed.
+            // Crediting it unfolded would mint the second balance key all
+            // over again, days after the hole was closed. Two workers that
+            // fold to one address simply increment it twice, which is the
+            // sum that was owed.
+            payouts.push(this._payee(worker), String(amount));
         }
 
         let credited;
@@ -1348,6 +1762,27 @@ class ShareProcessor extends EventEmitter {
 
         if (due.length === 0) return;
 
+        // ---- one payee, one output -------------------------------------------
+        //
+        // Nothing writes a second spelling of an address any more (_payee), but
+        // a key written before that, or brought back with a restored snapshot,
+        // still holds what somebody is owed. createrawtransaction refuses a
+        // batch that pays one script twice, and a refused batch is rebuilt
+        // identically on the next run: nobody in it is paid, for ever.
+        //
+        // So a payee is paid from one key a round. The old spelling goes first,
+        // because nothing is added to it any more -- paid once, it is empty,
+        // while a miner who earns a payout every round would keep it waiting
+        // behind his new one for good. What stays under it below the threshold
+        // is what pool/scripts/fold_address_balances.js is for.
+        //
+        // Reported by Rein, 22 December 2026: "aggregate outputs per decoded
+        // destination", and "merge existing case-variant balances".
+        const payeeOf = new Map(due.map(([address]) => [address, this._payee(address)]));
+        const isOldSpelling = ([address]) => payeeOf.get(address) !== address;
+        due.sort((a, b) => isOldSpelling(b) - isOldSpelling(a));
+        const paidThisRound = new Set();
+
         // ---- cap the batch --------------------------------------------------
         //
         // One sendmany per payment round works until the pool succeeds. A
@@ -1368,6 +1803,10 @@ class ShareProcessor extends EventEmitter {
 
         for (const [address, amount] of due) {
             if (batch.length >= maxRecipients) break;
+
+            const payee = payeeOf.get(address);
+            if (paidThisRound.has(payee)) continue;
+            paidThisRound.add(payee);
 
             if (batchTotal + amount > maxPerBatch) {
                 // A single balance larger than the whole cap would otherwise
@@ -1450,7 +1889,7 @@ class ShareProcessor extends EventEmitter {
             payouts: Object.fromEntries(batch)
         };
 
-        // THE MARKER IS CLAIMED, NOT ANNOUNCED.
+        // THE MARKER IS CLAIMED FOR THIS BATCH, NOT ANNOUNCED.
         //
         // This was a plain SET, and the question "is a payment already in the
         // air?" is asked 130 lines above it, at the top of this function. In
@@ -1464,28 +1903,76 @@ class ShareProcessor extends EventEmitter {
         // twice out of the pool's wallet. `this.paying` cannot see it: it is a
         // field on an object inside one process.
         //
-        // NX makes the write the claim. Exactly one caller gets 'OK', and the
-        // other has not paid, has not broadcast, and has changed nothing, so
-        // it stops here and leaves the marker belonging to whoever owns it.
+        // NX made the write the claim, and that answered the question it was
+        // asked. It does not answer the other one.
         //
-        // It stays without an expiry, deliberately. A TTL would let the marker
-        // disappear while the transaction it describes is still unconfirmed,
-        // which is the exact state it exists to remember; it is cleared by the
-        // commit script and by nothing else.
+        // AND THE OTHER ONE IS WHETHER THIS BATCH IS STILL TRUE.
         //
-        // Reported 13 November 2026, with the two broadcasts measured against
-        // one redis and two processes.
-        let claimed;
+        // Process A reads balances and stalls -- a garbage collection, a
+        // blocked wallet RPC, a machine that swapped. Process B runs the whole
+        // round: claims, pays, commits. The commit DELETES the marker, which
+        // is exactly what it should do. A wakes up and its NX SUCCEEDS,
+        // because B released it, and A broadcasts a batch built from balances
+        // that have since been paid. The second deduction then drove those
+        // balances negative, and a negative balance is below every payout
+        // threshold, so that miner is never paid again and nothing says why.
+        //
+        // NX could not have stopped it. The marker was genuinely free; what
+        // was stale was the decision, and nothing checked the decision.
+        //
+        // So the claim and the check are one redis script. A script is one
+        // unit, so there is no instant between "nobody is paying" and "these
+        // amounts are still owed" for anything to change, and a batch that
+        // does not hold up claims nothing -- which is why there is still no
+        // second thing that clears this marker. It is cleared by the commit
+        // script and by nothing else, and without an expiry, deliberately: a
+        // TTL would let it disappear while the transaction it describes is
+        // still unconfirmed, which is the exact state it exists to remember.
+        //
+        // Reported 13 November 2026 (the two broadcasts, measured against one
+        // redis and two processes) and by Pixel, 16 December 2026 (the stale
+        // batch, reproduced locally: 2 WAM owed, paid, then 0, then -2).
+        let claim;
         try {
-            claimed = await this.redis.set(this.k('payment:inflight'),
-                                           JSON.stringify(intent), 'NX');
+            claim = await this.redis[CLAIM_PAYMENT_NAME](
+                this.k('payment:inflight'), this.k('balances'),
+                JSON.stringify(intent), ...flatPayouts(batch));
         } catch (err) {
+            // The same two shapes the commit distinguishes, for the same
+            // reason. A refusal is a sentence the script wrote about the data
+            // in front of it: it will say the same thing on the next tick and
+            // every tick after, so a run that only logged it would pay nobody
+            // for as long as nobody read the log. Anything else is a lost
+            // answer -- a connection, a failover -- and the next tick is the
+            // right place to try again, because pausing needs a human to
+            // clear and there may be nothing wrong.
+            const refused = String(err && err.message)
+                .includes('wamClaimPayment refused:');
+            if (refused) this.paused = true;
             this.log.error(`could not claim ${this.k('payment:inflight')} ` +
                            `(${err.message}); nothing was broadcast and this ` +
-                           'run stops here');
+                           'run stops here' +
+                           (refused ? '. Payments are paused: the data this '
+                                    + 'names will refuse the next run too.'
+                                    : ''));
             return;
         }
-        if (claimed !== 'OK') {
+        const claimed = Number(Array.isArray(claim) ? claim[0] : claim);
+        if (claimed === -1) {
+            // Somebody was paid between this run's balances read and this
+            // line. Not a fault and not an unfinished run: pausing would stop
+            // a pool that is working. The batch is simply out of date, and
+            // the next tick builds a new one from balances read after this
+            // moment.
+            const who = Array.isArray(claim) ? String(claim[1]) : '';
+            this.log.warn(
+                `this batch is out of date: ${who} no longer owes what it ` +
+                'would have paid, so another run has already paid it. ' +
+                'Nothing was broadcast and nothing was claimed; the next ' +
+                'round builds a new batch.');
+            return;
+        }
+        if (claimed !== 1) {
             // Not an unfinished run -- a run that is happening now, in another
             // process. Pausing would be wrong: there is nothing to reconcile
             // and nothing for a human to check. The next tick re-reads the
@@ -1701,10 +2188,9 @@ class ShareProcessor extends EventEmitter {
         //
         // Reported by dang150296 (Urriki1502), 2026-11-10, with two confirmed
         // regtest transactions for one owed balance.
-        const paidOut = [];
-        for (const [address, amount] of batch) {
-            paidOut.push(address, String(amount));
-        }
+        // The same flattening the claim used, from the same batch, so what
+        // wamClaimPayment checked is exactly what wamCommitPayment deducts.
+        const paidOut = flatPayouts(batch);
         const journalEntry = JSON.stringify({
             txid, time: Date.now(), total: batchTotal, recipients: batch.length,
             payouts: Object.fromEntries(batch)
@@ -2031,8 +2517,20 @@ function summariseBlock(b) {
         minerPot: b.minerPot,
         poolFee: b.poolFee,
         workers: b.workers,
-        orphanReason: b.orphanReason || null
+        orphanReason: b.orphanReason || null,
+        // When the node last said this block is not on the active chain. A
+        // held block sits in blocks:pending looking ordinary, and the one
+        // number built from that list -- the pool's share of recent blocks --
+        // would count a side branch as part of the chain it is not on.
+        offChainSince: b.offChainSince || null
     };
 }
+
+// The recovery script finishes the commit this class could not, so it needs
+// the same journal bound and the same flattening. Hung here rather than copied
+// there: a second copy of a bound is how one of them goes stale, which is the
+// comment above PAYMENTS_LIST_LIMIT itself.
+ShareProcessor.PAYMENTS_LIST_LIMIT = PAYMENTS_LIST_LIMIT;
+ShareProcessor.flatPayouts = flatPayouts;
 
 module.exports = ShareProcessor;

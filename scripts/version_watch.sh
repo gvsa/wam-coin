@@ -36,7 +36,7 @@
 #  It also writes to the journal, so `journalctl -u wam-version-watch` says
 #  the same thing to anyone who goes looking.
 #
-#  A check that cannot be made says nothing at all. GitHub being unreachable
+#  A check that cannot be made says nothing at all. A server being unreachable
 #  is not evidence that a node is out of date, and a warning that cries wolf
 #  once is ignored afterwards.
 # ===========================================================================

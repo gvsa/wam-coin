@@ -38,13 +38,14 @@ const Module = require('module');
 
 // Stand in for the native addon before jobManager pulls it in. It is not built
 // on every machine, and this test is about the queue rather than the hashing.
-const gate = { pending: 0, release: null, slow: true };
+const gate = { pending: 0, release: null, slow: true, broken: false };
 const origResolve = Module._resolveFilename;
 const origLoad = Module._load;
 Module._load = function (request, parent, isMain) {
     if (request === '../native' || request === './native' || /native$/.test(request)) {
         return {
             hash: () => {
+                if (gate.broken) return Promise.reject(new Error('no VM'));
                 gate.pending++;
                 if (!gate.slow) { gate.pending--; return Promise.resolve(Buffer.alloc(32, 0xff)); }
                 return new Promise((resolve) => {
@@ -86,19 +87,19 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
         // workers sat in cv.wait holding libuv threadpool threads -- four for
         // the whole process. Bounded queue, starved threads.
         //
-        // _vmSlots is how many may be inside the addon, and it is the VM count
-        // exactly, so no worker ever waits on a VM. _maxVerifying bounds the
-        // JavaScript queue in front of it, where waiting costs a closure.
+        // `slots` is how many may be inside the addon, and it is the VM count
+        // exactly, so no worker ever waits on a VM. `max` bounds the JavaScript
+        // queue in front of it, where waiting costs a closure.
         const a = new JobManager({}, { randomxVmCount: 16 }, quiet);
         const b = new JobManager({}, { randomxVmCount: 1 }, quiet);
         const c = new JobManager({}, { maxPendingVerifications: 7 }, quiet);
 
-        assert.strictEqual(a._vmSlots, 16,
+        assert.strictEqual(a._queue.slots, 16,
             'more workers may enter the addon than there are VMs to serve them');
-        assert.strictEqual(b._vmSlots, 1);
-        assert.strictEqual(a._maxVerifying, 128, '16 VMs should queue 128');
-        assert.strictEqual(b._maxVerifying, 32, 'the floor of 32 is gone');
-        assert.strictEqual(c._maxVerifying, 7, 'the config override is ignored');
+        assert.strictEqual(b._queue.slots, 1);
+        assert.strictEqual(a._queue.max, 128, '16 VMs should queue 128');
+        assert.strictEqual(b._queue.max, 32, 'the floor of 32 is gone');
+        assert.strictEqual(c._queue.max, 7, 'the config override is ignored');
     });
 
     await test('never more workers inside the addon than there are VMs', async () => {
@@ -113,10 +114,10 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
         }
         await new Promise((r) => setImmediate(r));
 
-        assert.strictEqual(jm._inAddon, 2,
-            `${jm._inAddon} workers were admitted to the addon with 2 VMs; the `
+        assert.strictEqual(gate.pending, 2,
+            `${gate.pending} workers were admitted to the addon with 2 VMs; the `
             + 'surplus is waiting in cv.wait on a threadpool thread');
-        assert.ok(jm._verifying > 2,
+        assert.strictEqual(jm._queue.admitted, 8,
             'the rest should be queued in JavaScript, not refused');
         void running;
         if (gate.release) gate.release();
@@ -172,7 +173,7 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
             jm.processShare(submission('00000003'))
         ];
         await new Promise((r) => setImmediate(r));
-        assert.strictEqual(jm._verifying, 3, 'the in-flight count is not tracking');
+        assert.strictEqual(jm._queue.admitted, 3, 'the in-flight count is not tracking');
 
         // The fourth must be turned away rather than queued behind them.
         const fourth = await jm.processShare(submission('00000004'));
@@ -188,7 +189,7 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
         // And the slot it refused is not lost: releasing one lets work through.
         if (gate.release) gate.release();
         await new Promise((r) => setImmediate(r));
-        assert.ok(jm._verifying < 3, 'a finished verification did not free its slot');
+        assert.ok(jm._queue.admitted < 3, 'a finished verification did not free its slot');
         void held;
     });
 
@@ -202,7 +203,7 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
             'a single share on an empty queue was refused as if the pool were '
             + 'flooded; the bound is too tight to mine against');
         assert.strictEqual(jm.stats.verifyRejected, 0);
-        assert.strictEqual(jm._verifying, 0, 'the slot was not released');
+        assert.strictEqual(jm._queue.admitted, 0, 'the slot was not released');
     });
 
     await test('BUSY is told apart from UNAVAILABLE', () => {
@@ -215,14 +216,23 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
             'the two resubmit cases have been collapsed into one');
     });
 
-    await test('the counter is released whether hashing succeeds or throws', () => {
-        const src = require('fs').readFileSync(require.resolve('../lib/jobManager'), 'utf8');
-        const tail = src.slice(src.indexOf('this._verifying++'));
-        const fin = tail.indexOf('} finally {');
-        const dec = tail.indexOf('this._verifying--');
-        assert.ok(fin > -1 && dec > fin && dec - fin < 60,
-            'the in-flight count is not decremented in a finally; one throw and '
-            + 'the queue leaks a slot for the life of the process');
+    await test('a hash that throws gives its place back, and is not his fault', async () => {
+        const jm = new JobManager({}, { maxPendingVerifications: 2 }, quiet);
+        jm.validJobs.set('j1', fakeJob());
+        gate.broken = true;
+        try {
+            // Five on a queue of two: a leaked place refuses the third.
+            for (let i = 0; i < 5; i++) {
+                const r = await jm.processShare(submission(`0000001${i}`));
+                assert.match(r.error[1], /internal error/,
+                    'the place was not given back; one throw and the queue is a '
+                    + 'slot short for the life of the process');
+                assert.strictEqual(r.ourFault, true,
+                    'RandomX threw, and fifty of these would ban the miner for it');
+            }
+        } finally { gate.broken = false; }
+        assert.strictEqual(jm._queue.admitted, 0);
+        assert.strictEqual(jm._queue.running, 0);
     });
 
     console.log();

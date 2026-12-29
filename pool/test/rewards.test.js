@@ -480,6 +480,22 @@ test('refuses a chain whose treasury percentage differs from this build', () => 
                   new RegExp(`built for ${C.DEVFEE_PERCENT}%`));
 });
 
+test('and once the treasury rule has ended the coinbase carries no output for it', () => {
+    // Heights 400,000 and 400,001, as the node reports them. The solo miner
+    // stopped writing the empty output on 22 December 2026 and this did not:
+    // the laboratory read it off a coinbase two days later. It is valid, and
+    // it is 34 bytes nobody can use in every block for ever.
+    const outputs = (t) => t.coinbase2[4];
+    const last = new BlockTemplate(grossTemplate({ height: 400000, coinbasevalue: 25e8, transactions: [],
+        devfee: { ...grossTemplate().devfee, amount: 1.25e8 } }), TEMPLATE_OPTS);
+    const next = new BlockTemplate(grossTemplate({ height: 400001, coinbasevalue: 12.5e8, transactions: [],
+        devfee: { ...grossTemplate().devfee, amount: 0, active: false } }), TEMPLATE_OPTS);
+    assert.strictEqual(outputs(last) - outputs(next), 1, 'the treasury still has an output after its last block');
+    assert.strictEqual(last.coinbase2.includes(last.devFeeScript), true);
+    assert.strictEqual(next.coinbase2.includes(next.devFeeScript), false);
+    assert.strictEqual(next.distributableValue, 12.5e8);
+});
+
 test('after the sunset the whole coinbase is distributable', () => {
     const t = new BlockTemplate(grossTemplate({
         height: C.DEVFEE_LAST_HEIGHT + 1,

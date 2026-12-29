@@ -25,6 +25,19 @@
  afterwards, so the only reason it was noticed is that somebody read that
  line. That is not a check; that is luck.
 
+ IT HAPPENED AGAIN, AND THIS CHECK DID NOT STOP IT EITHER
+
+ In December 2026 the same ruleset refused every mirror push for days, and
+ nobody saw -- because this check had been printing a yellow line all that
+ time about a FOURTH remote, one that no longer existed. Exit 2 every run,
+ for a reason nobody could act on. An alarm that cannot be satisfied stops
+ being read, and a real failure then has somewhere to hide: five commits.
+
+ So a remote that is gone is removed, which gives up no name and only drops a
+ pointer that cannot answer. And the rules on a mirror are the two that
+ protect history, no deletion and no force push. A mirror nobody may write to
+ is not a mirror.
+
  What it costs: a reader who clones the mirror gets an older tree while
  everything he was shown says the three are the same. He then verifies a
  signature, reads a document, or builds a binary that does not match what the

@@ -1,0 +1,239 @@
+WAM Coin v0.1.17 — the miner speaks TLS, on all three platforms, for the first time
+
+THIS IS THE FILE THE ANNOUNCEMENT BOT READS. Read the warning before editing.
+
+    git tag -a v0.1.17 -F posts/v0.1.17/TAG_MESSAGE.txt
+
+The annotated tag message becomes the release notes, and bots/announce.js
+posts the FIRST WHOLE PARAGRAPHS THAT FIT IN TWELVE LINES to Telegram and
+Discord, automatically, the moment the release is published. Nobody reviews
+it in between.
+
+So the first two paragraphs below have to make sense on their own, to somebody
+who sees nothing else. Everything after them is for the release page.
+
+THERE IS NO MANDATORY: LINE IN THIS RELEASE, AND ONE MUST NOT BE ADDED.
+
+Nothing here changes a rule two nodes have to agree on. Not one file under
+src/ consensus is touched: the work is in the reference miner, in how the
+release is built, and in the pages. A node on v0.1.16 and a node on this
+release accept exactly the same blocks, and a miner on either finds the same
+ones.
+
+------------------------------------------------------------------------------
+
+The miner speaks TLS. Connect with stratum+ssl://pool.wamcoin.org:3336 and
+the pool's certificate is checked against the name you dialled. On a
+plaintext connection anyone sitting in the path can replace the block
+template, and then your hashrate mines to their address while every share
+still comes back accepted — which is why this matters more than encryption
+usually does.
+
+Update the miner. Node, miner and wallet are published for Linux, Windows and
+macOS, and all three carry the same OpenSSL, built from pinned and verified
+source and linked in, so there is nothing to install beside them. Nothing
+about consensus changes: take it when you can.
+
+------------------------------------------------------------------------------
+
+AND THE PART WE ARE NOT PROUD OF
+--------------------------------
+
+TLS has been in this miner's source since v0.1.15, and no binary this project
+published ever carried it — on any platform. The v0.1.16 archives, measured
+on 4 December:
+
+    wam-miner-v0.1.16-x86_64-linux-gnu.tar.gz      0.18 MB
+    wam-miner-v0.1.16-x86_64-w64-mingw32.zip       0.50 MB
+    wam-miner-v0.1.16-arm64-apple-darwin.tar.gz    0.17 MB
+
+A statically linked OpenSSL adds about 5.5 MB. None of them had one. Anybody
+who built the miner themselves with libssl-dev installed got TLS; anybody who
+downloaded it did not, and the pages said the miner speaks TLS.
+
+Three platforms, three different causes, and each was a decision that was
+correct where it was made:
+
+  Linux    the release build set WAM_MINER_TLS=0, because Ubuntu's
+           libcrypto.a carries AVX-512 instructions behind OpenSSL's own
+           CPU-feature dispatch, and the guard that keeps our binaries
+           running on a 2012 laptop reads instructions in the file and cannot
+           see a branch that asks the CPU first. It was telling the truth
+           about what it could see, and it was not given an exception.
+  Windows  there is no OpenSSL for the mingw cross-toolchain at all.
+  macOS    Homebrew's openssl@3 is keg-only, so the build probed for headers,
+           found none, and said so in a log nobody read.
+
+Each platform had something that would have caught its own failure. Nothing
+asked the question across all three at once, so the release shipped whatever
+the three happened to agree on — which was nothing.
+
+WHAT WAS DONE
+-------------
+
+One pinned OpenSSL: 3.5.10, the LTS branch, its SHA-256 a constant in
+scripts/build_openssl.sh and checked before a single line is extracted. Built
+no-shared and no-asm, from the same tarball, for Linux, for the Windows
+cross-toolchain and for macOS — so the three platforms carry the same TLS
+instead of whatever each build machine happened to have.
+
+no-asm is what makes it honest rather than excused: with no assembly there is
+no AVX-512 to find, the baseline guard passes on the truth, and the measured
+result is 0 instructions above the baseline. The cost is cipher throughput on
+a stratum control channel of a few hundred bytes a second, while RandomX eats
+the CPU by six orders of magnitude.
+
+Windows needed one thing more. A statically linked OpenSSL looks for
+certificates where the machine that built it kept them, and on Windows there
+is no such directory at all — the trust anchors live in a system store. The
+miner reads them through crypt32 now. Without that the handshake would have
+completed and verified nothing, which is worse than refusing.
+
+And the miner answers for itself: `wam-miner --self-test` ends with a TLS
+section naming the OpenSSL it was built with and saying whether this machine
+produced any trust anchors at all. It connects to nothing. The same question
+is asked of every published binary before it is packaged, by one check used
+on all three platforms, because a guard on one platform of three is not a
+guard.
+
+WHAT DID NOT CHANGE
+-------------------
+
+The node's RPC still has no TLS — Bitcoin Core removed it and WAM has not
+added it back. If you mine solo against a node on another machine, forward
+the port over ssh rather than sending the password across the network. The
+miner refuses to send it to a public address without being told to.
+
+A miner built on a machine with no OpenSSL still has no TLS, still says so on
+start-up, and still refuses stratum+ssl:// rather than quietly downgrading
+it. That is unchanged and deliberate.
+
+TWO REPORTED HOLES IN THE MINER, BOTH CLOSED HERE
+-------------------------------------------------
+
+Both were found by people outside this project, reported on 8 December 2026,
+accepted, and paid.
+
+A pool could stop the miner with one line. The queue of submitted shares had
+no bound and no drop policy, and the job id it kept came straight off the
+wire at whatever length the pool chose to send. A pool that sent a very large
+job id and then stopped reading grew that queue at the share rate until the
+miner died. Two bounds answer it: the id is refused above a sane length, and
+the queue drops its oldest entry rather than growing without limit. Either
+alone would have stopped this; both are here because they fail differently.
+Reported by Fimas.
+
+A pool could hand the miner a key for an epoch that has not arrived, and the
+miner adopted it. From then on the honest jobs were the ones it rejected: a
+current-epoch job carrying the real key read as a replay of the one it had
+been talked out of, and the pool's own rotation was refused for going
+backwards. An epoch that has not arrived is now RECORDED AND NOT ADOPTED --
+the key in use is not replaced by an assertion about the future. Reported by
+Sayori.
+
+Neither is reachable from the chain. Both need the pool you are connected to,
+or somebody in the path of a plaintext connection -- which is the other half
+of why the TLS above matters.
+
+AND THE SECOND ONE WAS NOT FIXED THE FIRST TIME
+
+Doms99 reported, on 10 December, that the fix above for the seed capture
+could be walked around. It held an announcement for an epoch the miner had
+not reached, and judged "not reached" by the highest job height it had seen
+-- a number read out of the coinbase, which the pool writes. One job claiming
+height 999999 moved it, and the next frame was adopted exactly as before.
+
+That anchor is gone rather than bounded, because a bound only changes how
+many frames an attacker sends. While a key is in use every announcement is
+now held, and the key rotates where it always rotated: on the first job that
+carries the new one. Reported against a fix, which is a harder thing to find
+than the original, and right.
+
+AND THEN A THIRD TIME, WHICH IS WHERE THE REAL MISTAKE WAS
+
+Doms99 again, on 11 December, against that second fix. Holding an
+announcement did not make it harmless: a held announcement still recorded
+itself, and the miner still let it overrule any later job that disagreed.
+One injected mining.set_seedhash, placed after the pool's rotation notice,
+therefore froze the miner on the previous epoch's key for the whole epoch --
+because the pool announces once per rotation and never again.
+
+The same shape had a second door that needed no announcement at all: a job
+was refused if it carried "the key this miner moved away from", and what the
+miner had moved away from was itself written by whatever the peer last sent.
+One injected job, and the pool's own key was the one that looked wrong, for
+the rest of the connection.
+
+Three reports in three days, and one mistake underneath all three: the miner
+was being asked to judge between two things the same peer had written, down
+the same socket, in the same plaintext. Every version of that judgement hands
+an attacker a choice of which half to poison, and the poisoned half sticks.
+
+So the judging is gone rather than improved. The job in front of the miner is
+the key. An announcement says which key the next epoch will use and cannot
+overrule anything, so injecting one now buys nothing; a disagreement is
+logged, with both keys, and decides nothing.
+
+The cost is stated plainly because the last bound was stated in a commit
+message and asserted nowhere, which is how it stayed false: somebody who can
+inject a JOB gets that job's key hashed, as was always true, and the next
+honest job takes it straight back. One job interval, self-healing, where the
+two refusals above turned the same single frame into an epoch.
+
+All three of these need somebody in the path of a plaintext connection. The
+TLS above is the part that keeps them out, and it is in this release.
+
+AND THE MINER HAS A PAGE NOW
+----------------------------
+
+    wam-miner --ui
+
+serves a page on 127.0.0.1 showing hashrate, accepted and rejected shares,
+the pool it is talking to and the last lines of its log. It listens on the
+loopback interface only, it is off unless you ask for it, and the miner does
+not need it to run. It is there because reading a scrolling terminal to learn
+whether your shares are being accepted is a poor way to find out.
+
+WHAT IS IN THIS RELEASE
+-----------------------
+
+Node, miner and wallet, for Linux, Windows and macOS:
+
+    wam-coin-v0.1.17-x86_64-linux-gnu.tar.gz
+    wam-coin-v0.1.17-x86_64-w64-mingw32.zip
+    wam-coin-v0.1.17-arm64-apple-darwin.tar.gz
+
+    wam-miner-v0.1.17-x86_64-linux-gnu.tar.gz
+    wam-miner-v0.1.17-x86_64-w64-mingw32.zip
+    wam-miner-v0.1.17-arm64-apple-darwin.tar.gz
+
+    wam-qt-v0.1.17-x86_64-linux-gnu.tar.gz
+    wam-qt-v0.1.17-x86_64-w64-mingw32.zip
+    wam-qt-v0.1.17-arm64-apple-darwin.tar.gz
+
+The wallet is a separate download so that a node is not several times larger
+for the people who never open a window.
+
+VERIFY IT
+---------
+
+    curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
+    curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+    # the checker comes from the repository, not from the host it checks
+    curl -LO https://raw.githubusercontent.com/wam-coin/wamcore/main/scripts/verify_release.sh
+    curl -LO https://wamcoin.org/SIGNING-KEY.asc
+    bash verify_release.sh .
+
+It refuses on a bad signature, on a missing one, and on an archive whose name
+is not in the sums file. A download nobody checked is a download somebody
+else chose.
+
+Source, in three places at three companies, so that no one of them can end it:
+
+    https://gitlab.com/WAMCoin/wam-coin
+    https://github.com/wam-coin/wamcore
+    https://gitea.com/WAMCoin/wam-coin
+
+https://wamcoin.org — and https://wamcoin.net
+
+Questions: https://discord.gg/Gxvmrjy9Qb

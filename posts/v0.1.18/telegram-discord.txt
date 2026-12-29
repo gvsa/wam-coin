@@ -1,0 +1,31 @@
+TELEGRAM AND DISCORD -- one text for both, posted by hand.
+
+After the files are on wamcoin.org and signed, and the tag is up, not before.
+
+=================================================
+
+WAM Coin v0.1.18 is out: node, miner and wallet, for Linux, Windows and macOS.
+
+If you run a pool, update it today. In v0.1.17 one miner can stop every payment, two copies of the pool can pay the same debt twice, and one address can keep everybody else's shares from being looked at. None of that works against this release.
+
+Miners, update as well. In v0.1.17 a pool can write over what your terminal shows, and in many terminals put an address of its own in your clipboard. On Windows another account of the same computer can run its code in your miner.
+
+macOS is back, for Apple Silicon. No consensus rule changes.
+
+We attacked this release ourselves before it went out. The attacks and the numbers:
+https://gitlab.com/WAMCoin/wam-lab
+
+Download, and check the signature before you run anything:
+https://wamcoin.org/downloads/v0.1.18/
+
+Everything that changed:
+https://gitlab.com/WAMCoin/wam-coin/-/tags/v0.1.18
+
+The source, in three places:
+https://gitlab.com/WAMCoin/wam-coin
+https://github.com/WAMcoin-official/wamcore
+https://gitea.com/WAMCoin/wam-coin
+
+https://wamcoin.org
+https://wamcoin.net
+https://discord.gg/Gxvmrjy9Qb

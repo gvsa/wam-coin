@@ -1,0 +1,16 @@
+BLUESKY -- 293 of 300. The same text as on X, on purpose.
+
+After the files are on wamcoin.org and signed, not before.
+
+=================================================
+
+WAM Coin v0.1.18 — if you run a pool, update today: in v0.1.17 one miner can stop every payment.
+
+Linux, Windows, macOS. Signed.
+
+wamcoin.org/downloads/v0.1.18/
+gitlab.com/WAMCoin/wam-coin
+github.com/WAMcoin-official/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.net
+https://discord.gg/Gxvmrjy9Qb

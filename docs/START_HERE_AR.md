@@ -58,18 +58,16 @@ WAM نقودٌ لا تُصدرها شركة ولا يحفظها مصرف.
 > ما يحتاجه ويندوز فوقه.
 >
 > **ماك — معالجُ آبل وحده.** من الإصدار **v0.1.8** صار هناك تنزيلٌ موقَّعٌ
-> لأجهزة ماك ذاتِ معالج M: أرشيفان `.tar.gz`، العقدةُ والمعدّن، **مبنيّان
-> أصليّاً على ماك لا مُصرَّفَين من نظامٍ آخر**، ويغطّيهما نفسُ `SHA256SUMS`
-> ونفسُ التوقيع.
+> لأجهزة ماك ذاتِ معالج M: أرشيفان `.tar.gz`، العقدةُ والمعدّن، **شُغّلا على
+> جهاز ماك قبل توقيعهما**، ويغطّيهما نفسُ `SHA256SUMS` ونفسُ التوقيع.
 >
 > ولا يوجد `.dmg` ولا مُثبِّت. تفكُّ الأرشيفَين وتشغّل الملفّات من الطرفيّة،
 > كما على لينكس تماماً. وسيرفض ماك تشغيلَها في المرّة الأولى، لأنّها بلا
 > توثيقٍ من آبل — وذلك يحتاج حساب مطوّرٍ مدفوعاً لا نملكه. و
 > [MINE.md → macOS](MINE.md#macos) يقول كيف تبدو الرسالةُ وما تفعله.
 >
-> **وماك إنتل غيرُ مشمول.** ملفُّ معماريّةٍ لا يعمل على الأخرى، وإضافةُ
-> الثانية تطلب من مستودعٍ مجّانيٍّ مُشغّلَ ماك ثانياً في كلّ تشغيلة، في صفٍّ
-> يكلّف ساعاتٍ أصلاً. وكلُّ ماك بيع منذ ٢٠٢٠ بمعالج آبل؛ فإن كان جهازُك أقدم
+> **وماك إنتل غيرُ مشمول.** ملفُّ معماريّةٍ لا يعمل على الأخرى، ونحن نبني
+> واحدةً فقط: وكلُّ ماك بيع تقريباً منذ أواخر ٢٠٢٠ بمعالج آبل؛ فإن كان جهازُك أقدم
 > فابنِه: [BUILD.md §9](BUILD.md#9-building-on-macos)، نحو عشرين دقيقة، ويأخذ
 > boost من `depends/` لا من Homebrew لسببٍ تذكره تلك الصفحة. وتشغيلُه أنفعُ
 > لهذا المشروع من تشغيلٍ ثانٍ على معالج آبل، لأنّ أحداً لم يفعله بعد.
@@ -99,17 +97,15 @@ WAM نقودٌ لا تُصدرها شركة ولا يحفظها مصرف.
 وهي **نفس العقدة من الداخل**، فتُستعمل **بدلاً من** `wamd` لا بجانبه — ولا
 يُشغَّل الاثنان على مجلّد بياناتٍ واحدٍ في وقتٍ واحد أبداً.
 
-    wam-qt-v0.1.11-x86_64-linux-gnu.tar.gz
-    wam-qt-v0.1.11-x86_64-w64-mingw32.zip
-    wam-qt-v0.1.11-arm64-apple-darwin.tar.gz
+    wam-qt-v0.1.18-x86_64-linux-gnu.tar.gz
+    wam-qt-v0.1.18-x86_64-w64-mingw32.zip
+    wam-qt-v0.1.18-arm64-apple-darwin.tar.gz
 
-وهي تنزيلٌ منفصل كي لا تصير العقدة أضعافاً لمن لا يفتح نافذةً أصلاً. على
-لينكس تحتاج مكتبات Qt 5 من توزيعتك، وملفّ الشرح داخل الأرشيف فيه السطر
-الواحد لـapt وdnf وpacman؛ وعلى ويندوز وماك لا تحتاج شيئاً.
+وهي تنزيلٌ منفصل كي لا تصير العقدة أضعافاً لمن لا يفتح نافذةً أصلاً. ولا
+تحتاج أن تُثبّت معها شيئاً، على أيٍّ من الثلاثة.
 
-ويُقال بصراحة، فعمرها أربعة أيّام: فُتحت باليد على لينكس وويندوز، وعلى ماك
-بُنيت وأُقلعت وزامنت السلسلة من التكوين على جهاز البناء، **ولم يجلس أمامها
-إنسانٌ بعد**.
+فُتحت باليد على لينكس وويندوز. وعلى ماك فتحها برنامجُ اختبارٍ، على سلسلةٍ
+خاصّةٍ فارغة، قبل توقيعها، ولا أحد في هذا المشروع يملك جهاز ماك ليفعل أكثر من ذلك.
 
 **وإن كنت تُشغّل `wamd` وتريد الانتقال إلى النافذة، فاقرأ
 [الانتقال في docs/MINE.md](MINE.md#moving-from-the-terminal-node-to-the-graphical-wallet)
@@ -126,16 +122,17 @@ WAM نقودٌ لا تُصدرها شركة ولا يحفظها مصرف.
 ### التنزيل
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/wam-coin-v0.1.15-x86_64-linux-gnu.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.15/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
 ```
 
 ### تأكّد أنه ملفّنا فعلاً
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/SHA256SUMS.asc
-curl -LO https://wamcoin.org/verify_release.sh
-curl -LO https://wamcoin.org/SIGNING-KEY.asc
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
+# the checker and the key come from the repository, not from the host they check
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .
 ```
 
@@ -146,8 +143,8 @@ bash verify_release.sh .
 ### الفكّ والتشغيل
 
 ```bash
-tar -xzf wam-coin-v0.1.15-x86_64-linux-gnu.tar.gz
-cd wam-coin-v0.1.15/bin
+tar -xzf wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
+cd wam-coin-v0.1.18/bin
 ./wamd -printtoconsole
 ```
 
@@ -158,45 +155,17 @@ cd wam-coin-v0.1.15/bin
 ~/.wam/debug.log` في أيّ نافذة، فترى النصَّ نفسَه. وملفُّ السجلّ
 يُكتب في الحالات الثلاث.
 
-> **وإن لم تبدأ، فالسببُ هذا في الغالب.** التنزيلُ يحتاج أربعةَ أشياء من
-> نظامك، ولا شيء غيرها:
+> **وإن لم تبدأ، فنظامُك في الغالب أقدمُ ممّا تطلبه.** التنزيلُ يحمل كلَّ ما
+> يحتاجه إلّا مكتبةَ C، ويطلب glibc 2.35 أو أحدث: أوبونتو 22.04، أو دبيان 12،
+> أو ما كان في عمرهما. والنظامُ الأقدمُ يردّ بسطرٍ كهذا:
 >
 > ```
-> libevent-2.1.so.7   libevent_core-2.1.so.7   libevent_pthreads-2.1.so.7
-> libsqlite3.so.0
+> ./wamd: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found
 > ```
 >
-> وأمرٌ واحد يقول لك هل هي عندك:
->
-> ```bash
-> ldd ./wamd | grep "not found"
-> ```
->
-> فالصمتُ يعني أنّك بخير. وإن طُبع شيء، فثبّته:
->
-> | | |
-> |---|---|
-> | أوبونتو 24.04، دبيان 13 | `sudo apt install libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libsqlite3-0` |
-> | أوبونتو 22.04، دبيان 12 | `sudo apt install libevent-2.1-7 libevent-pthreads-2.1-7 libsqlite3-0` |
-> | فيدورا وRHEL | `sudo dnf install libevent sqlite-libs` |
-> | آرتش | `sudo pacman -S libevent sqlite` |
->
-> **و`t64` ليست خطأً مطبعيّاً، والسطران لا يُستبدل أحدهما بالآخر.** أوبونتو
-> 24.04 غيّرت أسماء هذه الحزم في انتقال `time_t` إلى 64 بت، و`libevent-2.1-7`
-> **غير موجودة هناك أصلاً** — يردّ `apt` بـ`Unable to locate package`، وهي
-> رسالةٌ تُقرأ «تعليمة معطوبة» لا «تعليمة إصدارٍ آخر». قِسناها على الاثنين:
-> 24.04 تقول `Candidate: (none)` للاسم القديم.
->
-> **و`libevent-pthreads` حزمةٌ منفصلة، في الإصدارين.** فـ`libevent-2.1-7`
-> تعتمد على `libc6` وحدها ولا تجلب pthreads معها. كانت هذه الصفحة تقول غير
-> ذلك حتى ١١ سبتمبر، ومرّت لأنّ أغلب الأجهزة تحمل تلك المكتبة لسببٍ آخر.
-> والخادم النظيف لا يحملها — وهكذا وُجد العيب: عند تنصيب بذرةٍ على أوبونتو
-> 24.04 جديدة، فشل `wamd` بـ
-> `libevent_pthreads-2.1.so.7: cannot open shared object file`.
->
-> وglibc ليس مما يُقلق: أعلى ما يطلبه الملفّ هو `GLIBC_2.34`، وglibc متوافقٌ
-> للأعلى، فأيُّ توزيعةٍ أحدث تعمل. **و`wam-miner` لا يحتاج شيئاً من هذا** —
-> إلّا libc وlibstdc++ — فإن تعثّرت العقدة على توزيعتك فالتعدينُ لا يتعثّر.
+> ولا حزمةَ تُثبَّت لهذا. ابنِها من المصدر كما في [BUILD.md](BUILD.md)، أو
+> استعمل نظاماً أحدث. وإن سمّت الرسالةُ ملفّاً آخر فالعيبُ في أرشيفنا لا في
+> جهازك: أخبرنا، ومعه السطرُ كما طُبع.
 
 ستمتلئ النافذة بأسطر. هذه العقدة تُعرّف بنفسها لبقية العقد وتطلب منهم السجل.
 اتركها تعمل.
@@ -378,13 +347,13 @@ cp /path/to/your/backup.dat ~/.wam/wallets/mine/wallet.dat
 
 | الأرشيف | ما فيه |
 |---|---|
-| `wam-coin-v0.1.15-…` | `wamd` و`wam-cli` — العقدة |
-| `wam-miner-v0.1.15-…` | `wam-miner` — المعدّن وحده |
+| `wam-coin-v0.1.18-…` | `wamd` و`wam-cli` — العقدة |
+| `wam-miner-v0.1.18-…` | `wam-miner` — المعدّن وحده |
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/wam-miner-v0.1.15-x86_64-linux-gnu.tar.gz
-tar -xzf wam-miner-v0.1.15-x86_64-linux-gnu.tar.gz
-cd wam-miner-v0.1.15
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+tar -xzf wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+cd wam-miner-v0.1.18
 chmod +x wam-miner
 ```
 
@@ -398,7 +367,7 @@ chmod +x wam-miner
 فشغّل كلّ واحد من مكانه.
 
 ```bash
-./wam-miner -o stratum+tcp://pool.wamcoin.org:3333 -u عنوانك.rig1 -t 4
+./wam-miner -o stratum+ssl://pool.wamcoin.org:3336 -u عنوانك.rig1 -t 4
 ```
 
 ضع مكان `عنوانك` العنوانَ الذي أخذته في الخطوة ٤. وأبقِ `.rig1` — هي مجرّد اسم

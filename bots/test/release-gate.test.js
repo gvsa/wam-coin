@@ -75,7 +75,7 @@ test('exit 1 -- published and does not verify -- is refused', () => {
 
 test('exit 2 -- the check could not run -- is not a pass', () => {
     // The distinction this whole project turns on. A host with no gpg, or
-    // GitHub unreachable, must not read as "verified" and must not read as
+    // the server unreachable, must not read as "verified" and must not read as
     // "the release is broken" either.
     const s = fakeCheck(tmp, 2, '  !!    gpg is not installed');
     const r = verifyPublishedRelease('v0.1.8', s);
@@ -95,14 +95,15 @@ test('a missing check script is refused, not ignored', () => {
 
 test('a check that hangs does not hang the bot', () => {
     const s = path.join(tmp, 'hang.sh');
-    fs.writeFileSync(s, '#!/bin/bash\nsleep 600\n');
+    fs.writeFileSync(s, '#!/bin/bash\nsleep 60\n');
     const started = Date.now();
-    // The real timeout is 180s; this only has to prove the call is bounded
-    // and that a timeout is reported as "not verified" rather than thrown.
-    const r = verifyPublishedRelease('v0.1.8', s);
+    // It waits 180s where it matters. Three here: what is tested is that the
+    // call ends when it is told to, and that a timeout is reported as "not
+    // verified" rather than thrown.
+    const r = verifyPublishedRelease('v0.1.8', s, 3000);
     const took = Date.now() - started;
     assert.strictEqual(r.ok, false, 'a timeout must not read as verified');
-    assert.ok(took < 200000, `the call must be bounded, took ${took}ms`);
+    assert.ok(took < 20000, `the call must be bounded, took ${took}ms`);
 });
 
 console.log(`\n  ${pass} passed, ${fail.length} failed\n`);

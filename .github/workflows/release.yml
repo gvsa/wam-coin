@@ -1,34 +1,35 @@
 # ===========================================================================
-#  Build and publish a WAM Coin release.
+#  release -- the Linux half of a release, on a machine that is not ours
+# ===========================================================================
 #
-#  Pushing a tag is the whole trigger. GitHub builds the binaries on its own
-#  machines and publishes them itself, using a token it issues to this job and
-#  destroys when the job ends. No release token exists on anyone's laptop, and
-#  nobody has to remember to drag files into a browser -- which is exactly how
-#  the first release came to be announced without existing.
+#  NOT THE WAY A RELEASE IS MADE. Linux and Windows are built on machines this
+#  project owns, and docs/RELEASING.md says how. This is for the day there is
+#  no such machine, or somebody wants to see a clean one build the same source:
 #
-#      git tag -a v0.1.0 -m 'first testnet release'
-#      git push origin v0.1.0
+#      gh workflow run release.yml --ref BRANCH -f version=v0.1.18
 #
-#  The build recipe is not written here. It is install.sh, the same script a
-#  user runs, so the published binaries cannot drift from the documented build.
-#  A second recipe in this file would be correct on the day it was written and
-#  wrong the first time install.sh changed.
+#  A person starts it, once. It builds, tests and keeps the archives for that
+#  person to fetch. It publishes nothing and it is not allowed to: `contents`
+#  is read-only. docs/HOSTING_RULES.md has the rules.
+#
+#  The recipe is not here. It is scripts/build_linux.sh and
+#  scripts/package_release.sh, the same two that are run at home.
 # ===========================================================================
 
 name: release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g. v0.1.0). Builds but does not publish.'
+        description: 'The version this commit builds, e.g. v0.1.18. Refused if it builds another.'
         required: true
 
 permissions:
-  contents: write        # required to create the release; nothing else is granted
+  contents: read
+
+env:
+  VERSION: ${{ github.event.inputs.version }}
 
 jobs:
   build:
@@ -53,23 +54,12 @@ jobs:
     timeout-minutes: 330
 
     steps:
-      - name: Check out the tag
+      - name: Check out the source
         uses: actions/checkout@v5
         with:
           fetch-depth: 0        # package_release.sh reports the commit it built
 
-      - name: Work out the version
-        id: v
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "publish=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
-            echo "publish=no" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: The tag must match the version the binary will report
+      - name: The version asked for is the one the binary will report
         run: |
           set -euo pipefail
           # v0.1.1 was tagged, built, published and verified -- and the binary
@@ -78,7 +68,7 @@ jobs:
           # whose name disagrees with the software in it is the same class of
           # fault as a node on the wrong chain: everything looks right until
           # someone tries to tell two builds apart.
-          tag="${{ steps.v.outputs.version }}"
+          tag="$VERSION"
           src="$(python3 -c "
           import re, pathlib
           t = pathlib.Path('scripts/patch_upstream.py').read_text(encoding='utf-8')
@@ -88,7 +78,7 @@ jobs:
           echo "tag=$tag  source=$src"
           [ -n "$src" ] || { echo "::error::WAM_CLIENT_VERSION not found in scripts/patch_upstream.py"; exit 1; }
           if [ "${tag#v}" != "$src" ]; then
-            echo "::error::tag $tag does not match WAM_CLIENT_VERSION $src -- raise the version in the commit you tag"
+            echo "::error::this commit builds v$src, and $tag was asked for"
             exit 1
           fi
 
@@ -122,7 +112,7 @@ jobs:
           # the binary. See scripts/lib/shared_deps.sh.
           sudo apt-get install -y --no-install-recommends \
               build-essential cmake autoconf automake libtool pkg-config \
-              curl patch python3 xz-utils bison patchelf
+              curl patch python3 xz-utils bison patchelf xvfb
 
       - name: Fetch and patch Bitcoin Core
         run: bash scripts/fetch-upstream.sh
@@ -167,7 +157,7 @@ jobs:
       # the path a release takes.
 
       - name: Package
-        run: bash scripts/package_release.sh --version "${{ steps.v.outputs.version }}"
+        run: bash scripts/package_release.sh --version "$VERSION"
 
       - name: Verify the artifact before anyone can download it
         run: |
@@ -272,350 +262,21 @@ jobs:
           chmod +x "$work/bin"/*
           bash scripts/test/test_platform_check.sh "$work/bin"
 
-      # ON A MACHINE THAT NEVER BUILT IT, WHICH IS THE ONLY KIND THAT COUNTS.
-      #
-      # The step above unpacks the published archives and runs them -- and it
-      # passed for every release that could not start, because it runs on the
-      # builder. The builder has libevent, sqlite and Qt installed; that is
-      # how it built them. Testing a binary on the machine that compiled it
-      # proves it compiled.
-      #
-      # So the same archives are run again here with nothing installed. The
-      # container gets no apt-get, deliberately: the moment anything is
-      # installed to make this pass, it has stopped being the test. Ubuntu
-      # 24.04 and Debian 12 are two different library layouts, and Jeeves was
-      # on Ubuntu 26 -- newer than the runner, which is the ordinary case for
-      # a user and was never once exercised before today.
-      - name: Run the published archives where nothing is installed
-        run: |
-          set -euo pipefail
-          for image in ubuntu:24.04 debian:12; do
-            echo "::group::$image"
-            docker run --rm -v "$PWD/out/release:/rel:ro" "$image" bash -s <<'SANDBOX'
-          set -euo pipefail
-          work=$(mktemp -d)
-          for a in /rel/wam-coin-*.tar.gz /rel/wam-miner-*.tar.gz /rel/wam-qt-*.tar.gz; do
-            [ -e "$a" ] || continue
-            tar -xzf "$a" -C "$work"
-          done
-          found=0
-          for n in wamd wam-cli wam-miner wam-qt; do
-            f=$(find "$work" -name "$n" -type f -perm -u+x | head -1)
-            [ -n "$f" ] || continue
-            found=$((found+1))
-            # -version is answered before Qt starts, so the wallet needs no
-            # display. offscreen is set anyway rather than relied upon.
-            if QT_QPA_PLATFORM=offscreen "$f" -version >/dev/null 2>&1 \
-               || QT_QPA_PLATFORM=offscreen "$f" --version >/dev/null 2>&1; then
-              echo "  ok    $n starts"
-            else
-              echo "  FAIL  $n does not start here:"
-              QT_QPA_PLATFORM=offscreen "$f" -version 2>&1 | head -3 | sed 's/^/        /'
-              exit 1
-            fi
-          done
-          [ "$found" -gt 0 ] || { echo "  no binary was found to run -- not a pass"; exit 1; }
-          echo "  $found binaries start with nothing installed"
-          SANDBOX
-            echo "::endgroup::"
-          done
+      # Where nothing is installed, which the machine that built them is not.
+      # v0.1.12 started on the builder and asked an ordinary Ubuntu for a
+      # libevent it does not have.
+      - name: Start the archives where nothing is installed
+        run: xvfb-run -a bash scripts/test/test_bare_root.sh out/release
 
-      - name: Publish the release
-        if: steps.v.outputs.publish == 'yes'
-        env:
-          # Issued by GitHub for this run and revoked when it ends. It is not a
-          # personal token and cannot be reused anywhere else.
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.v.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          # Everything below 1.0 is a pre-release, and says so on the page,
-          # rather than depending on whoever cut it to remember the checkbox.
-          prerelease=""
-          case "$VERSION" in v0.*) prerelease="--prerelease" ;; esac
-
-          # A consensus-changing release must not be announced in the same
-          # voice as any other. v0.1.5 moved the mainnet treasury address, and
-          # a node left behind will reject every valid block and fork itself
-          # off at height 1 -- silently. It keeps running and mining, alone.
-          #
-          # The announcement bot cannot know that unless it is told, so the
-          # tag says it. Write a line in the annotated tag message:
-          #
-          #     MANDATORY: <one line saying why>
-          #
-          # and it is copied to the top of the release notes, where the bot
-          # finds it and announces the release as UPDATE REQUIRED instead of
-          # as news. Leaving it to somebody to remember to post a warning by
-          # hand means the day they forget is the day it matters.
-          # ---- the notes come from the annotated tag, and from nowhere else
-          #
-          # `git tag -l --format='%(contents)'` returns the COMMIT message when
-          # refs/tags/<v> is a lightweight ref rather than a tag object, and it
-          # returns it silently. Nothing in the output says which one you got,
-          # and a runner is exactly where that ref ends up lightweight.
-          #
-          # On 5 September v0.1.7 was published carrying commit 702d540's
-          # message as its release notes. The tag said "This release is NOT
-          # mandatory. No consensus rule changed." The commit carried a
-          # paragraph explaining this very convention, word-wrapped so that
-          # `MANDATORY:` happened to start a line. The hoist below found it,
-          # the announcer quoted the notes, and every channel was told that a
-          # release which changes nothing was UPDATE REQUIRED -- spending, on a
-          # release that needed no action, the one warning that has to be
-          # believed on launch day.
-          #
-          # git cat-file refuses on anything that is not a tag object, so the
-          # substitution cannot happen quietly a second time.
-          git fetch --force --tags --quiet origin 2>/dev/null || true
-          if [ "$(git cat-file -t "$VERSION" 2>/dev/null || echo none)" != "tag" ]; then
-            echo "::error::refs/tags/$VERSION is not an annotated tag object on this runner."
-            echo "The release notes would be taken from the commit message instead of"
-            echo "the tag, silently. Re-push the tag:"
-            echo
-            echo "    git push --force origin $VERSION"
-            exit 1
-          fi
-          tagmsg="$(git cat-file tag "$VERSION" | sed '1,/^$/d' \
-                    | sed '/^-----BEGIN PGP SIGNATURE-----/,$d')"
-
-          # A MANDATORY line counts only where the convention puts it: the
-          # first non-empty line under the title. Anywhere else it is prose
-          # that mentions the convention -- which is what fired it in v0.1.7 --
-          # and prose about a rule must not be able to invoke the rule.
-          first="$(printf '%s\n' "$tagmsg" | tail -n +2 \
-                   | grep -m1 -v '^[[:space:]]*$' || true)"
-          mandatory=""
-          if printf '%s' "$first" | grep -qiE '^[[:space:]]*MANDATORY:'; then
-            mandatory="$first"
-          fi
-
-          # A release that changes a consensus rule has to say so, and the
-          # only thing that ever checked was somebody's memory.
-          #
-          # v0.1.5 moved the mainnet treasury address -- the one consensus
-          # change this project has made since genesis -- and was published
-          # with no MANDATORY line at all. Every mechanism built for that
-          # case sat idle: the release notes did not carry the warning, the
-          # bot announced it as ordinary news, and two independent operators
-          # stayed on v0.1.4 for two days.
-          #
-          # consensus_floor.py derives, from the tags themselves, which
-          # release last changed a consensus value. If that release is this
-          # one, the tag must declare it.
-          floor="$(python3 scripts/consensus_floor.py 2>/dev/null || true)"
-          if [ "$floor" = "$VERSION" ] && [ -z "$mandatory" ]; then
-            echo "::error::$VERSION changes a consensus value and its tag has no MANDATORY: line."
-            echo "Nodes on any earlier release will reject every valid block and fork off,"
-            echo "and nothing will tell them. Re-tag with a line reading:"
-            echo
-            echo "    MANDATORY: <one line saying what changed and what happens if you do not update>"
-            echo
-            python3 scripts/consensus_floor.py --explain || true
-            exit 1
-          fi
-
-          # And the other direction, which is the one that went wrong.
-          #
-          # A MANDATORY line on a release that changes no consensus value is
-          # how the warning stops being believed. The channels are told UPDATE
-          # REQUIRED for something needing no update, operators upgrade in a
-          # hurry for nothing, and the next notice -- the real one -- reads
-          # like the last false one. A warning that cries wolf is worse than
-          # no warning, because it was the thing standing between an operator
-          # and a silent fork.
-          #
-          # Two independent sources have to agree before either voice is used:
-          # the tag, written by hand, and consensus_floor.py, derived from the
-          # tags themselves. When they disagree one of them is wrong and a
-          # person has to look.
-          if [ "$floor" != "$VERSION" ] && [ -n "$mandatory" ]; then
-            echo "::error::$VERSION declares MANDATORY but changes no consensus value."
-            echo
-            echo "  the tag declares         : $mandatory"
-            echo "  last consensus change was: ${floor:-none since genesis}"
-            echo
-            echo "Either the line does not belong in this tag, or consensus_floor.py"
-            echo "cannot see a change that is really there. One of the two has to be"
-            echo "corrected before this release is announced to anybody."
-            python3 scripts/consensus_floor.py --explain || true
-            exit 1
-          fi
-
-          # The rest of the tag message is the release note.
-          #
-          # It was thrown away until v0.1.6, which was tagged with a full
-          # account of the bug it fixed -- which miners were affected, what
-          # the symptom looked like, what to do -- and published with nothing
-          # but the boilerplate below. The announcement bot quotes the release
-          # body, so the channels carried a version number and a checksum
-          # command and no reason for anyone to act.
-          #
-          # An annotated tag is where that explanation belongs: it is written
-          # at the moment the release is cut, by whoever cut it, and it is
-          # signed into the repository rather than typed into a web form
-          # afterwards. Line 1 is the title, which gh already shows, and the
-          # MANDATORY line is hoisted above -- both are dropped here so
-          # nothing is printed twice.
-          #
-          # Only the hoisted line is dropped, and only its first occurrence.
-          # The old form filtered EVERY line matching MANDATORY:, so a tag
-          # that quoted the convention lost that sentence out of the middle of
-          # its own explanation -- which is how v0.1.7's notes came to read
-          # "whether the tag message needs a" followed by "on v0.1.4 forks
-          # itself off at height 1". A release note is the last thing that
-          # should be edited by a regular expression it never asked for.
-          body="$(printf '%s\n' "$tagmsg" | tail -n +2)"
-          if [ -n "$mandatory" ]; then
-            body="$(printf '%s\n' "$body" \
-                    | awk -v m="$mandatory" '!d && $0 == m { d = 1; next } { print }')"
-          fi
-
-          # THE ACCOUNT IN THESE TWO LINES WAS SUSPENDED ON 24 SEPTEMBER.
-          #
-          # Thirty-two files were corrected that day and this was not one of
-          # them, because no check read workflow files. So the draft notes for
-          # v0.1.11 told every reader to fetch SHA256SUMS, SHA256SUMS.asc,
-          # verify_release.sh and SIGNING-KEY.asc from a 404 -- in the one
-          # block whose entire purpose is to let somebody who does not trust
-          # us check the download for himself. A reader following it would
-          # conclude the release cannot be verified.
-          #
-          # These stay on GitHub rather than moving to wamcoin.org for one
-          # reason: the notes themselves are served from here. If this host is
-          # gone, the page carrying these commands is gone with it, so pointing
-          # them elsewhere buys nothing -- while pointing them here means they
-          # work the instant the release is published, before the site has
-          # been redeployed. The trust anchor was never the host anyway: it is
-          # the fingerprint in SECURITY.md, which verify_release.sh compares.
-          #
-          # scripts/check_channels.py now reads every workflow and fails if a
-          # name CHANNELS.txt disowns appears in one at all.
-          BASE="https://github.com/wamcoin-Project/wam-coin/releases"
-          RAW="https://raw.githubusercontent.com/wamcoin-Project/wam-coin/main"
-          notes="$(mktemp)"
-          {
-            if [ -n "$mandatory" ]; then
-              echo "$mandatory"
-              echo
-            fi
-            if [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
-              printf '%s\n' "$body"
-              echo
-              echo "---"
-              echo
-            fi
-            echo "Built by GitHub Actions from \`${GITHUB_SHA}\` on ubuntu-22.04."
-            echo
-            # Not `sha256sum -c SHA256SUMS`, which was here until v0.1.7.
-            #
-            # A checksum file hosted beside the file it describes proves only
-            # that both came from the same place: whoever can replace the
-            # binary replaces the list too, and the two agree perfectly. It
-            # catches a corrupted download. It does not catch anybody.
-            #
-            # Every other page in this project says so -- it is the first
-            # paragraph of verify_release.sh -- while the release page itself,
-            # the one place a stranger definitely reads, told them to run the
-            # check that proves nothing.
-            echo "Verify before running:"
-            echo
-            echo '```'
-            # The download step is part of the instruction.
-            #
-            # Without it an outside tester followed exactly what this prints,
-            # in an empty directory, and got "SHA256SUMS is not here" -- with
-            # nothing wrong on his side. Whoever wrote these two lines already
-            # had the files in front of him.
-            # No clone.
-            #
-            # The clone form assumed the repository sat beside the downloads.
-            # An outside tester's was at /root/wam-coin while his downloads
-            # were in /root/Downloads, so the last line could not find the
-            # script -- and when he wiped and started again, the clone went
-            # with it and the instruction broke a second way. Twenty megabytes
-            # fetched to run one file, and a directory layout nobody stated.
-            #
-            # Five downloads and one command, in whatever directory the reader
-            # is standing in. It is no weaker: cloning took the script and the
-            # key from the same origin these two do, and the trust anchor was
-            # never the transport -- it is the fingerprint in SECURITY.md,
-            # which the script compares and which the reader is told to check
-            # over HTTPS.
-            echo "curl -LO $BASE/download/$VERSION/SHA256SUMS"
-            echo "curl -LO $BASE/download/$VERSION/SHA256SUMS.asc"
-            echo "curl -LO $RAW/scripts/verify_release.sh"
-            echo "curl -LO $RAW/SIGNING-KEY.asc"
-            echo "bash verify_release.sh ."
-            echo '```'
-            echo
-            # "This is testnet software" was true when it was written and
-            # stopped being true on 15 September 2026, when mainnet started.
-            # Left standing it tells a reader the coins are not real, on the
-            # release page of a chain that has been producing real blocks for
-            # a fortnight -- which is a false statement about the one thing a
-            # reader most needs to be right about.
-            echo "WAM has no market value and may never have one. Mainnet has been"
-            echo "running since 15 September 2026, and this is young software: two"
-            echo "independent developers have reviewed it and their findings were"
-            echo "adopted; no security firm has audited it."
-            echo
-            echo "Build it yourself instead, if you prefer -- the release above is"
-            echo "produced by \`install.sh --build-only\`, the same script in this"
-            echo "repository, with no manual steps."
-          } > "$notes"
-
-          # gh is preinstalled on GitHub runners. Using it rather than a
-          # third-party publishing action keeps the number of people who can
-          # change what gets attached to a release at zero.
-          #
-          # --draft, and it is the whole point of this block.
-          #
-          # This runner cannot sign anything. The signing key is offline, on a
-          # USB stick, and package_release.sh signs only when that key is on
-          # the machine -- which on a GitHub runner it never is. So without
-          # --draft every release went public unsigned and stayed that way
-          # until a person noticed, downloaded SHA256SUMS, signed it and
-          # uploaded SHA256SUMS.asc by hand.
-          #
-          # For the length of that window, anyone following our own
-          # instructions got:
-          #
-          #     FAIL  SHA256SUMS.asc is not here -- that file IS the proof.
-          #           A release without it cannot be checked.
-          #           Do not run the binaries.
-          #
-          # which is exactly right, and exactly the thing we spent 5 September
-          # making sure a stranger would never see about a good release. How
-          # long that window lasted for v0.1.6 is not known, because nothing
-          # measured it.
-          #
-          # A draft is not downloadable and does not appear on the releases
-          # page. It becomes visible only when a human publishes it, which is
-          # the same person who has just uploaded the signature. So an
-          # unsigned public release stops being possible rather than stopping
-          # being likely.
-          #
-          # After the workflow finishes:
-          #
-          #     gh release download v0.1.7 -p SHA256SUMS
-          #     gpg --detach-sign --armor SHA256SUMS      # the offline key
-          #     gh release upload v0.1.7 SHA256SUMS.asc
-          #     gh release edit v0.1.7 --draft=false
-          #
-          # docs/RELEASING.md carries this with the reasoning.
-          gh release create "$VERSION" \
-            --title "WAM Coin $VERSION" \
-            --notes-file "$notes" \
-            --draft \
-            $prerelease \
-            out/release/*.tar.gz \
-            out/release/SHA256SUMS
-
-          echo
-          echo "::notice::$VERSION is a DRAFT. It is not downloadable by anyone"
-          echo "::notice::until it is signed and published. See docs/RELEASING.md"
+      # Unsigned, and not a release until they are: the key is offline and is
+      # never on a machine like this one.
+      - name: Keep the archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: wam-linux-x86_64
+          path: out/release/
+          retention-days: 14
+          if-no-files-found: error
 
       # KEEP THE LOGS WHEN IT FAILS, WHICH IS THE ONLY TIME THEY MATTER.
       #
@@ -639,17 +300,9 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: build-logs-${{ steps.v.outputs.version }}
+          name: build-logs-${{ env.VERSION }}
           path: |
             build/*.log
             build/wam-core/config.log
           retention-days: 14
           if-no-files-found: warn
-
-      - name: Keep the artifact even when this was only a test build
-        if: steps.v.outputs.publish != 'yes'
-        uses: actions/upload-artifact@v7
-        with:
-          name: wam-coin-${{ steps.v.outputs.version }}
-          path: out/release/
-          retention-days: 14

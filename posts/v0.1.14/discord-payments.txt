@@ -25,7 +25,7 @@ One transaction, 362 inputs, in block 38,089:
 
 The amount, the reason and the txid are in the ledger, and were there before this message: https://wamcoin.org/security
 
-Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wamcoin-Project/wam-coin · https://gitea.com/WAMCoin/wam-coin
+Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wam-coin/wamcore · https://gitea.com/WAMCoin/wam-coin
 Site: https://wamcoin.org · https://wamcoin.net
 
 =============================================================================
@@ -46,7 +46,7 @@ One transaction, 322 inputs, in block 38,089:
 
 https://wamcoin.org/security
 
-Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wamcoin-Project/wam-coin · https://gitea.com/WAMCoin/wam-coin
+Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wam-coin/wamcore · https://gitea.com/WAMCoin/wam-coin
 Site: https://wamcoin.org · https://wamcoin.net
 
 =============================================================================
@@ -63,7 +63,7 @@ One transaction, 102 inputs, in block 38,089:
 
 https://wamcoin.org/security
 
-Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wamcoin-Project/wam-coin · https://gitea.com/WAMCoin/wam-coin
+Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wam-coin/wamcore · https://gitea.com/WAMCoin/wam-coin
 Site: https://wamcoin.org · https://wamcoin.net
 
 =============================================================================
@@ -79,5 +79,5 @@ He did not price it and no amount was paid. The rung is recorded at 250, and it 
 
 https://wamcoin.org/security
 
-Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wamcoin-Project/wam-coin · https://gitea.com/WAMCoin/wam-coin
+Source: https://gitlab.com/WAMCoin/wam-coin · https://github.com/wam-coin/wamcore · https://gitea.com/WAMCoin/wam-coin
 Site: https://wamcoin.org · https://wamcoin.net

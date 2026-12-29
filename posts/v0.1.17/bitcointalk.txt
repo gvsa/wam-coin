@@ -1,0 +1,77 @@
+REPLY IN THE ANNOUNCEMENT THREAD
+https://bitcointalk.org/index.php?topic=5591218.0
+BBCode. Post as a reply, not a new topic. A reply has no subject of its own,
+so the title is the first line of the post -- the shape this thread has always
+had. One paste, nothing to fill in.
+
+DO NOT POST THIS UNTIL THE THREE-PLATFORM BUILD IS GREEN. Every platform
+sentence below is a measurement, and macOS is the one nobody here can take:
+check_miner_tls.sh runs on the Mac runner and refuses the build if that binary
+has no TLS. Until that job is green, the word macOS in this post is a hope.
+=================================================
+
+[b]WAM v0.1.17 — the miner speaks TLS, and until this release no binary we published did[/b]
+
+[b]Update the miner.[/b] Point it at [b]stratum+ssl://pool.wamcoin.org:3336[/b] and the pool's certificate is checked against the name you dialled, on Linux, on Windows and on macOS.
+
+[b]Why this matters more than encryption usually does.[/b] Stratum is not only a channel carrying your shares; it is the channel carrying the block template you are told to work on. On a plaintext connection anybody in the path can replace that template, and then your hashrate mines to their address while every share still comes back accepted. Nothing on your screen changes. You would find out by looking at the chain and not finding your blocks.
+
+[b]And the part that is ours to say.[/b]
+
+TLS has been in this miner's source since v0.1.15, and no binary this project published ever carried it — on any platform. The v0.1.16 archives, measured on 4 December rather than recalled:
+
+[code]wam-miner-v0.1.16-x86_64-linux-gnu.tar.gz      0.18 MB
+wam-miner-v0.1.16-x86_64-w64-mingw32.zip       0.50 MB
+wam-miner-v0.1.16-arm64-apple-darwin.tar.gz    0.17 MB[/code]
+
+A statically linked OpenSSL adds about 5.5 MB. None of them had one. Anybody who built the miner themselves with libssl-dev installed got TLS; anybody who downloaded it did not, and our own pages said the miner speaks TLS.
+
+Three platforms, three different causes, and each was a correct decision where it was made:
+
+[b]Linux[/b] — the release build set the TLS flag to off on purpose. Ubuntu's libcrypto.a carries AVX-512 instructions behind OpenSSL's own CPU-feature dispatch, and the guard that keeps our binaries running on a 2012 laptop reads the instructions in a file and cannot see a branch that asks the CPU first. It said the binary would crash on old hardware. The verdict was a false positive, and under release pressure the guard was [i]not[/i] taught an exception — which was the right call, and left the miner without TLS.
+
+[b]Windows[/b] — there is no OpenSSL for the mingw cross-toolchain at all, and no depends package builds one.
+
+[b]macOS[/b] — Homebrew's openssl@3 is keg-only, so the build probed for headers, found none, and said so in a log nobody read.
+
+Each platform had something that would have caught its own failure. Nothing asked the question across all three at once, so the release shipped whatever the three happened to agree on, which was nothing.
+
+[b]What was done.[/b] One pinned OpenSSL — 3.5.10, the LTS branch, its SHA-256 a constant in the build script and checked before a single line is extracted. Built no-shared and no-asm, from the same tarball, for Linux, for the Windows cross-toolchain and for macOS, so the three platforms carry the same TLS instead of whatever each build machine happened to have.
+
+no-asm is what makes the Linux answer honest rather than excused: with no assembly there is no AVX-512 to find, and the baseline guard now passes on the truth — 0 instructions above x86-64, measured on the binary that will be published. The cost is cipher throughput on a control channel of a few hundred bytes a second, while RandomX eats the same CPU by six orders of magnitude.
+
+[b]Windows needed one thing more, and it is the part that would have been worst to get wrong.[/b] A statically linked OpenSSL looks for certificates where the machine that built it kept them, and on Windows there is no such directory at all — the trust anchors live in a system store. Worse, the call that installs that lookup returns success for installing it, not for finding anything, so a binary with zero trust anchors reports a working trust store. The miner reads the Windows store directly now. Without that the handshake would have completed and verified nothing, which is worse than refusing.
+
+[b]And the miner answers for itself.[/b] [code]wam-miner --self-test[/code] ends with a TLS section naming the OpenSSL it was built with and saying whether this machine produced any trust anchors at all. It connects to nothing. The same question is asked of every published binary before it is packaged, by one check used on all three platforms — because a guard on one platform of three is not a guard, and that is exactly how this shipped three times.
+
+[b]What did not change.[/b] The node's RPC still has no TLS: Bitcoin Core removed it and this project has not added it back. If you mine solo against a node on another machine, forward the port over ssh rather than sending the password across the network — the miner refuses to send it to a public address unless it is told to. And a miner built on a machine with no OpenSSL still has no TLS, still says so on start-up, and still refuses stratum+ssl:// rather than quietly downgrading it.
+
+[b]Nothing here changes a consensus rule.[/b] Not one file under consensus is touched. A node on v0.1.16 and a node on this release accept exactly the same blocks, and a miner on either finds the same ones. Nobody needs to coordinate; take it when you can.
+
+[b]Downloads[/b] — node, miner and wallet, for Linux, Windows and macOS:
+
+https://wamcoin.org/downloads/v0.1.17/
+
+Check what you downloaded before you run it:
+
+[code]curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.17/SHA256SUMS.asc
+# the checker comes from the repository, not from the host it checks
+curl -LO https://raw.githubusercontent.com/wam-coin/wamcore/main/scripts/verify_release.sh
+curl -LO https://wamcoin.org/SIGNING-KEY.asc
+bash verify_release.sh .[/code]
+
+It refuses on a bad signature, on a missing one, and on an archive whose name is not in the sums file. A download nobody checked is a download somebody else chose.
+
+[b]The source is in three places, at three companies[/b], so that no one of them can end it:
+
+https://gitlab.com/WAMCoin/wam-coin
+https://github.com/wam-coin/wamcore
+https://gitea.com/WAMCoin/wam-coin
+
+Site https://wamcoin.org — and https://wamcoin.net, written down empty before it is needed.
+
+Security policy, and every finding this project has paid for:
+https://gitlab.com/WAMCoin/wam-coin/-/blob/main/SECURITY.md
+
+Questions: https://discord.gg/Gxvmrjy9Qb

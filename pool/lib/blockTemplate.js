@@ -261,12 +261,16 @@ class BlockTemplate {
         const outputs = [];
 
         // 1. Treasury. Placed first so it is trivially auditable by anyone
-        //    decoding the coinbase in a block explorer.
-        outputs.push(Buffer.concat([
-            packInt64LE(this.devFeeAmount),
-            varIntBuffer(this.devFeeScript.length),
-            this.devFeeScript
-        ]));
+        //    decoding the coinbase in a block explorer. The rule ends at height
+        //    400,000, and an output of nothing after it would stay in every
+        //    node's coin database for as long as the chain lives.
+        if (this.devFeeAmount > 0) {
+            outputs.push(Buffer.concat([
+                packInt64LE(this.devFeeAmount),
+                varIntBuffer(this.devFeeScript.length),
+                this.devFeeScript
+            ]));
+        }
 
         // 2. The pool's own address -- everything that is not the treasury.
         const poolScript = addressToScript(poolAddress, netVersions);

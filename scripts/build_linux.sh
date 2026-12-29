@@ -98,6 +98,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # everything outside it into the build. Shared with check_shared_deps.sh and
 # package_release.sh so the rule has one home.
 . "$HERE/scripts/lib/shared_deps.sh"
+. "$HERE/scripts/lib/try_again.sh"
 HOST_TRIPLET="x86_64-pc-linux-gnu"
 
 echo
@@ -153,17 +154,17 @@ printf '\n%s1. librandomx.a%s\n' "$BLD" "$OFF"
 # Never ARCH=native. A release built with it carried 746 AVX-512 instructions
 # and died with SIGILL on a CPU without them; RandomX picks up AES and AVX2 at
 # runtime through randomx_get_flags(), so a baseline binary loses nothing.
+#
+# And built every time, whatever is already there: a library left by another
+# day was made from that day's sources and that day's flags, and make does
+# nothing when neither has changed.
 RX_BUILD="$RANDOMX_DIR/build"
-if [ -f "$RX_BUILD/librandomx.a" ]; then
-    ok "already built"
-else
-    log "cmake, ARCH=x86-64"
-    cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH=x86-64 \
-        -DCMAKE_BUILD_TYPE=Release >/dev/null \
-        || die "cmake could not configure RandomX"
-    cmake --build "$RX_BUILD" -j"$JOBS" >/dev/null \
-        || die "librandomx.a did not build"
-fi
+log "cmake, ARCH=x86-64"
+cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH=x86-64 \
+    -DCMAKE_BUILD_TYPE=Release >/dev/null \
+    || die "cmake could not configure RandomX"
+cmake --build "$RX_BUILD" -j"$JOBS" >/dev/null \
+    || die "librandomx.a did not build"
 [ -f "$RX_BUILD/librandomx.a" ] || die "librandomx.a was not produced"
 
 if [ -x "$RX_BUILD/randomx-tests" ]; then
@@ -210,8 +211,11 @@ WITH_GUI="${WAM_WITH_GUI:-0}"
 DEPENDS_COMMON=("HOST=$HOST_TRIPLET" NO_BDB=1 NO_UPNP=1 NO_NATPMP=1 NO_USDT=1)
 
 build_depends() {  # $1 = extra make variables, "" for a Qt build
-    make -C "$CORE_DIR/depends" "${DEPENDS_COMMON[@]}" $1 \
-        -j"$JOBS" > "$BUILD_DIR/depends-linux.log" 2>&1
+    # Its sources first: only what is fetched is worth asking for again.
+    try_again make -k -C "$CORE_DIR/depends" "${DEPENDS_COMMON[@]}" $1 \
+        download-one > "$BUILD_DIR/depends-linux.log" 2>&1 \
+    && make -C "$CORE_DIR/depends" "${DEPENDS_COMMON[@]}" $1 \
+        -j"$JOBS" >> "$BUILD_DIR/depends-linux.log" 2>&1
 }
 
 # THE WALLET MUST NEVER HOLD THE NODE'S RELEASE HOSTAGE.

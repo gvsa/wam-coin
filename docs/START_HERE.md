@@ -61,9 +61,9 @@ That is all. No graphics card, no special hardware, no money to start.
 > WSL, not what Windows needs on top of it.
 >
 > **Mac — Apple Silicon only.** Since **v0.1.8** there is a signed download
-> for Macs with an M-series chip: two `.tar.gz` archives, node and miner,
-> built natively on macOS rather than cross-compiled, and covered by the same
-> `SHA256SUMS` and signature as everything else.
+> for Macs with an M-series chip: two `.tar.gz` archives, node and miner, run
+> on a Mac before they were signed, and covered by the same `SHA256SUMS` and
+> signature as everything else.
 >
 > There is no `.dmg` and no installer. You unpack the archives and run the
 > binaries from a terminal, exactly as on Linux. macOS will also refuse to
@@ -73,11 +73,10 @@ That is all. No graphics card, no special hardware, no money to start.
 > to do about it.
 >
 > **An Intel Mac is not covered.** A binary for one architecture does not run
-> on the other, and adding the second one to the build asks a free public
-> repository for a second macOS runner per run, in a queue that already costs
-> hours. Every Mac sold since 2020 is Apple Silicon; if yours is older, build
-> it — [BUILD.md §9](BUILD.md#9-building-on-macos), about twenty minutes, and
-> it takes boost from `depends/` rather than Homebrew for a reason that page
+> on the other, and we make only the one: almost every Mac sold since the end of
+> 2020 is Apple Silicon. If yours is older, build it —
+> [BUILD.md §9](BUILD.md#9-building-on-macos), about twenty minutes, and it
+> takes boost from `depends/` rather than Homebrew for a reason that page
 > gives. That run is also worth more to this project than another Apple
 > Silicon one, because nobody has done it.
 >
@@ -109,18 +108,17 @@ everything below can be done in it instead of at a prompt.
 It is **the same node underneath**, so use it *instead of* `wamd` and not
 beside it — never run both against one data directory at the same time.
 
-    wam-qt-v0.1.11-x86_64-linux-gnu.tar.gz
-    wam-qt-v0.1.11-x86_64-w64-mingw32.zip
-    wam-qt-v0.1.11-arm64-apple-darwin.tar.gz
+    wam-qt-v0.1.18-x86_64-linux-gnu.tar.gz
+    wam-qt-v0.1.18-x86_64-w64-mingw32.zip
+    wam-qt-v0.1.18-arm64-apple-darwin.tar.gz
 
 It is a separate download so that a node is not several times larger for the
-people who never open a window. On Linux it needs your distribution's Qt 5
-installed and the archive's README carries the one line for apt, dnf and
-pacman; on Windows and macOS it needs nothing.
+people who never open a window. It needs nothing else installed, on any of the
+three.
 
-Said plainly, because it is four days old: it has been opened by hand on Linux
-and Windows, and on macOS it has been built, started and synced from genesis by
-the build machine, with no person yet sitting in front of it.
+It has been opened by hand on Linux and Windows. On a Mac it was opened by a
+script, on an empty private chain, before it was signed, and nobody on this
+project owns a Mac to do more than that.
 
 **If you already run `wamd` and want to move to the window, read
 [the move, in docs/MINE.md](MINE.md#moving-from-the-terminal-node-to-the-graphical-wallet)
@@ -138,16 +136,17 @@ The rest of this page is the terminal. Everything in it still applies.
 ### Download it
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/wam-coin-v0.1.15-x86_64-linux-gnu.tar.gz
-curl -LO https://wamcoin.org/downloads/v0.1.15/SHA256SUMS
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
 ```
 
 ### Check that it is really our file
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/SHA256SUMS.asc
-curl -LO https://wamcoin.org/verify_release.sh
-curl -LO https://wamcoin.org/SIGNING-KEY.asc
+curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS.asc
+# the checker and the key come from the repository, not from the host they check
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/scripts/verify_release.sh
+curl -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc
 bash verify_release.sh .
 ```
 
@@ -158,8 +157,8 @@ it is the only thing standing between you and a file somebody else swapped in.
 ### Unpack and run
 
 ```bash
-tar -xzf wam-coin-v0.1.15-x86_64-linux-gnu.tar.gz
-cd wam-coin-v0.1.15/bin
+tar -xzf wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
+cd wam-coin-v0.1.18/bin
 ./wamd -printtoconsole
 ```
 
@@ -174,48 +173,18 @@ This choice used to be a line at the end of a long note further down, and the
 one tester who cared about it most read past it twice before saying so. That
 is a placement fault, not his.
 
-> **If it will not start, this is almost always why.** The download needs four
-> things from your system, and nothing else:
+> **If it will not start, your system is almost always too old for it.** The
+> download carries everything it needs except the C library, and asks for glibc
+> 2.35 or newer: Ubuntu 22.04, Debian 12, or anything of that age. An older
+> system answers with a line like this one:
 >
 > ```
-> libevent-2.1.so.7   libevent_core-2.1.so.7   libevent_pthreads-2.1.so.7
-> libsqlite3.so.0
+> ./wamd: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found
 > ```
 >
-> One command tells you whether you have them:
->
-> ```bash
-> ldd ./wamd | grep "not found"
-> ```
->
-> Silence means you are fine. If something prints, install it:
->
-> | | |
-> |---|---|
-> | Ubuntu 24.04, Debian 13 | `sudo apt install libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libsqlite3-0` |
-> | Ubuntu 22.04, Debian 12 | `sudo apt install libevent-2.1-7 libevent-pthreads-2.1-7 libsqlite3-0` |
-> | Fedora, RHEL | `sudo dnf install libevent sqlite-libs` |
-> | Arch | `sudo pacman -S libevent sqlite` |
->
-> **The `t64` is not a typo and the two lines are not interchangeable.**
-> Ubuntu 24.04 renamed these packages during the 64-bit `time_t` transition,
-> and `libevent-2.1-7` simply does not exist there — `apt` answers `Unable to
-> locate package`, which reads as a broken instruction rather than the wrong
-> release's instruction. Measured on both: 24.04 reports `Candidate: (none)`
-> for the old name.
->
-> **And `libevent-pthreads` is a separate package, on both.** `libevent-2.1-7`
-> depends on `libc6` and nothing else; it does not bring pthreads with it.
-> This page said it did until 11 September, and got away with it because most
-> machines already carry that library for some other reason. A clean server
-> does not — which is how it was found, installing a seed node on a fresh
-> Ubuntu 24.04 and watching `wamd` fail on
-> `libevent_pthreads-2.1.so.7: cannot open shared object file`.
->
-> glibc is not something to worry about: the binary's highest requirement is
-> `GLIBC_2.34` and glibc is backward compatible, so any newer distribution
-> works. And **`wam-miner` needs none of this** — only libc and libstdc++ —
-> so if the node has trouble on your distribution, mining still will not.
+> There is no package to install for that. Build it from the source instead,
+> with [BUILD.md](BUILD.md), or use a newer system. If it names any other file,
+> the fault is in our archive and not in your machine: tell us, with the line.
 
 The window will fill with lines. That is the node introducing itself to other
 nodes and asking them for the list. Leave it running.
@@ -406,14 +375,14 @@ end.
 
 | archive | what is in it |
 |---|---|
-| `wam-coin-v0.1.15-…` | `wamd`, `wam-cli` — the node |
-| `wam-miner-v0.1.15-…` | `wam-miner` — the miner, and nothing else |
-| `wam-qt-v0.1.11-…` | `wam-qt` — the wallet, with a window |
+| `wam-coin-v0.1.18-…` | `wamd`, `wam-cli` — the node |
+| `wam-miner-v0.1.18-…` | `wam-miner` — the miner, and nothing else |
+| `wam-qt-v0.1.18-…` | `wam-qt` — the wallet, with a window |
 
 ```bash
-curl -LO https://wamcoin.org/downloads/v0.1.15/wam-miner-v0.1.15-x86_64-linux-gnu.tar.gz
-tar -xzf wam-miner-v0.1.15-x86_64-linux-gnu.tar.gz
-cd wam-miner-v0.1.15
+curl -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+tar -xzf wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
+cd wam-miner-v0.1.18
 chmod +x wam-miner
 ```
 
@@ -428,7 +397,7 @@ The address comes from step 4, and `wam-cli` lives in the *node* folder, not
 this one — so run the two from their own directories.
 
 ```bash
-./wam-miner -o stratum+tcp://pool.wamcoin.org:3333 -u YOUR_ADDRESS.rig1 -t 4
+./wam-miner -o stratum+ssl://pool.wamcoin.org:3336 -u YOUR_ADDRESS.rig1 -t 4
 ```
 
 Replace `YOUR_ADDRESS` with the address from step 4. Keep the `.rig1` — it is

@@ -177,6 +177,43 @@ URL_ONLY = re.compile(r"^\s*(?:https?://)?[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?\s*$",
 KEEPS_ITS_LINE = re.compile(r"^\s*(?:[-*+>]|\d+[.)])\s+|^\s{4,}\S|^\s*```")
 
 
+RULE = re.compile(r"^={20,}\s*$")
+
+
+def without_header(text):
+    """The post, with its editorial header blanked out line for line.
+
+    A channel file holds two things. Below is the post, pasted as it stands.
+    Above is addressed to whoever sends it -- "HOLD -- DO NOT PUBLISH", the
+    destination, the character budget, the note about what to cut -- and a
+    rule of `=` separates them. Thirty-one of the files in posts/ are written
+    that way, from `posts/bounty-address-validation/` onward.
+
+    Nothing honoured it. So on 2026-12-04 this check failed 33 lines in five
+    files, and every one of the 33 was in a header: the HOLD block the
+    nbitcoin drafts open with, and the "X -- 272 of 280, X counts every link
+    as 23 characters" note. Not one line of any post was wrapped. A guard
+    that reports a fault in text nobody will ever send is a guard people
+    learn to read past, and the next real one goes with it.
+
+    Everything up to and including the LAST rule is the header -- a file may
+    carry two blocks, a decision and then a budget, each under its own rule,
+    which the nbitcoin drafts do.
+
+    Blanked rather than sliced, which is how quoted regions are handled a few
+    lines below, so the line numbers this check prints still point at the
+    line in the file.
+    """
+    lines = text.split("\n")
+    last = -1
+    for i, line in enumerate(lines):
+        if RULE.match(line):
+            last = i
+    if last < 0:
+        return text
+    return "\n".join([""] * (last + 1) + lines[last + 1:])
+
+
 def wrapped_lines(text):
     """[(line number, the line)] for every hand-wrapped prose line.
 
@@ -276,6 +313,7 @@ def main():
             text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = without_header(text)
         if rel.rsplit("/", 1)[-1] in NEWLINE_KEPT:
             hits, kind = wrapped_lines(text), "hand-wrapped"
         else:

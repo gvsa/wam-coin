@@ -64,6 +64,10 @@ function Write-Ok   ($m) { Write-Host "  ok    " -ForegroundColor Green -NoNewli
 function Write-Bad  ($m) { Write-Host "  FAIL  " -ForegroundColor Red   -NoNewline; Write-Host $m }
 function Write-Warn ($m) { Write-Host "  !!    " -ForegroundColor Yellow -NoNewline; Write-Host $m }
 function Write-Say  ($m) { Write-Host "        $m" }
+# A name on the list, or of a file somebody put here, is text a terminal would
+# obey: it could clear the screen, write our own verdict on it, and hide the
+# real one. The list is read before its signature is.
+function Get-Shown  ($n) { $n -replace '[^\x20-\x7E]', '?' }
 
 # Git for Windows ships an MSYS build of gpg, and MSYS resolves a Windows path
 # against its own root. Given a --homedir of C:\Users\me\tmp it looked for
@@ -148,7 +152,7 @@ $Directory = (Resolve-Path -LiteralPath $Directory).Path
 
 Write-Host ""
 Write-Host "=================================================================="
-Write-Host " verifying the WAM Coin release in $Directory"
+Write-Host " verifying the WAM Coin release in $($Directory -replace '[\x00-\x1F\x7F-\x9F\u2028-\u202E\u2066-\u2069]', '?')"
 Write-Host "=================================================================="
 Write-Host ""
 
@@ -168,17 +172,17 @@ if (-not (Test-Path -LiteralPath $sums)) {
              Select-Object -First 1
         if ($m) { $ver = $m.Matches[0].Groups[1].Value }
     }
-    $base = "https://github.com/wamcoin-Project/wam-coin/releases"
+    $base = "https://wamcoin.org/downloads"
     Write-Say ""
     Write-Say "Fetch the release into this directory first:"
     Write-Say ""
     if ($ver) {
         Write-Say "    cd $Directory"
-        Write-Say "    curl -LO $base/download/v$ver/SHA256SUMS"
-        Write-Say "    curl -LO $base/download/v$ver/SHA256SUMS.asc"
-        Write-Say "    curl -LO $base/download/v$ver/wam-coin-v$ver-x86_64-w64-mingw32.zip"
+        Write-Say "    curl -LO $base/v$ver/SHA256SUMS"
+        Write-Say "    curl -LO $base/v$ver/SHA256SUMS.asc"
+        Write-Say "    curl -LO $base/v$ver/wam-coin-v$ver-x86_64-w64-mingw32.zip"
     } else {
-        Write-Say "    $base"
+        Write-Say "    $base/"
     }
     Write-Say ""
     Write-Say "Then run this again. SHA256SUMS.asc is the one that matters: it is"
@@ -215,15 +219,25 @@ foreach ($line in Get-Content -LiteralPath $sums) {
     $name = $parts[1].TrimStart('*').Trim()
 
     $path = Join-Path $Directory $name
-    if (-not (Test-Path -LiteralPath $path)) { $missing += $name; continue }
+    # Quietly: PowerShell would print a name it cannot take as it came.
+    if (-not (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue)) { $missing += $name; continue }
 
-    $got = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
-    if ($got -eq $want) {
-        Write-Ok ("{0,-46} matches" -f $name)
+    # A folder under a listed name has no hash, and a file this account may not
+    # read gives none. Neither is a file that matches.
+    $got = $null
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $h = Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue
+        if ($h) { $got = $h.Hash.ToLower() }
+    }
+    if (-not $got) {
+        Write-Bad ("{0,-46} COULD NOT BE READ" -f (Get-Shown $name))
+        $failed += $name
+    } elseif ($got -eq $want) {
+        Write-Ok ("{0,-46} matches" -f (Get-Shown $name))
         $checked++
     } else {
-        Write-Bad ("{0,-46} DOES NOT MATCH" -f $name)
-        Write-Say "  expected : $want"
+        Write-Bad ("{0,-46} DOES NOT MATCH" -f (Get-Shown $name))
+        Write-Say "  expected : $(Get-Shown $want)"
         Write-Say "  this file: $got"
         $failed += $name
     }
@@ -264,19 +278,79 @@ foreach ($line in Get-Content -LiteralPath $sums) {
         $listed[$matches[2]] = $true
     }
 }
+# THREE GLOBS IN THE TOP DIRECTORY IS NOT "EVERY FILE", AND THAT IS WHAT THE
+# BANNER CLAIMS.
+#
+# This enumerated -Include 'wam-coin-*','wam-miner-*','wam-qt-*' with no
+# -Recurse and no -Force, so it saw nothing in a subdirectory, nothing
+# hidden, and nothing named anything else -- a bare wamd.exe, an installer,
+# a dotfile. The .sh had exactly this shape and was widened on 26 November
+# 2026; this one was left, which is the half-fix that keeps happening here.
+# Reported by mpit the same day as the residual.
+#
+# Every file, at any depth, hidden included, except the three this
+# verification is made of and the verifiers themselves -- the same exception
+# list the .sh uses, for the same reason: you are running one of them, so you
+# chose it.
+#
+# Paths are compared relative to $Directory and with forward slashes, because
+# that is how SHA256SUMS writes a name that is in a subdirectory, and a
+# backslash would make a genuine listed path read as unlisted.
+$root = (Resolve-Path -LiteralPath $Directory).Path.TrimEnd('\', '/')
+$selfFiles = @('SHA256SUMS', 'SHA256SUMS.asc', 'SIGNING-KEY.asc',
+               'verify_release.ps1', 'verify_release.sh')
 $unlisted = @()
-foreach ($item in Get-ChildItem -LiteralPath $Directory -File `
-                    -Include 'wam-coin-*','wam-miner-*','wam-qt-*' `
-                    -Name -ErrorAction SilentlyContinue) {
-    if ($item -like '*.asc' -or $item -like 'SHA256SUMS*') { continue }
-    if (-not $listed.ContainsKey($item)) { $unlisted += $item }
+# AND -File IS NOT "EVERY FILE", THE SAME WAY -type f IS NOT.
+#
+# -File keeps items whose PSIsContainer is false, which is every regular file
+# and a symbolic link to a file -- and NOT a directory symbolic link or a
+# junction. One of those, named anything SHA256SUMS does not list, was
+# skipped entirely and this script said every file is accounted for;
+# -Recurse does not descend into it either, so nothing inside was seen.
+#
+# The same finding as `find . -type f` in verify_release.sh. The Windows
+# verifier is the one a Windows downloader runs, and a fix in one of the two
+# is a fix for half the people who are told to run it.
+#
+# Reported by mpit, 10 December 2026.
+#
+# And a folder this account may not enter hides what is in it. The error that
+# says so was thrown away. Reported by Lukman Arif, 26 December 2026.
+$items = @(Get-ChildItem -LiteralPath $Directory -Recurse -Force `
+             -ErrorAction SilentlyContinue -ErrorVariable unseen)
+foreach ($item in $items) {
+    $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    if ($item.PSIsContainer -and -not $isLink) { continue }
+
+    $rel = $item.FullName
+    if ($rel.StartsWith($root)) { $rel = $rel.Substring($root.Length) }
+    $rel = $rel.TrimStart('\', '/') -replace '\\', '/'
+
+    # An array test and not a switch: in PowerShell `continue` inside a
+    # switch leaves the SWITCH, not the enclosing foreach, so every name
+    # after the first match would have fallen through to the check below.
+    if ($selfFiles -contains $rel) { continue }
+    if ($listed.ContainsKey($rel)) { continue }
+    if ($isLink) { $rel = "$rel   <- a link" }
+    $unlisted += $rel
 }
 if ($unlisted.Count -gt 0) {
     Write-Host ""
     Write-Bad "these file(s) are here and are NOT in the signed list:"
-    foreach ($f in $unlisted) { Write-Say "    $f" }
+    foreach ($f in $unlisted) { Write-Say "    $(Get-Shown $f)" }
+    Write-Say "A name marked <- a link is a reparse point. This project ships none."
     Write-Say "SHA256SUMS.asc signs SHA256SUMS and nothing else. A file the list"
     Write-Say "does not name is covered by nothing, whoever gave it to you."
+    Write-Host ""
+    exit 1
+}
+
+if ($unseen.Count -gt 0) {
+    Write-Host ""
+    Write-Bad "part of this folder could not be read, so what is in it is not known:"
+    foreach ($e in $unseen) { Write-Say "    $(Get-Shown ([string]$e.TargetObject))" }
+    Write-Say "Give yourself the right to read it, or put the release files in a new"
+    Write-Say "folder by themselves, and run this again there."
     Write-Host ""
     exit 1
 }
@@ -285,7 +359,7 @@ if ($checked -eq 0) {
     Write-Host ""
     Write-Bad "none of the files in SHA256SUMS are here"
     Write-Say "It lists:"
-    foreach ($n in $missing) { Write-Say "    $n" }
+    foreach ($n in $missing) { Write-Say "    $(Get-Shown $n)" }
     Write-Say "Nothing was verified. Download the file you want into this directory."
     Write-Host ""
     exit 1
@@ -366,7 +440,7 @@ try {
     } else {
         Write-Warn "SIGNING-KEY.asc is not here, so the key could not be imported"
         Write-Say "Download it beside the release:"
-        Write-Say "    curl.exe -LO https://wamcoin.org/SIGNING-KEY.asc"
+        Write-Say "    curl.exe -LO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc"
         Write-Host ""
         exit 2
     }
@@ -420,8 +494,10 @@ Write-Host ""
 Write-Host "  What that does and does not tell you:"
 Write-Host "    it does     -- these bytes are the bytes the holder of that key signed"
 Write-Host "    it does not -- say the key belongs to anyone you should trust."
-Write-Host "                   Check the fingerprint at wamcoin.org/security/, over"
-Write-Host "                   HTTPS. Do not take it from an email or a forum post."
+Write-Host "                   Check the fingerprint in two places that are not the"
+Write-Host "                   same host: wamcoin.org/security/ and SECURITY.md in"
+Write-Host "                   the repository. Do not take it from an email or a"
+Write-Host "                   forum post."
 Write-Host ""
 Write-Host "    $EXPECT_PRETTY"
 Write-Host ""

@@ -25,8 +25,10 @@
 //  solo RPC link carries no TLS unless the build has libssl, which is the
 //  same trust class as the fee-overflow finding beside it.
 //
-//  Both bounds are compiled down here so they can be reached in a test
-//  without moving 64 MiB. A bound nobody has watched work is a comment.
+//  This file holds the first. The reply ceiling is compiled down here so that
+//  it can be reached in a test without moving 64 MiB: a bound nobody has
+//  watched work is a comment. The second is solo_memory_test.cpp, where there
+//  is no cap left to watch, because nothing is remembered.
 // ===========================================================================
 
 #define WAM_MINER_MAX_REPLY_BYTES  (64u * 1024u)

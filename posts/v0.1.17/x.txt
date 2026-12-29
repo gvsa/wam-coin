@@ -1,0 +1,20 @@
+X — 272 of 280. X counts every link as 23 characters whatever its length, so
+the five homes cost 115 and only 165 are left for words. Do not type
+https:// -- X links a bare domain itself and the scheme costs characters for
+nothing.
+
+DO NOT POST THIS UNTIL THE THREE-PLATFORM BUILD IS GREEN. It says macOS, and
+macOS is the one platform nobody here can measure: check_miner_tls.sh runs on
+the Mac runner and refuses the build if that binary has no TLS. Until that job
+is green this sentence is a hope, and we publish measurements.
+=================================================
+
+WAM Coin v0.1.17 — the miner speaks TLS, and verifies the pool it dials. No published binary ever did, on any platform.
+
+Linux, Windows, macOS. Signed.
+
+wamcoin.org/downloads/v0.1.17/
+gitlab.com/WAMCoin/wam-coin
+github.com/wam-coin/wamcore
+gitea.com/WAMCoin/wam-coin
+wamcoin.net

@@ -20,7 +20,7 @@
   },
   "derivation_path": "m/44'/5718349'",
   "links": {
-    "github": "https://github.com/wamcoin-Project/wam-coin",
+    "github": "https://gitlab.com/WAMCoin/wam-coin",
     "homepage": "https://wamcoin.org"
   }
 }

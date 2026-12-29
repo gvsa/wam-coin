@@ -58,10 +58,31 @@
 
 #include "platform.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
 #ifdef WAM_MINER_TLS
+#ifdef _WIN32
+// WINCRYPT.H AND OPENSSL BOTH WANT THE SAME FOUR NAMES.
+//
+// wincrypt.h defines X509_NAME, PKCS7_SIGNER_INFO, OCSP_REQUEST and
+// OCSP_RESPONSE as preprocessor macros. OpenSSL declares types with those
+// names. Whichever comes second loses, and the error is three hundred lines
+// about a struct that looks fine in the source.
+//
+// platform.h defines WIN32_LEAN_AND_MEAN, so windows.h does NOT pull
+// wincrypt.h in on its own -- which means the order here is ours to choose
+// rather than something to work around. wincrypt.h first, undo the
+// collisions, then OpenSSL.
+#  include <wincrypt.h>
+#  undef X509_NAME
+#  undef X509_EXTENSIONS
+#  undef PKCS7_ISSUER_AND_SERIAL
+#  undef PKCS7_SIGNER_INFO
+#  undef OCSP_REQUEST
+#  undef OCSP_RESPONSE
+#endif
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -106,6 +127,29 @@ public:
     }
 
     /**
+     * Can this machine verify anybody at all?
+     *
+     * Nothing is connected to and nothing is sent. It builds the same
+     * context Start() would and asks whether a trust store could be
+     * loaded into it, which is the one half of TLS that depends on the
+     * machine rather than on us -- and the half that was silently broken
+     * on two platforms of three until it was measured.
+     */
+    static bool TrustStoreUsable(std::string& err)
+    {
+#ifndef WAM_MINER_TLS
+        err = "this build has no TLS";
+        return false;
+#else
+        SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+        if (!ctx) { err = "could not create a TLS context"; return false; }
+        const bool good = LoadTrustStore(ctx, err);
+        SSL_CTX_free(ctx);
+        return good;
+#endif
+    }
+
+    /**
      * Adopt a connected socket.
      *
      * @param fd     a socket already through ::connect
@@ -134,65 +178,9 @@ public:
         SSL_CTX_set_min_proto_version(m_ctx, TLS1_2_VERSION);
         SSL_CTX_set_verify(m_ctx, SSL_VERIFY_PEER, nullptr);
 
-        // THE SYSTEM STORE IS NOT WHERE OPENSSL THINKS IT IS, ON A BINARY
-        // SOMEBODY ELSE BUILT.
-        //
-        // SSL_CTX_set_default_verify_paths looks in the OPENSSLDIR that was
-        // compiled into the library. A release binary carries OpenSSL
-        // statically -- it has to, or a downloader gets a loader error naming
-        // libssl.so.3 and no way to know which package holds it -- and the
-        // OPENSSLDIR baked in is the one from the machine that built it:
-        // /usr/lib/ssl, because that machine was Ubuntu.
-        //
-        // Fedora, RHEL, Arch, Alpine and openSUSE do not have /usr/lib/ssl.
-        // Measured on 2026-11-21 with the store emulated absent, which is
-        // exactly what those machines present:
-        //
-        //     verify error:num=20:unable to get local issuer certificate
-        //
-        // So the miner would have refused every TLS pool on a large minority
-        // of Linux, with a message about the POOL's certificate -- blaming
-        // the pool for a path on the downloader's own disk.
-        //
-        // The defaults are still loaded first, so SSL_CERT_FILE and
-        // SSL_CERT_DIR keep working and a correctly built binary is
-        // unchanged. What follows is additive: more trust anchors from the
-        // places distributions actually use. It is not a weakening -- every
-        // candidate is a root store shipped by the distribution itself, and
-        // the certificate still has to chain to one of them and still has to
-        // name this host.
-        const bool defaults_ok = SSL_CTX_set_default_verify_paths(m_ctx) == 1;
-
-        static const char* const kBundles[] = {
-            "/etc/ssl/certs/ca-certificates.crt",   // Debian, Ubuntu, Gentoo
-            "/etc/pki/tls/certs/ca-bundle.crt",     // Fedora, RHEL, CentOS
-            "/etc/ssl/ca-bundle.pem",               // openSUSE
-            "/etc/pki/tls/cacert.pem",              // older RHEL
-            "/etc/ssl/cert.pem",                    // Alpine, macOS, FreeBSD
-            "/usr/local/etc/ssl/cert.pem",          // FreeBSD ports
-        };
-        static const char* const kDirs[] = {
-            "/etc/ssl/certs",
-            "/etc/pki/tls/certs",
-        };
-
-        bool any = defaults_ok;
-        for (const char* f : kBundles) {
-            if (SSL_CTX_load_verify_locations(m_ctx, f, nullptr) == 1) any = true;
-        }
-        for (const char* d : kDirs) {
-            if (SSL_CTX_load_verify_locations(m_ctx, nullptr, d) == 1) any = true;
-        }
-        ERR_clear_error();   // the candidates that were not there left errors
-
-        if (!any) {
-            err = "no certificate store could be found on this machine. "
-                  "Install the system root certificates (ca-certificates on "
-                  "Debian and Alpine, ca-certificates on Fedora), or point "
-                  "SSL_CERT_FILE at a bundle.";
-            Close();
-            return false;
-        }
+        // The store is loaded by LoadTrustStore so that --self-test can ask
+        // the same question without a socket. See it below.
+        if (!LoadTrustStore(m_ctx, err)) { Close(); return false; }
 
         m_ssl = SSL_new(m_ctx);
         if (!m_ssl) { err = Err("could not create a TLS session"); Close(); return false; }
@@ -340,6 +328,179 @@ public:
     }
 
 private:
+#if defined(WAM_MINER_TLS) && defined(_WIN32)
+    /**
+     * Copy the Windows certificate store into this context's X509_STORE.
+     *
+     * A statically linked OpenSSL carries no certificates and looks for them
+     * where the machine that BUILT it kept them. On Windows there is no such
+     * directory at all, and the anchors live in a system store that OpenSSL
+     * does not read on its own. So they are read here and handed over one at
+     * a time.
+     *
+     * This adds trust anchors; it weakens nothing. Every certificate comes
+     * from a store Windows itself maintains and the administrator controls,
+     * the peer's certificate still has to chain to one of them, and it still
+     * has to name the host -- SSL_set1_host is applied either way.
+     *
+     * @return how many certificates were added. Zero is a failure the caller
+     *         must treat as one: a verifying client with no anchors verifies
+     *         nothing and must not connect.
+     */
+    static int LoadWindowsStore(SSL_CTX* ctx)
+    {
+        X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+        if (!store) return 0;
+
+        int added = 0;
+        const wchar_t* const kStores[] = { L"ROOT", L"CA" };
+        for (const wchar_t* which : kStores) {
+            HCERTSTORE hs = ::CertOpenSystemStoreW(0, which);
+            if (!hs) continue;
+
+            PCCERT_CONTEXT cert = nullptr;
+            while ((cert = ::CertEnumCertificatesInStore(hs, cert)) != nullptr) {
+                // Windows can hold other encodings in the same store; d2i
+                // reads DER and would reject them noisily.
+                if ((cert->dwCertEncodingType & X509_ASN_ENCODING) == 0) continue;
+
+                const unsigned char* p = cert->pbCertEncoded;
+                X509* x = d2i_X509(nullptr, &p, static_cast<long>(cert->cbCertEncoded));
+                if (!x) { ERR_clear_error(); continue; }
+
+                // A duplicate is reported as a failure by some versions and
+                // tolerated by others. It is not an error either way: ROOT
+                // and CA overlap, and the second copy changes nothing.
+                if (X509_STORE_add_cert(store, x) == 1) ++added;
+                ERR_clear_error();
+                X509_free(x);
+            }
+            ::CertCloseStore(hs, 0);
+        }
+        return added;
+    }
+#endif
+
+#ifdef WAM_MINER_TLS
+    /**
+     * Fill a context's X509_STORE from whatever this machine presents as
+     * a trust store.
+     *
+     * This is a function rather than six inline paragraphs because
+     * --self-test asks the same question without connecting to anything:
+     * can this machine verify a certificate at all? On Windows that is
+     * the only way the crypt32 path is ever exercised before somebody's
+     * first pool connection fails, and Windows is the platform this
+     * project cannot run a test on anywhere else.
+     *
+     * @return false, with err set, when nothing could be loaded. A
+     *         verifying client with no anchors verifies nothing, so this
+     *         is a refusal and not a warning.
+     */
+    static bool LoadTrustStore(SSL_CTX* ctx, std::string& err)
+    {
+        // THE SYSTEM STORE IS NOT WHERE OPENSSL THINKS IT IS, ON A BINARY
+        // SOMEBODY ELSE BUILT.
+        //
+        // SSL_CTX_set_default_verify_paths looks in the OPENSSLDIR that was
+        // compiled into the library. A release binary carries OpenSSL
+        // statically -- it has to, or a downloader gets a loader error naming
+        // libssl.so.3 and no way to know which package holds it -- and the
+        // OPENSSLDIR baked in is the one from the machine that built it:
+        // /usr/lib/ssl, because that machine was Ubuntu.
+        //
+        // Fedora, RHEL, Arch, Alpine and openSUSE do not have /usr/lib/ssl.
+        // Measured on 2026-11-21 with the store emulated absent, which is
+        // exactly what those machines present:
+        //
+        //     verify error:num=20:unable to get local issuer certificate
+        //
+        // So the miner would have refused every TLS pool on a large minority
+        // of Linux, with a message about the POOL's certificate -- blaming
+        // the pool for a path on the downloader's own disk.
+        //
+        // The defaults are still loaded first, so SSL_CERT_FILE and
+        // SSL_CERT_DIR keep working and a correctly built binary is
+        // unchanged. What follows is additive: more trust anchors from the
+        // places distributions actually use. It is not a weakening -- every
+        // candidate is a root store shipped by the distribution itself, and
+        // the certificate still has to chain to one of them and still has to
+        // name this host.
+        const bool defaults_ok = SSL_CTX_set_default_verify_paths(ctx) == 1;
+
+        static const char* const kBundles[] = {
+            "/etc/ssl/certs/ca-certificates.crt",   // Debian, Ubuntu, Gentoo
+            "/etc/pki/tls/certs/ca-bundle.crt",     // Fedora, RHEL, CentOS
+            "/etc/ssl/ca-bundle.pem",               // openSUSE
+            "/etc/pki/tls/cacert.pem",              // older RHEL
+            "/etc/ssl/cert.pem",                    // Alpine, macOS, FreeBSD
+            "/usr/local/etc/ssl/cert.pem",          // FreeBSD ports
+        };
+        static const char* const kDirs[] = {
+            "/etc/ssl/certs",
+            "/etc/pki/tls/certs",
+        };
+
+        bool any = defaults_ok;
+        for (const char* f : kBundles) {
+            if (SSL_CTX_load_verify_locations(ctx, f, nullptr) == 1) any = true;
+        }
+        for (const char* d : kDirs) {
+            if (SSL_CTX_load_verify_locations(ctx, nullptr, d) == 1) any = true;
+        }
+        ERR_clear_error();   // the candidates that were not there left errors
+
+#ifdef _WIN32
+        // ON WINDOWS, EVERYTHING ABOVE FOUND NOTHING, AND `any` DOES NOT KNOW IT.
+        //
+        // SSL_CTX_set_default_verify_paths returns 1 for having installed the
+        // lookup, not for having found a certificate. The OPENSSLDIR compiled
+        // into our build is a Unix path, which cannot exist here, and not one
+        // of the six bundle candidates above is a Windows location. So on
+        // every Windows machine `any` would be true with zero trust anchors
+        // loaded, the handshake would fail at verification, and the message
+        // would be about the POOL's certificate -- the exact fault this block
+        // was written to end, arriving again on a third platform.
+        //
+        // Windows keeps its anchors in a system store rather than in files,
+        // so that is the only thing that counts here. ROOT holds the anchors;
+        // CA holds intermediates, which complete a chain when a server does
+        // not send its own.
+        //
+        // SSL_CERT_FILE is still honoured, because somebody pointing it at a
+        // bundle deliberately has said what they want.
+        int from_windows = LoadWindowsStore(ctx);
+        bool env_bundle = false;
+        if (const char* cf = std::getenv("SSL_CERT_FILE")) {
+            if (*cf && SSL_CTX_load_verify_locations(ctx, cf, nullptr) == 1) {
+                env_bundle = true;
+            }
+            ERR_clear_error();
+        }
+        any = (from_windows > 0) || env_bundle;
+
+        if (!any) {
+            err = "no certificates could be read from the Windows certificate "
+                  "store, so nothing could be verified and this connection was "
+                  "not made. Open certmgr.msc and check that Trusted Root "
+                  "Certification Authorities is populated, or point "
+                  "SSL_CERT_FILE at a PEM bundle.";
+            return false;
+        }
+#endif
+
+        if (!any) {
+            err = "no certificate store could be found on this machine. "
+                  "Install the system root certificates (ca-certificates on "
+                  "Debian and Alpine, ca-certificates on Fedora), or point "
+                  "SSL_CERT_FILE at a bundle.";
+            return false;
+        }
+
+        return true;
+    }
+#endif
+
     static bool LooksLikeAddress(const std::string& h)
     {
         if (h.find(':') != std::string::npos) return true;      // IPv6

@@ -117,19 +117,6 @@ function redactIdentities(value, keyName = null) {
 // asks about hundreds of addresses.
 //
 // Reported 13 November 2026.
-/**
- * Is this request from this machine?
- *
- * The operator's monitoring reads /api/health over the loopback and gets the
- * whole of it; a stranger on the internet gets the one bit it is for. See
- * _health.
- */
-function isLoopback(addr) {
-    if (!addr) return false;
-    const a = String(addr).replace(/^::ffff:/, '');
-    return a === '127.0.0.1' || a === '::1' || a.startsWith('127.');
-}
-
 /** Below this, compressing costs more than it saves. /api/health is ~100 B. */
 const SMALL_BODY = 1024;
 
@@ -272,10 +259,39 @@ class ApiServer {
             }
             return socketIp;
         }
+        // AND THE PROXY HAS TO BE THE ONE ON THE SOCKET.
+        //
+        // apiTrustProxy says "a proxy in front of me appends the caller".
+        // This believed the header from ANY socket, so anyone who could reach
+        // the origin directly -- which is every address when apiBind is
+        // 0.0.0.0, and anyone inside the network otherwise -- wrote their own
+        // identity. Measured by Radenlingga on 2026-11-26 against this class:
+        // twelve lookups with a rotating last hop, twelve fresh buckets,
+        // twelve backend reads, zero refusals; and a last hop of 127.0.0.1
+        // from a remote socket made /api/health return the operator-only body
+        // with connection counts and memoryMb in it.
+        //
+        // The header is now believed only from a peer that could BE the
+        // proxy: the loopback, or an address the operator named in
+        // apiProxyPeers. From anywhere else it is a caller writing their own
+        // name, and the socket is the only thing that cannot be forged.
         const fwd = req.headers['x-forwarded-for'];
-        if (fwd) {
+        if (fwd && this._isProxyPeer(socketIp)) {
             const hops = String(fwd).split(',').map((s) => s.trim()).filter(Boolean);
             if (hops.length) return hops[hops.length - 1];
+        }
+        if (fwd) {
+            if (!this._warnedAboutForgedProxy) {
+                this._warnedAboutForgedProxy = true;
+                this.log.warn(
+                    `a request from ${socketIp} carried X-Forwarded-For, but ` +
+                    'that address is not the proxy: apiTrustProxy is set and ' +
+                    'the proxy reaches this API over the loopback. The header ' +
+                    'was ignored and the socket address used instead. If the ' +
+                    'proxy really is on another machine, name it in ' +
+                    'apiProxyPeers.');
+            }
+            return socketIp;
         }
         if (!this._warnedAboutProxy) {
             this._warnedAboutProxy = true;
@@ -287,6 +303,22 @@ class ApiServer {
                 'to the proxy, or unset apiTrustProxy.');
         }
         return null;
+    }
+
+    /**
+     * Could this socket address be the proxy that appends X-Forwarded-For?
+     *
+     * The loopback always, because that is where a reverse proxy on the same
+     * machine reaches us from, and whatever the operator named in
+     * apiProxyPeers for a proxy that is somewhere else. Everything else is a
+     * caller, and a caller does not get to say who it is.
+     */
+    _isProxyPeer(ip) {
+        const a = String(ip || '').replace(/^::ffff:/, '');
+        if (a === '127.0.0.1' || a === '::1' || a === '0:0:0:0:0:0:0:1') return true;
+        const named = this.config.apiProxyPeers;
+        if (!Array.isArray(named)) return false;
+        return named.some((p) => String(p).replace(/^::ffff:/, '') === a);
     }
 
     listen() {
@@ -542,7 +574,11 @@ class ApiServer {
             if (!check.ok) {
                 return this._json(res, 400, { error: check.reason }, false, req);
             }
-            body = await this.shares.getMinerStats(bare);
+            // And the lookup asks for the canonical spelling, not the typed
+            // one. Balances are keyed by the folded address (see
+            // validateAddress in util.js); a miner who pastes the upper-case
+            // form of his own address would otherwise be told he has nothing.
+            body = await this.shares.getMinerStats(check.canonical);
             break;
         }
         case '/api/network':
@@ -653,7 +689,21 @@ class ApiServer {
         const lowest = tip - windowBlocks + 1;
         const ours = new Set();
         for (const b of pool.pendingBlocks || []) {
-            if (b.height >= lowest && b.height <= tip && !b.orphanReason) {
+            // AND NOT A BLOCK THAT IS NOT ON THIS CHAIN.
+            //
+            // The count is "F of the last N blocks are ours". A block the
+            // node reports at confirmations -1 is on a side branch, and the
+            // active chain has a different block at that height -- so
+            // counting it inflates the published share, and with it
+            // othersHashPerSecond and the expected time to a block, both of
+            // which are built from the share and not from the total.
+            //
+            // It used to be orphaned out of blocks:pending on the first -1,
+            // which removed it from this list by accident. Blocks are now
+            // HELD there until the chain has buried them, so the exclusion
+            // has to be stated.
+            if (b.height >= lowest && b.height <= tip
+                && !b.orphanReason && !b.offChainSince) {
                 ours.add(b.height);
             }
         }
@@ -987,12 +1037,43 @@ class ApiServer {
         // header cannot be believed and neither can the socket address. That
         // is not the operator, and detail is refused. An operator whose
         // monitoring does sit behind such a proxy sets apiHealthDetail.
-        const caller = req ? this._caller(req) : null;
-        const throughUnknownProxy =
-            !this.config.apiTrustProxy
-            && !!(req && req.headers && req.headers['x-forwarded-for']);
-        const detailed = this.config.apiHealthDetail === true
-            || (!throughUnknownProxy && caller !== null && isLoopback(caller));
+        // A LOOPBACK SOCKET IS NOT PROOF THAT THE CALLER IS THE OPERATOR,
+        // AND THIS IS THE THIRD TIME THAT HAS BEEN TRUE HERE.
+        //
+        // The rule was: detail goes to a loopback caller, unless a forwarded
+        // header says there is a proxy in front we were told nothing about.
+        // Behind an nginx that does NOT set X-Forwarded-For -- and nginx
+        // only sets it when configured to -- every request arrives from
+        // 127.0.0.1 with no header at all. So throughUnknownProxy was false,
+        // isLoopback was true, and the operator-only body went to whoever
+        // was on the other side of that proxy, anywhere on the internet.
+        //
+        // The two previous fixes each narrowed the condition. The condition
+        // is the problem: when apiBind is 127.0.0.1, a remote caller can
+        // ONLY arrive through a local proxy, so a loopback socket address is
+        // exactly as likely to be a stranger as it is to be the operator,
+        // and nothing in the request can tell them apart. A rule that cannot
+        // be decided correctly should not be decided at all.
+        //
+        // So detail is opt-in now, and nothing else grants it. An operator
+        // who wants connections and memoryMb sets apiHealthDetail: true and
+        // knows what they are exposing; everyone else gets the body that is
+        // safe to serve to anybody, which is what this endpoint is for --
+        // monitoring, which needs `ok` and `problems` and nothing else.
+        //
+        // Reported by mpit, 26 November 2026, as the residual of the two
+        // earlier fixes.
+        const detailed = this.config.apiHealthDetail === true;
+
+        if (!detailed && !this._saidHowToGetHealthDetail && req
+            && this._isProxyPeer((req.socket && req.socket.remoteAddress) || '?')) {
+            this._saidHowToGetHealthDetail = true;
+            this.log.info(
+                'a loopback caller asked /api/health for operator detail. ' +
+                'It is no longer inferred from the socket address, because ' +
+                'behind a proxy every caller has one. Set apiHealthDetail: ' +
+                'true in config.json if this API is reachable only by you.');
+        }
 
         const out = {
             ok: problems.length === 0,

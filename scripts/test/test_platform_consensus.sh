@@ -7,6 +7,15 @@
 # ===========================================================================
 #
 #      bash scripts/test/test_platform_consensus.sh <dir-with-wamd-and-wam-cli>
+#      bash scripts/test/test_platform_consensus.sh <dir> --from <a blocks folder>
+#
+#  WITH --from, NOTHING IS CONNECTED TO. The blocks come out of a copy of
+#  another node's testnet3/blocks and are validated one by one from genesis,
+#  signatures included, with the network switched off. It answers the same
+#  question, and it is the way on a personal computer, whose address does not
+#  belong in anybody's list of nodes. Give two platforms the same folder and
+#  the last two lines they print, the tip and the hash of the whole coin set,
+#  have to be the same.
 #
 #  WHY COMPILING IS NOT THE GATE
 #
@@ -28,9 +37,52 @@
 #  was validated the same way -- a node that accepted something different
 #  would be on a different chain by now, and a node that rejected something
 #  valid would have stopped.
+#
+#  AND IT RUNS ON HARDWARE THIS PROJECT OWNS. NEVER ON A HOSTED RUNNER.
+#
+#  This file starts a node and connects it to WAM's own seeds. To an abuse
+#  detector that is a cryptocurrency speaking peer-to-peer from a borrowed
+#  machine, and it does not matter that no hash is computed and that the
+#  chain is a test network:
+#
+#      2026-09-24  wam-coin-official suspended -- two regtest blocks mined
+#                  in CI. The repository, every download and wamcoin.org
+#                  went 404 on a release day.
+#      2026-11-30  wamcoin-core suspended -- NO mining at all. This step,
+#                  reached from platform-build while packaging v0.1.16:
+#                  wamd -testnet -addnode=<two WAM seeds> on a Windows
+#                  runner and a macOS runner. The repository went 404 and
+#                  took the release page with it.
+#
+#  Two accounts, one cause. So the refusal below is not advice: nothing in
+#  .github/workflows may reach this file, and if a future edit sends it
+#  there anyway, it stops here rather than on GitHub's side.
+#
+#  scripts/test/test_ci_never_reaches_the_network.py is the other half -- it
+#  reads the workflows and refuses the edit before it is ever pushed.
 # ===========================================================================
 
 set -uo pipefail
+
+# ---------------------------------------------------------------------------
+# IT TALKS TO THE LIVE NETWORK, SO IT NEVER RUNS ON SOMEBODY ELSE'S MACHINE.
+#
+# WAM_ALLOW_CI_NETWORK exists only so that this refusal is testable, the same
+# arrangement as WAM_ALLOW_CI_MINING in isolated_network.sh. It is not an
+# escape hatch and there is no reason to set it on a runner.
+if [ -z "${WAM_ALLOW_CI_NETWORK:-}" ] \
+   && { [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] \
+        || [ -n "${GITLAB_CI:-}" ] || [ -n "${BUILDKITE:-}" ]; }; then
+    printf '\n  this gate CONNECTS A NODE TO THE WAM NETWORK, and it is\n'
+    printf '  running on a CI runner. Refused.\n\n'
+    printf '  A node speaking peer-to-peer from a borrowed machine is what\n'
+    printf '  suspended this project'"'"'s GitHub account on 2026-11-30, with\n'
+    printf '  no mining involved at all, and a miner did the same on\n'
+    printf '  2026-09-24. Two accounts, one cause.\n\n'
+    printf '  It belongs on hardware this project owns. Nothing in\n'
+    printf '  .github/workflows calls it, and nothing may.\n\n'
+    exit 2
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)"
 KNOWN="$HERE/scripts/test/known_testnet_blocks.txt"
@@ -41,8 +93,12 @@ ok()   { printf '  %sok%s    %s\n' "$GRN" "$OFF" "$*"; }
 bad()  { printf '  %sFAIL%s  %s\n' "$RED" "$OFF" "$*"; }
 warn() { printf '  %s!!%s    %s\n' "$YLW" "$OFF" "$*"; }
 
-BIN_DIR="${1:-}"
-[ -n "$BIN_DIR" ] || { printf 'usage: %s <dir-with-wamd-and-wam-cli>\n' "${0##*/}" >&2; exit 2; }
+BIN_DIR="${1:-}"; BLOCKS=""
+[ "${2:-}" = "--from" ] && BLOCKS="${3:?--from needs a blocks folder}"
+[ -n "$BIN_DIR" ] || { printf 'usage: %s <dir-with-wamd-and-wam-cli> [--from <blocks folder>]\n' "${0##*/}" >&2; exit 2; }
+if [ -n "$BLOCKS" ] && ! ls "$BLOCKS"/blk*.dat >/dev/null 2>&1; then
+    printf 'no blk*.dat in %s\n' "$BLOCKS" >&2; exit 2
+fi
 [ -d "$BIN_DIR" ] || { printf 'not a directory: %s\n' "$BIN_DIR" >&2; exit 2; }
 [ -f "$KNOWN" ]   || { printf 'missing %s\n' "$KNOWN" >&2; exit 2; }
 
@@ -133,9 +189,20 @@ printf '  rpc port %s -- the default is taken on any machine already running a n
 # The seeds are named explicitly. Leaving it to DNS would make a DNS problem
 # look like a consensus problem, and the question being asked is about the
 # binary.
+if [ -n "$BLOCKS" ]; then
+    # xor.dat goes along: the files are written through that key, and without
+    # it the node reads noise and calls it an empty chain.
+    mkdir -p "$DATADIR/testnet3/blocks"
+    cp "$BLOCKS"/blk*.dat "$DATADIR/testnet3/blocks/" || exit 2
+    [ -f "$BLOCKS/xor.dat" ] && cp "$BLOCKS/xor.dat" "$DATADIR/testnet3/blocks/"
+    SOURCE=(-networkactive=0 -dnsseed=0 -fixedseeds=0 -reindex -assumevalid=0)
+    HOW="from the blocks it was given, with its network off"
+else
+    SOURCE=(-addnode=169.58.159.165 -addnode=5.223.52.200)
+    HOW="from genesis, over the real network"
+fi
 "$WAMD" -testnet -datadir="$DATADIR_NATIVE" -rpcport="$RPCPORT" \
-        -addnode=169.58.159.165 -addnode=5.223.52.200 \
-        -listen=0 -printtoconsole=0 \
+        "${SOURCE[@]}" -listen=0 -printtoconsole=0 \
         > "$DATADIR/node.out" 2>&1 &
 NODE_PID=$!
 
@@ -157,21 +224,27 @@ while [ "$ELAPSED" -lt "$TIMEOUT_SEC" ]; do
     case "$H" in
         ''|*[!0-9]*) printf '.' ; continue ;;
     esac
+    # Given blocks, it goes to the end of them: when two looks in a row see the
+    # same height, past the last one that will be asked about.
+    if [ -n "$BLOCKS" ]; then
+        [ "$HEIGHT" -ge "$TARGET" ] && [ "$H" = "$HEIGHT" ] && break
+    fi
     HEIGHT="$H"
     printf '\r  syncing  height %-8s (%ss)' "$HEIGHT" "$ELAPSED"
-    [ "$HEIGHT" -ge "$TARGET" ] && break
+    [ -z "$BLOCKS" ] && [ "$HEIGHT" -ge "$TARGET" ] && break
 done
 echo
 
 if [ "$HEIGHT" -lt "$TARGET" ]; then
     bad "reached only height $HEIGHT of $TARGET in ${TIMEOUT_SEC}s"
     echo
-    echo "        This is not necessarily a consensus failure -- it may be a"
-    echo "        network one. The last lines the node wrote:"
+    [ -n "$BLOCKS" ] \
+        && echo "        No network was involved. The last lines the node wrote:" \
+        || echo "        It may be the network and not the binary. The node's last lines:"
     tail -20 "$DATADIR"/testnet*/debug.log 2>/dev/null | sed 's/^/          /'
     exit 1
 fi
-ok "synced to height $HEIGHT from genesis, over the real network"
+ok "validated to height $HEIGHT, $HOW"
 
 echo
 FAILED=0
@@ -205,6 +278,9 @@ fi
 if [ "$FAILED" -eq 0 ]; then
     printf ' %s%severy one of %d blocks matches the running chain%s\n' \
         "$GRN" "$BLD" "$CHECKED" "$OFF"
+    ask() { "$CLI" -testnet -datadir="$DATADIR_NATIVE" -rpcport="$RPCPORT" "$@" 2>/dev/null </dev/null | tr -d '\r'; }
+    printf ' tip   %s %s\n' "$(ask getblockcount)" "$(ask getbestblockhash)"
+    printf ' coins %s\n' "$(ask gettxoutsetinfo muhash | sed -n 's/.*"muhash": "\([0-9a-f]*\)".*/\1/p')"
     echo "=================================================================="
     echo
     exit 0

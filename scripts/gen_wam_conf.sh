@@ -47,6 +47,17 @@ BIN_DIR="${1:-}"
 WAMD="$BIN_DIR/wamd"
 [ -x "$WAMD" ] || { echo "error: $WAMD is not here or not executable" >&2; exit 2; }
 
+# This file describes the node people download, and that one speaks ZMQ
+# (scripts/lib/release_capabilities.sh). install.sh builds one that does not,
+# and on 20 November 2026 this was run against it: the ten -zmqpub options
+# left the file and every release since has accepted them unlisted.
+if ! "$WAMD" -help 2>/dev/null | grep -q '^ *-zmqpubhashblock'; then
+    echo "error: $WAMD was built without ZMQ, so it is not the node a release" >&2
+    echo "       carries, and the file would lose the options it lacks." >&2
+    echo "       Use the wamd out of a release archive." >&2
+    exit 2
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="$ROOT/share/examples"
 OUT="$OUT_DIR/wam.conf"

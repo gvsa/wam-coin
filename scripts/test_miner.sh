@@ -79,7 +79,51 @@ fi
 OUT="${MINER_TEST_OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 
-TESTS=(address_test plaintext_test rpc_limits_test seed_flap_test solo_template_test stratum_hostile_test tls_test)
+# EVERY TEST IN miner/test, AND THE TWO THAT WERE NOT IN THIS LIST.
+#
+# solo_jobs_test and fuzz_solo_template were written, committed, and never
+# run by anything: this array named seven of the nine .cpp files beside it.
+# That is the defect bobbyning was paid for on 7 November in another
+# component -- "the vesting tests are compiled but no gate ever ran them" --
+# repeated here, in the gate itself.
+#
+# stratum_state_test is new on 26 November. stratum_hostile_test asks whether
+# a bad line kills the miner; this one asks what the miner is left mining
+# afterwards, which is where mpit's seed-capture and share-difficulty
+# findings live: both leave the process alive, connected, and wrong.
+#
+# scripts/test/test_miner_suite_complete.sh now refuses a .cpp in miner/test
+# that this array does not name, so the list cannot fall behind again.
+#
+# Three added on 8-9 December 2026. seed_future_epoch_test and
+# stratum_bounds_test hold down the two findings that arrived that week --
+# a key announced for an epoch that had not come yet, and a job id with no
+# ceiling on it. webui_test is the first listener this miner has ever had,
+# and asks whether the page that sets the payout address answers this
+# machine only.
+#
+# And seed_anchor_test on 10 December, which is the first of these to be
+# reported against a FIX rather than against the original code: the
+# future-epoch guard was asking a height the pool itself writes. Both tests
+# stay. seed_future_epoch_test proves the capture is refused; this one proves
+# the refusal cannot be bought with a job height -- and the day they disagree
+# is the day somebody has traded one for the other.
+#
+# And seed_no_veto_test on 11 December, after the third report in three days
+# on the same block of code. The first two were answered by making a refusal
+# cleverer; the third showed that the refusals themselves were the way in,
+# because each one weighed two things the SAME PEER wrote and an attacker
+# could choose which to poison. They are gone, and this file holds the bound
+# that replaced them -- an injected job is hashed once and the next honest
+# job takes it back -- including the half that costs us. The bound the third
+# report broke was stated in a commit message and asserted nowhere, which is
+# exactly how it stayed false.
+TESTS=(address_test fuzz_solo_template one_line_test plaintext_test
+       reconnect_backoff_test rpc_limits_test
+       seed_anchor_test seed_flap_test seed_future_epoch_test
+       seed_no_veto_test solo_jobs_test solo_memory_test
+       solo_template_test stratum_bounds_test stratum_hostile_test
+       stratum_state_test tls_test webui_test)
 
 # TLS IS OPTIONAL IN THE BINARY, SO IT IS OPTIONAL HERE -- AND SAID EITHER WAY.
 #
@@ -129,9 +173,36 @@ for t in "${TESTS[@]}"; do
         continue
     fi
 
+    # ONE OF THESE IS NOT A UNIT TEST, AND SAYING SO IS THE POINT.
+    #
+    # solo_jobs_test needs a regtest node: it calls getblocktemplate twenty
+    # times and asserts the job a worker still holds is still held. Without
+    # one it prints "could not reach the node" and exits 1.
+    #
+    # It was left out of TESTS entirely rather than written down, so for
+    # weeks it was neither run nor missed. Both of those are worse than a
+    # line that says what it needs. This project's convention is that a check
+    # which COULD NOT RUN is reported as not checked and never as a pass --
+    # so that is what this does, and scripts/test/stranger.sh runs it for
+    # real against the regtest node that harness already starts.
+    if [ "$t" = "solo_jobs_test" ] && [ -z "${WAM_REGTEST_RPCPORT:-}" ]; then
+        printf '  %s....%s  %s NOT CHECKED -- it needs a regtest node.\n' \
+               "$YLW" "$OFF" "$t"
+        printf '          scripts/test/stranger.sh runs it against one.\n'
+        printf '          Here: WAM_REGTEST_RPCPORT=29554 WAM_REGTEST_COOKIE=<path>\n'
+        unchecked=$((${unchecked:-0} + 1))
+        continue
+    fi
+
+    args=""
+    if [ "$t" = "solo_jobs_test" ]; then
+        args="${WAM_REGTEST_RPCPORT} ${WAM_REGTEST_COOKIE:-}"
+    fi
+
     # A test that hangs is a failed test, not a stuck sweep. The socket one
     # talks to itself on the loopback and should be done in seconds.
-    if out="$(cd "$OUT" && timeout 120 "./$t" 2>&1)"; then
+    # shellcheck disable=SC2086
+    if out="$(cd "$OUT" && timeout 120 "./$t" $args 2>&1)"; then
         printf '  %sok%s    %s\n' "$GRN" "$OFF" "$t"
         printf '%s' "$out" | sed -n 's/^ *\([0-9]\+ passed.*\)$/          \1/p'
     else
@@ -179,44 +250,46 @@ fi
 if [ -z "$policy_unchecked" ]; then
     ADDR=WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE
 
-    # A TIMEOUT, AND AN EXPECTATION THAT DEPENDS ON THE BUILD.
+    # NOBODY BELOW HANDS OUT WORK, AND THAT HAS TO STAY TRUE.
     #
-    # This ran the miner against the live pool with NO TIMEOUT and expected
-    # exit 2. On a build without libssl that is right: the miner refuses the
-    # scheme and exits. On a build WITH libssl it connects, authorises, and
-    # MINES -- and this file hangs until something kills it.
-    #
-    # It had never been seen, because the whole section was skipped on every
-    # machine that ran it. The binary is built in one WSL distribution and
-    # this script re-executes in another, where it will not start, so the
-    # refusals were reported as "not checked at all" and nothing reached
-    # this line. The first run that got here hung for nine minutes.
-    #
-    # Found while verifying v0.1.15 -- a test nobody had run, guarding a
-    # refusal nobody had watched.
+    # This is the real miner. A pool that answered it would have it mining, on
+    # the computer of whoever runs this file and without their having asked.
+    # So it is only ever sent to a listener of our own on this machine, or to
+    # a name that cannot belong to anybody. test_miner_suite_complete.sh holds
+    # every script here to the same.
     if ./miner/wam-miner --help 2>&1 | grep -q "stratum+ssl:// is available"; then
-        tls_built=1
-    else
-        tls_built=0
-    fi
-
-    out="$(timeout 20 ./miner/wam-miner -o stratum+ssl://pool.wamcoin.org:3336 \
-                      -u "$ADDR" 2>&1)"
-    rc=$?
-    if [ "$tls_built" -eq 1 ]; then
-        # Built with TLS: it must NOT refuse, and must not fall back to the
-        # clear. Reaching the pool is the proof; the timeout ends it.
-        if [ "$rc" -eq 2 ]; then
-            printf '  %sFAIL%s  stratum+ssl:// was refused by a TLS build\n' "$RED" "$OFF"
-            printf '          %s\n' "$(printf '%s' "$out" | head -1)"
-            failed=$((failed + 1))
-        elif printf '%s' "$out" | grep -qiE "in the clear|downgrad"; then
-            printf '  %sFAIL%s  stratum+ssl:// fell back to cleartext\n' "$RED" "$OFF"
-            failed=$((failed + 1))
+        # Built with TLS, the first byte it sends has to open a TLS handshake
+        # (16) and not a line of JSON (7b). That is asked of the wire, where a
+        # miner that fell back cannot say otherwise.
+        . "$HERE/scripts/lib/python.sh" 2>/dev/null
+        first=""
+        if [ -n "${PY:-}" ]; then
+            "$PY" -c 'import socket
+s = socket.create_server(("127.0.0.1", 0)); s.settimeout(15)
+print(s.getsockname()[1], flush=True)
+try:
+    c, _ = s.accept(); c.settimeout(5); print(c.recv(1).hex() or "nothing", flush=True)
+except OSError:
+    print("nothing", flush=True)' > "$OUT/heard" &
+            listener=$!
+            for _ in $(seq 1 50); do [ -s "$OUT/heard" ] && break; sleep 0.1; done
+            timeout 20 ./miner/wam-miner -o "stratum+ssl://127.0.0.1:$(head -1 "$OUT/heard")" \
+                       -u "$ADDR" > "$OUT/heard.miner" 2>&1 &
+            miner=$!
+            wait "$listener"; kill "$miner" 2>/dev/null; wait "$miner" 2>/dev/null
+            first="$(sed -n 2p "$OUT/heard")"
+        fi
+        if [ -z "$first" ]; then
+            policy_unchecked="no Python here to listen to what the miner sends"
+        elif [ "$first" = 16 ]; then
+            printf '  %sok%s    stratum+ssl:// opens with a TLS handshake\n' "$GRN" "$OFF"
         else
-            printf '  %sok%s    stratum+ssl:// is honoured by a TLS build\n' "$GRN" "$OFF"
+            printf '  %sFAIL%s  stratum+ssl:// opened with %s, which is not TLS\n' "$RED" "$OFF" "$first"
+            failed=$((failed + 1))
         fi
     else
+        out="$(timeout 20 ./miner/wam-miner -o stratum+ssl://127.0.0.1:1 -u "$ADDR" 2>&1)"
+        rc=$?
         if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q "speaks no TLS"; then
             printf '  %sok%s    stratum+ssl:// is refused, not downgraded\n' "$GRN" "$OFF"
         else
@@ -227,8 +300,8 @@ if [ -z "$policy_unchecked" ]; then
         fi
     fi
 
-    # Timeout for the same reason: if this ever stops refusing, it tries to
-    # reach 203.0.113.9 and waits, and the file hangs instead of failing.
+    # A timeout, because if this ever stops refusing it tries to reach
+    # 203.0.113.9 and waits, and the file hangs instead of failing.
     out="$(timeout 20 ./miner/wam-miner --solo --rpc 203.0.113.9:9554 --rpcuser u \
                              --rpcpassword p -u "$ADDR" 2>&1)"
     rc=$?
@@ -241,8 +314,8 @@ if [ -z "$policy_unchecked" ]; then
         failed=$((failed + 1))
     fi
 
-    for args in "-o stratum+tcp://pool.wamcoin.org:3333 -u $ADDR" \
-                "--solo --rpc 192.168.1.10:9554 --rpcuser u --rpcpassword p -u $ADDR"; do
+    for args in "-o stratum+tcp://pool.invalid:3333 -u $ADDR" \
+                "--solo --rpc nobody-has-this-name.local:9554 --rpcuser u --rpcpassword p -u $ADDR"; do
         # shellcheck disable=SC2086
         out="$(timeout 8 ./miner/wam-miner $args 2>&1)"
         rc=$?
@@ -268,6 +341,16 @@ printf '\n'
 if [ "$failed" -eq 0 ] && [ -n "$policy_unchecked" ]; then
     printf '%s%s  %s test program(s) passed; the refusals could not be checked%s\n\n' \
            "$YLW" "$BLD" "${#TESTS[@]}" "$OFF"
+    exit 2
+fi
+if [ "$failed" -eq 0 ] && [ "${unchecked:-0}" -gt 0 ]; then
+    # "all N passed" while one of the N was never run is the sentence this
+    # project keeps being bitten by. Exit 2 is the convention for a check
+    # that could not run; sweep.sh prints it as "could not check" and counts
+    # it as neither a pass nor a finding.
+    printf '%s%s  %s of %s miner test program(s) passed; %s was NOT CHECKED%s\n\n' \
+           "$YLW" "$BLD" "$((${#TESTS[@]} - unchecked))" "${#TESTS[@]}" \
+           "$unchecked" "$OFF"
     exit 2
 fi
 if [ "$failed" -eq 0 ]; then

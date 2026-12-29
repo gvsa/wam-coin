@@ -104,20 +104,43 @@ nc -vz <server ip> 19555
 
 ## 5. Point DNS at it
 
-At the registrar, for each seed:
+At the registrar, two lines for each seed:
 
 ```
-seed1.wamcoin.org.   A   <server ip>
+seed1.wamcoin.org.     A   <server ip>
+*.seed1.wamcoin.org.   A   <server ip>
 ```
 
-Then confirm the world agrees, not just your machine:
+The second is the one the software uses. A node asks for `x9.seed1...`, and
+turns to the bare name only when that gives nothing.
+
+Then confirm the world agrees, not just your machine, and that a newcomer
+gets in:
 
 ```bash
-dig +short seed1.wamcoin.org @8.8.8.8
+dig +short x9.seed1.wamcoin.org @8.8.8.8
+python3 scripts/check_seed_doors.py --from <server ip>
 ```
 
 DNS takes minutes to hours to spread. Until `dig` against a public resolver
 returns the address, new nodes cannot find you.
+
+### A seed carried by another operator
+
+A seed name can lead to somebody else's node, so that newcomers find the
+network on a day when every machine of this project is down. Both lines then
+become aliases of the host name that operator gave us:
+
+```
+seed2.wamcoin.org.     CNAME   <their host name>.
+*.seed2.wamcoin.org.   CNAME   <their host name>.
+```
+
+- They said yes in writing, and they can take it back any day.
+- Their host name, never their address: the address is theirs to change.
+- Their node runs the current release and takes connections on port 9555.
+- At least one seed name stays on our own machines, in our own signed zone.
+  `scripts/check_dnssec.py` fails the day none does.
 
 ---
 
@@ -167,6 +190,19 @@ The Telegram bot announces a stalled chain within the hour, which means you
 hear about an outage from the same place everyone else does. That is the right
 way round: an operator who only learns of problems from complaints is always
 last to know.
+
+The backup a server makes at night stays on that server. Bring it to a machine
+of your own, every day:
+
+```bash
+bash scripts/pull_backups.sh HOST
+python3 scripts/check_backups.py HOST
+```
+
+The first copies the newest archives of every network, still encrypted. The
+second is red when the newest copy on your machine is more than three days old,
+or when there is none. An archive that exists only on the server it protects is
+lost with it.
 
 ---
 

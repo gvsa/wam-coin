@@ -124,7 +124,7 @@ fetch_release() {
                  "wam-miner-$ver-x86_64-linux-gnu.tar.gz"; do
             curl -fsSLO "$base/$f" || exit 1
         done
-        curl -fsSLO https://wamcoin.org/SIGNING-KEY.asc || exit 1
+        curl -fsSLO https://gitlab.com/WAMCoin/wam-coin/-/raw/main/SIGNING-KEY.asc || exit 1
 
         # ONE VERIFIER, AND IT IS THE ONE THAT CHECKS THE FINGERPRINT.
         #

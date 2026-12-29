@@ -28,10 +28,10 @@
 #  WHAT IT CHECKS
 #
 #  Every file named in the published SHA256SUMS answers 200 from the
-#  download host, SHA256SUMS and its signature answer, and the signature
-#  verifies against the published fingerprint -- all fetched over the
-#  network, as a stranger fetches them, never from a local copy. A file on
-#  this laptop proves nothing about a file on a server.
+#  download host, SHA256SUMS and its signature answer, the signature verifies
+#  against the published fingerprint, and the list names all three platforms --
+#  all fetched over the network, as a stranger fetches them, never from a
+#  local copy. A file on this laptop proves nothing about a file on a server.
 #
 #  EXIT CODES, this project's convention
 #
@@ -74,6 +74,36 @@ fetch() {  # $1 = url, $2 = destination; prints the HTTP status
     curl -fsS --max-time 60 --retry 2 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
 }
 
+# ASK WHETHER A FILE IS THERE. DO NOT DOWNLOAD IT TO FIND OUT.
+#
+# The loop below used a plain GET with -o /dev/null, which pulls the whole
+# archive before it learns the status code. On 2026-12-09 that reported four
+# published v0.1.16 files as "answers HTTP none" from a laptop whose link
+# delivers about 285 KB/s: 8.5 MB of a 13 MB archive had arrived when
+# --max-time 60 expired. The files were there, and a HEAD answered 200 for
+# every one of them in under a second.
+#
+# A slow link of ours reading as a missing file of theirs is the same fault
+# as a hung ssh reported as a failing service, and it is worse here than
+# anywhere else: this check is the last thing between a reader and a
+# published page that points at nothing, so it must be believed when it
+# fails. A check that cries wolf on a bad evening is one somebody skips on
+# the evening it is right.
+#
+# The range request is the fallback for a host that will not answer HEAD. It
+# is a real GET, it proves the body is being served and not merely declared,
+# and it costs one byte. It answers 206, not 200, so both are accepted.
+exists() {  # $1 = url; prints 200, 206, or whatever went wrong
+    status="$(curl -fsS --head --max-time 30 --retry 2 -o /dev/null \
+              -w '%{http_code}' "$1" 2>/dev/null || true)"
+    if [ "$status" = "200" ]; then
+        printf '%s' "$status"
+        return
+    fi
+    curl -fsS --max-time 30 --retry 2 -r 0-0 -o /dev/null \
+         -w '%{http_code}' "$1" 2>/dev/null || true
+}
+
 # ---- SHA256SUMS, from the host and not from here --------------------------
 code="$(fetch "$DIR/SHA256SUMS" "$TMP/SHA256SUMS" || true)"
 if [ ! -s "$TMP/SHA256SUMS" ]; then
@@ -100,9 +130,8 @@ while read -r _hash name; do
     [ -n "${name:-}" ] || continue
     name="${name#\*}"
     named=$((named + 1))
-    status="$(curl -fsS --max-time 60 --retry 2 -o /dev/null -w '%{http_code}' \
-              "$DIR/$name" 2>/dev/null || true)"
-    if [ "$status" = "200" ]; then
+    status="$(exists "$DIR/$name")"
+    if [ "$status" = "200" ] || [ "$status" = "206" ]; then
         ok "$name"
     else
         bad "$name is named in SHA256SUMS and answers HTTP ${status:-none}"
@@ -114,6 +143,17 @@ if [ "$named" -eq 0 ]; then
     bad "the published SHA256SUMS names no files at all"
     echo; exit 1
 fi
+
+# ---- and what it does not name ----------------------------------------------
+. "$HERE/scripts/lib/python.sh" || { echo; exit 2; }
+absent="$("$PY" "$HERE/scripts/lib/components.py" "$VERSION" "$TMP/SHA256SUMS")"
+case $? in
+    0) ;;
+    1) bad "the published list does not have:"
+       printf '%s\n' "$absent" | tr -d '\r' | sed 's/^/         /'
+       missing=$((missing + $(printf '%s\n' "$absent" | wc -l))) ;;
+    *) warn "what a release should hold could not be read"; echo; exit 2 ;;
+esac
 
 # ---- and the signature over it, against the fingerprint we publish --------
 # A gpg fingerprint is printed with a WIDER GAP at the halfway point, and

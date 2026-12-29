@@ -109,11 +109,11 @@ running nodes, and neither is bounded by memory policy:
 - **The mempool they relay.** Bitcoin Core's default is 300 MB, chosen for a
   desktop, and it was the default on a host with 1914 MB.
 
-`scripts/apply_host_limits.sh` sizes both to the machine — 39 peers and a
-100 MB mempool on Singapore, 110 and 300 MB on the two roomy hosts — so the
-smallest host now carries about a seventh of our connection capacity, which
-is the share it can actually serve. That is a real division of load and not a
-patch. What it is **not** is a promise that 1914 MB is enough forever.
+`scripts/apply_host_limits.sh` sizes both to the machine: a 100 MB mempool on
+Singapore and 300 MB on the two roomy hosts, and more connections the more
+memory there is, but never fewer than the 125 that `install.sh` gives any
+machine it is run on. Any one of the seeds may be the only one that answers on
+a given day. What this is **not** is a promise that 1914 MB is enough forever.
 
 ### The division of roles that holds while the network grows
 
@@ -159,10 +159,10 @@ back is one `systemctl enable` and one DNS row.
 
 ### The macOS witness, decided 13 September
 
-We publish an Apple Silicon build that no human being has ever used. It is
-compiled on an Apple runner and it syncs the chain from genesis there before
-the archive may be published, so it is not untested — but CI is not a person,
-and nobody on this project owns a Mac.
+We publish an Apple Silicon build that nobody on this project can open. It is
+tested on an Apple machine that is not ours, on a private chain with its
+network off, so it is not untested — but that is not a person, and nobody on
+this project owns a Mac.
 
 The founder's decision: **ask the people who own one, after launch.** Not a
 purchase, and not a CI step bought at the cost of touching the build during a
@@ -174,9 +174,9 @@ The measurement it would replace is narrow and worth naming so it is not
 mistaken for the whole question: `check_isa_baseline.sh` cannot ask its
 question of an arm64 binary at all, because AVX-512 does not exist on ARM.
 It reports "does not apply" and exits 2, and our convention prints that as
-could-not-ask rather than a pass. On a Mac, or with `OBJDUMP=llvm-objdump` on
-the macOS runner, the arm64 equivalent of that question could be asked. It
-has not been, and that is a decision rather than an impossibility.
+could-not-ask rather than a pass. On a Mac, or with `OBJDUMP=llvm-objdump`
+anywhere, the arm64 equivalent of that question could be asked. It has not
+been, and that is a decision rather than an impossibility.
 
 ### When to spend money, measured rather than felt
 
@@ -416,8 +416,8 @@ work computed by that binary.
 
 The miner is now statically linked, so the mingw runtime DLLs are no longer wanted by
 anything. `build_windows.sh` builds it, strips it, and `package_platform.sh` packages it;
-the workflow runs `--self-test` on a Windows runner before packaging, because a
-cross-compiled binary cannot test itself on the machine that built it.
+`--self-test` is run on Windows before it is signed, because a cross-compiled binary
+cannot test itself on the machine that built it.
 
 Two defects surfaced that no amount of reading would have found. The artifact was **197 MB**
 — five unstripped executables, three and a half hours on a 16 KB/s connection — because
@@ -429,8 +429,8 @@ cryptojacking malware, and a publisher certificate is the only thing that remove
 warning. `miner/wam-miner.rc` gives the binary an identity, which is the strongest
 remaining input to that classifier and was enough in the run that followed; the warning is
 documented in `docs/MINE.md`, in both START_HERE pages and in the archive's own
-`RELEASE.txt`; and a CI step now asks Defender about every binary before it is packaged, so
-a verdict arrives from a workflow rather than from a stranger.
+`RELEASE.txt`; and Defender is asked about every binary before a release is signed, so a
+verdict reaches us before it reaches a stranger.
 
 **When a platform passes, the pages have to stop saying otherwise.** Asked for by the
 founder on 7 September: the moment a build passes the consensus gate, say so where readers
@@ -468,14 +468,14 @@ was a trap with a date on it, and the date was after the 15th.
 
    `build_macos.sh` builds the miner now, and it needed no porting at all:
    `miner/src/platform.h` exists because Winsock disagrees with Berkeley sockets,
-   and macOS does not. The self-test runs during the build, on the machine the
-   binary is for, which is a shorter chain of custody than Windows has.
+   and macOS does not. Until v0.1.16 a hosted Mac built it and ran its tests.
+   Since v0.1.18 it is made on our own Linux machine, the way Bitcoin Core makes
+   its own, and a Mac runs the tests before the files are signed.
 
-   **Apple Silicon only.** A binary for one architecture does not run on the other
-   and `macos-13` would ask a free public repository for a second macOS runner per
-   run. Every Mac sold since 2020 is Apple Silicon; Intel owners build it, and
-   that run is still worth more to this project than another arm64 one because
-   nobody has done it.
+   **Apple Silicon only.** A binary for one architecture does not run on the other,
+   and almost every Mac sold since the end of 2020 is Apple Silicon. Intel owners
+   build it, and that run is still worth more to this project than another arm64
+   one because nobody has done it.
 
    **Not notarised, and it never will be for free.** macOS refuses an unstapled
    binary from the internet on first run. `docs/MINE.md` says what the message is

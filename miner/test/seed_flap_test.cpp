@@ -73,6 +73,48 @@ std::string SetSeed(const std::string& hex, long long seedHeight, long long heig
            + std::to_string(height) + "]}";
 }
 
+/**
+ * mining.notify, with the WAM seed in params[9].
+ *
+ * THE SECOND SEED CHANNEL. Every case below this file was written for drove
+ * set_seedhash, so the monotonicity guard was tested on one channel and the
+ * other one took whatever arrived -- assigning m_lastSeed without ever
+ * touching m_lastSeedHeight, which also desynchronised the state the tested
+ * channel reads. Measured by Radenlingga on 2026-11-26: notify A, notify B,
+ * notify A ended on A, and a notify carrying an old key made the pool's
+ * CURRENT key be refused by set_seedhash afterwards.
+ *
+ * The coinbase carries the height, so a job for a height at or below the
+ * last key's height is where the refusal has to bite. coinb1 here is a
+ * minimal coinbase whose scriptSig encodes `height` BIP34-style, which is
+ * what ParseCoinbaseHeight reads.
+ */
+std::string NotifyWithSeed(const std::string& seedHex, const char* jobId,
+                           long long height)
+{
+    // BIP34 push: one length byte, then the height little-endian, minimal.
+    std::string h;
+    unsigned long long v = (unsigned long long)height;
+    std::string le;
+    while (v) { char b[3]; std::snprintf(b, sizeof(b), "%02x", (unsigned)(v & 0xff)); le += b; v >>= 8; }
+    if (le.empty()) le = "00";
+    char lenb[3];
+    std::snprintf(lenb, sizeof(lenb), "%02x", (unsigned)(le.size() / 2));
+    h = std::string(lenb) + le;
+
+    // version(4) prevout(36) scriptlen(1) <script> -- enough for the parser.
+    const std::string coinb1 =
+        "01000000" "01"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "ffffffff" + std::string(1, "0123456789abcdef"[(h.size() / 2) >> 4])
+        + std::string(1, "0123456789abcdef"[(h.size() / 2) & 15]) + h;
+
+    std::string zeros; for (int i = 0; i < 32; i++) zeros += "00";
+    return std::string("{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"")
+         + jobId + "\",\"" + zeros + "\",\"" + coinb1 + "\",\"00\",[],"
+           "\"20000000\",\"1d00ffff\",\"65000000\",true,\"" + seedHex + "\"]}";
+}
+
 /** A pool on the loopback that says whatever it is told to say. */
 struct FakePool {
     wam::sock_t listener = wam::kInvalidSock;
@@ -187,10 +229,26 @@ int main()
     }
 
     // ---- a real rotation is taken ----------------------------------------
+    //
+    // EACH ANNOUNCEMENT NOW CARRIES ITS JOB, AND THAT IS THE PROTOCOL
+    //
+    // Added 9 December 2026 with the fix for the future-epoch capture
+    // (miner/test/seed_future_epoch_test.cpp). An announcement for a height
+    // no job has reached is now HELD rather than adopted, because adopting it
+    // was how one frame took the key the miner hashes with.
+    //
+    // These cases drove bare set_seedhash frames with no mining.notify at
+    // all, which is not a shape an honest pool produces: pool/lib/
+    // stratumServer.js sends set_seedhash from sendJob, so an announcement is
+    // always followed by the job it is for. Pairing them is what makes this
+    // file exercise the path that runs in production. The flap itself -- the
+    // thing this file guards -- is unchanged below and still refused.
     {
         const std::string got = DriveAndReadSeed({
             SetSeed(a, 40960, 41000),
+            NotifyWithSeed(a, "j1", 41000),
             SetSeed(b, 43008, 43050),      // one epoch on: 2048 blocks later
+            NotifyWithSeed(b, "j2", 43050),
         });
         if (got == b) Ok("a key for a later height replaces it");
         else Bad("a key for a later height replaces it", "ended on " + got);
@@ -203,7 +261,9 @@ int main()
     {
         const std::string got = DriveAndReadSeed({
             SetSeed(a, 40960, 41000),
+            NotifyWithSeed(a, "j1", 41000),
             SetSeed(b, 43008, 43050),
+            NotifyWithSeed(b, "j2", 43050),
             SetSeed(a, 40960, 41000),      // backwards
             SetSeed(b, 43008, 43050),
             SetSeed(a, 40960, 41000),      // backwards
@@ -232,7 +292,22 @@ int main()
     {
         std::vector<std::string> flood;
         for (int i = 0; i < 400; i++) {
+            // Paired because the JOB is what this case counts.
+            //
+            // It counted onSeed until 10 December 2026, when the seed guard
+            // stopped adopting any announcement while a key is in use -- the
+            // fix for a job height buying an epoch. From then on the flood
+            // fires onSeed exactly once, for the first announcement, and this
+            // case measured nothing: handled stuck at 1 and the drain was
+            // never exercised.
+            //
+            // What is being measured here is not the seed at all. It is
+            // whether the stop flag is read INSIDE the line drain or only
+            // after it, and any per-line callback answers that. onJob fires
+            // once per notify whatever the seed rules decide, so the
+            // instrument changes and the question does not.
             flood.push_back(SetSeed(a, 40960 + i, 41000 + i));
+            flood.push_back(NotifyWithSeed(a, "jf", 41000 + i));
         }
         std::atomic<bool> running{true};
         FakePool pool;
@@ -245,7 +320,7 @@ int main()
             std::string err;
             int handled = 0;
             if (client.Connect(err)) {
-                            client.onSeed = [&](const wam::Bytes&) {
+                client.onJob = [&](const wam::StratumJob&) {
                     if (++handled == 3) running.store(false);
                 };
                 const auto until = std::chrono::steady_clock::now()
@@ -274,13 +349,108 @@ int main()
         }
     }
 
+    // ---------------------------------------------------------------------
+    //  THE NOTIFY CHANNEL, WHICH HAD NO GUARD AT ALL
+    // ---------------------------------------------------------------------
+    {
+        const std::string a = Seed(SEED_A), b = Seed(SEED_B);
+
+        // WHAT THESE TWO MEASURED UNTIL 11 DECEMBER, AND WHY IT CHANGED.
+        //
+        // Both are Radenlingga's sequences of 26 November, and both used to
+        // assert that the client REFUSED the second key. The refusals that
+        // made them pass were contradictsAnnouncement and isReplay, and on
+        // 11 December Doms99 showed that those two were the way in: each
+        // weighed two things the same peer had written, so one injected
+        // frame could point the refusal at the pool's own key and hold it
+        // there -- for an epoch through the first door, for the rest of the
+        // connection through the second. Both are gone, and the comment at
+        // the top of HandleNotify's seed block says why.
+        //
+        // So the subject these two cases watch has changed, and pretending
+        // otherwise by deleting them would lose the only measurement of
+        // Radenlingga's finding this repository has. They now assert the
+        // property that actually protects a miner, and that the refusals
+        // destroyed: THE POOL CAN ALWAYS GET ITS KEY BACK. Each one checks
+        // the cost first -- the unwanted key really is hashed for its one
+        // job -- and then that the pool's very next job takes it back.
+        {
+            // notify A at 43050, notify B at 43060, notify A at 43055: the
+            // replay, exactly as reported.
+            const std::string cost = DriveAndReadSeed({
+                NotifyWithSeed(a, "1", 43050),
+                NotifyWithSeed(b, "2", 43060),
+                NotifyWithSeed(a, "3", 43055)
+            });
+            // And the same thing with the pool's next job after it.
+            const std::string got = DriveAndReadSeed({
+                NotifyWithSeed(a, "1", 43050),
+                NotifyWithSeed(b, "2", 43060),
+                NotifyWithSeed(a, "3", 43055),
+                NotifyWithSeed(b, "4", 43061)
+            });
+            if (cost == a && got == b) {
+                Ok("a replayed key costs one job and the pool takes it back");
+            } else {
+                Bad("a replayed key costs one job and the pool takes it back",
+                     "after the replay the client was on " +
+                     cost.substr(0, 8) + " and after the pool's next job on " +
+                     got.substr(0, 8) + "; the second must be the pool's key "
+                     "or one frame has wedged this miner");
+            }
+        }
+
+        {
+            // set_seedhash B@43008, then a notify carrying A for an older
+            // height, then the announcement again -- the sequence that used
+            // to leave the client refusing B.
+            const std::string cost = DriveAndReadSeed({
+                SetSeed(b, 43008, 43050),
+                NotifyWithSeed(a, "1", 43010),
+                SetSeed(b, 43008, 43050)
+            });
+            const std::string got = DriveAndReadSeed({
+                SetSeed(b, 43008, 43050),
+                NotifyWithSeed(a, "1", 43010),
+                SetSeed(b, 43008, 43050),
+                NotifyWithSeed(b, "2", 43051)
+            });
+            if (cost == a && got == b) {
+                Ok("an announcement cannot wedge a job out, in either "
+                   "direction");
+            } else {
+                Bad("an announcement cannot wedge a job out, in either "
+                    "direction",
+                     "after the stale notify the client was on " +
+                     cost.substr(0, 8) + " and after the pool's next job on " +
+                     got.substr(0, 8) + "; an announcement that can still "
+                     "overrule a job is the 11 December finding back again");
+            }
+        }
+
+        {
+            // And a genuine forward rotation over notify is still accepted.
+            const std::string got = DriveAndReadSeed({
+                NotifyWithSeed(a, "1", 43050),
+                NotifyWithSeed(b, "2", 45100)
+            });
+            if (got == b) {
+                Ok("a forward key rotation over notify is still accepted");
+            } else {
+                Bad("a forward key rotation over notify is still accepted",
+                     "the client ended on " + got.substr(0, 8) +
+                     ", so the new refusal is refusing honest rotations");
+            }
+        }
+    }
+
     std::printf("\n");
     if (!g_fail.empty()) {
         std::printf("\033[31m\033[1m  %zu failed\033[0m, %d passed\n\n",
                     g_fail.size(), g_pass);
         return 1;
     }
-    std::printf("  %d passed: a key does not move backwards, and a shutdown "
-                "is not queued\n\n", g_pass);
+    std::printf("  %d passed: no frame can wedge a key out on EITHER channel, "
+                "and a shutdown is not queued\n\n", g_pass);
     return 0;
 }

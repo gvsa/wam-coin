@@ -21,7 +21,7 @@ installs the systemd unit.
 | Heartbeat | once a day: height, hashrate, supply, next halving |
 | Halvings | the moment the block subsidy changes |
 | Key rotations | when the RandomX epoch turns over |
-| Releases | when a new version is published on GitHub |
+| Releases | when a new version can be downloaded, its signature verifies, and its tag says what it is |
 | Milestones | round heights |
 | Stalls | when no block has arrived for too long, and again when they resume |
 
@@ -29,7 +29,7 @@ Everything it says is a number read from a node over RPC, which anyone can
 check against their own. No opinions, no price, and nothing that needs a person
 to write it.
 
-**It does not post commits.** Anyone who wants those has GitHub's Watch button,
+**It does not post commits.** Anyone who wants those can watch the repository,
 and a stream of "fix X" messages tells a non-developer that a project is
 unstable when the opposite is true.
 

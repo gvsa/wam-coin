@@ -45,8 +45,8 @@
 #  One job.
 #
 #  And it checks what configure INTENDED. Proof that the finished binary
-#  does it belongs where a binary can be run, which for a cross-build is the
-#  native runner in .github/workflows/platform-build.yml.
+#  does it belongs where a binary can be run, which for a cross-build is
+#  Windows itself: scripts/test/test_platform_check.sh.
 # ===========================================================================
 
 # NAME|MACRO|why it has to be there.

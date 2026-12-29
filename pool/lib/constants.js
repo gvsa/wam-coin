@@ -42,6 +42,12 @@ function nextHalvingHeight(height, interval = SUBSIDY_HALVING_INTERVAL) {
     return (epoch + 1) * interval + 1;
 }
 
+/**
+ * How far ahead of the pool's clock a miner may date a header. Beyond it the
+ * block would be refused by peers for a bad timestamp.
+ */
+const NTIME_ROLL_SECONDS = 120;
+
 module.exports = {
     COIN,
 
@@ -69,6 +75,15 @@ module.exports = {
 
     // Timing
     POW_TARGET_SPACING: 120,
+    NTIME_ROLL_SECONDS,
+    // For how long a counted proof of work is remembered.
+    //
+    // A header is taken while its time is not behind the job's, so a proof can
+    // be handed in again until the node's clock has passed it. A node more
+    // than two hours slow refuses honest blocks (MAX_FUTURE_BLOCK_TIME in
+    // src/chain.h) and follows no chain, so no header lives longer than those
+    // two hours and the roll above.
+    PROOF_MEMORY_SECONDS: 2 * 60 * 60 + NTIME_ROLL_SECONDS,
     // The consensus constant, matching src/consensus/consensus.h. It is NOT
     // the depth at which a coinbase can be spent: Core's wallet asks for
     // (COINBASE_MATURITY + 1) - depth, so the coin moves at 101, not 100.

@@ -43,7 +43,7 @@ const { attachAtomic } = require('./fakeAtomic');
 const { attachBlockAccounting } = require('../lib/blockAccounting');
 const ShareProcessor = require('../lib/shareProcessor');
 const { PaymentJournal, reconcile } = require('../lib/journal');
-const { COIN } = require('../lib/constants');
+const { COIN, HEADER_SIZE, EXTRANONCE2_SIZE } = require('../lib/constants');
 
 const GRN = '\x1b[32m', RED = '\x1b[31m', BLD = '\x1b[1m', OFF = '\x1b[0m';
 let pass = 0;
@@ -142,13 +142,13 @@ function makeRedis() {
     return api;
 }
 
-/** jobManager, with the RandomX addon stubbed: nothing here hashes. */
+/** jobManager, with the RandomX addon stubbed: every hash solves the block. */
 function loadJobManager() {
     const Module = require('module');
     const orig = Module._load;
     const stub = {
         configure() {}, selfTest() { return '0'.repeat(64); },
-        async hash() { throw new Error('not needed'); }, stats() { return {}; }
+        async hash() { return Buffer.alloc(32); }, stats() { return {}; }
     };
     Module._load = function (request) {
         if (request === '../native' || request.endsWith('/native')) return stub;
@@ -196,6 +196,8 @@ function wireLikeServer({ redis, jobManager, shareProcessor, prefix = 'wam' }) {
     // its own already-fixed copy. The decision now lives in
     // pool/lib/blockAccounting.js and both callers import it.
     attachBlockAccounting({ jobManager, shareProcessor, log: quiet, inOrder });
+    jobManager._record = (share) => inOrder('a share',
+        () => shareProcessor.recordShare(share));
 
     return { spoolKey, refusedKey, flush: () => chain };
 }
@@ -203,7 +205,12 @@ function wireLikeServer({ redis, jobManager, shareProcessor, prefix = 'wam' }) {
 const STALE = 'cd'.repeat(32);
 const FRESH = 'ab'.repeat(32);
 
-function setup({ confirmations, workingHeight = 201, coinbaseMaturity = 100 }) {
+// `tip` is how high the active chain is. An orphan is a statement about DEPTH
+// now: a block off the chain is HELD until the chain has passed its height by
+// the maturity, because confirmations -1 says where a block is and not where
+// it will stay. A double that cannot answer it holds everything for ever.
+function setup({ confirmations, workingHeight = 201, coinbaseMaturity = 100,
+                 tip = 1000 }) {
     const redis = makeRedis();
     const config = {
         redisPrefix: 'wam', rewardMode: 'prop', poolFeePercent: 1,
@@ -220,6 +227,7 @@ function setup({ confirmations, workingHeight = 201, coinbaseMaturity = 100 }) {
             throw new Error('Block not found');
         },
         async getBalance() { return 0; },
+        async getBlockchainInfo() { return { blocks: tip }; },
         async cmd() { throw new Error('not needed'); }
     };
     const shareProcessor = new ShareProcessor(redis, daemon, config, quiet);
@@ -395,6 +403,93 @@ const work = (round) => Object.values(round).reduce((a, b) => a + Number(b), 0);
             + 'makes every drain re-offer a block that is already paid');
     });
 
+    // ---- the spool, against a block whose own share was refused ----------
+
+    /**
+     * Wother has one share in the round and Wfinder solves the block with
+     * another of the same difficulty, so half of it is owed to each.
+     */
+    async function solved({ shareRefused = false, blockRefused = false }) {
+        const t = setup({ confirmations: 3 });
+        t.daemon.getBlock = async (hash) => ({ hash, confirmations: 3, height: 100 });
+        await t.shareProcessor.recordShare({
+            jobId: 'j1', worker: 'Wother.rig1', difficulty: 4,
+            powHash: 'bb'.repeat(32)
+        });
+        t.jobManager.validJobs.set('j1', {
+            height: 100, curTime: 0, target: 1n, seedHash: Buffer.alloc(32),
+            coinbaseValue: 50 * COIN, distributableValue: 47.5 * COIN,
+            devFeeAmount: 2.5 * COIN,
+            registerSubmit: () => true, releaseSubmit: () => {},
+            serializeCoinbase: () => Buffer.alloc(100),
+            computeMerkleRoot: () => Buffer.alloc(32),
+            serializeHeader: () => Buffer.alloc(HEADER_SIZE),
+            serializeBlock: () => Buffer.from('beef', 'hex')
+        });
+
+        const real = t.shareProcessor.recordBlock.bind(t.shareProcessor);
+        if (blockRefused) {
+            t.shareProcessor.recordBlock = async () => { throw new Error('redis went away'); };
+        }
+        t.redis._shareFails = shareRefused;
+        t.answer = await t.jobManager.processShare({
+            jobId: 'j1', extranonce1: Buffer.alloc(4), extranonce2Hex: '0'.repeat(EXTRANONCE2_SIZE * 2),
+            nTimeHex: Math.floor(Date.now() / 1000).toString(16), nonceHex: '00000001',
+            workerName: 'Wfinder.rig1', difficulty: 4, ipAddress: '192.0.2.1'
+        });
+        await t.wire.flush();
+        t.redis._shareFails = false;
+        t.shareProcessor.recordBlock = real;
+
+        t.drain = async () => {
+            await t.jobManager.drainSpool();
+            await t.wire.flush();
+        };
+        t.tables = async () => Object.values(await t.redis.hgetall('wam:blocks:pending'))
+            .map((v) => JSON.parse(v).payouts);
+        return t;
+    }
+
+    // 47.5 WAM less this pool's 1%, between the two of them.
+    const HALF = { 'Wfinder.rig1': 2351250000, 'Wother.rig1': 2351250000 };
+
+    await test('a miner whose winning share redis refused is paid for his block',
+               async () => {
+        const t = await solved({ shareRefused: true });
+        assert.strictEqual(t.answer.valid, false, 'the fixture credited the share');
+        assert.deepStrictEqual(await t.tables(), [],
+            'the fixture recorded the block without the drain');
+
+        await t.drain();
+        assert.deepStrictEqual(await t.tables(), [HALF],
+            'the block came back without the miner who found it, and the others '
+            + 'divided his part between them');
+    });
+
+    await test('and one whose share was credited is not credited again', async () => {
+        const t = await solved({ blockRefused: true });
+        assert.strictEqual(t.answer.valid, true, 'the fixture refused the share');
+        await t.drain();
+        assert.deepStrictEqual(await t.tables(), [HALF]);
+    });
+
+    await test('nor in a later round, when another block closed his', async () => {
+        const t = await solved({ blockRefused: true });
+        await t.shareProcessor.recordBlock({
+            height: 101, blockHash: FRESH, worker: 'Wother.rig1',
+            coinbaseValue: 50 * COIN, distributableValue: 47.5 * COIN,
+            devFeeAmount: 2.5 * COIN
+        });
+        await t.shareProcessor.recordShare({
+            jobId: 'j2', worker: 'Wother.rig1', difficulty: 4,
+            powHash: 'cc'.repeat(32)
+        });
+        await t.drain();
+        assert.deepStrictEqual(await t.tables(),
+            [HALF, { 'Wother.rig1': 4702500000 }],
+            'one share was paid for by two blocks');
+    });
+
     // ---- a node that has not got the block --------------------------------
 
     await test('a node that does not have the block does not orphan it', async () => {
@@ -438,7 +533,10 @@ const work = (round) => Object.values(round).reduce((a, b) => a + Number(b), 0);
     });
 
     await test('and a block the chain really dropped is still orphaned', async () => {
-        // The control: confirmations -1 IS a statement from the chain.
+        // The control: confirmations -1 IS a statement from the chain --
+        // about where the block is now. It becomes a statement about where it
+        // will STAY once the chain has buried its side branch, and only then
+        // is the payout table moved to a list nothing reads back.
         const t = setup({ confirmations: -1 });
         const hash = FRESH;
         await t.redis.hset('wam:blocks:pending', hash, JSON.stringify({
@@ -446,6 +544,17 @@ const work = (round) => Object.values(round).reduce((a, b) => a + Number(b), 0);
             time: Date.now(), rewards: { Walice: 4750000000 },
             poolFee: 47500000, minerPot: 4750000000
         }));
+
+        await t.shareProcessor._checkPendingBlocks();
+        const held = (await t.redis.hgetall('wam:blocks:pending'))[hash];
+        assert.ok(held, 'it was buried on the first -1, while the answer could '
+            + 'still change');
+        assert.ok(JSON.parse(held).offChainSince,
+            'it was held and nothing recorded that it is off the chain, so an '
+            + 'operator sees a pending block with no explanation');
+        assert.strictEqual((await t.redis.lrange('wam:blocks:orphaned', 0, -1)).length, 0);
+
+        // The chain is 900 past it now, so the side branch has lost.
         await t.shareProcessor._checkPendingBlocks();
 
         assert.ok(!(await t.redis.hgetall('wam:blocks:pending'))[hash],
@@ -453,6 +562,37 @@ const work = (round) => Object.values(round).reduce((a, b) => a + Number(b), 0);
             + 'ever, which is the fault arriving from the other side');
         assert.strictEqual((await t.redis.lrange('wam:blocks:orphaned', 0, -1)).length, 1,
             'it was dropped without the evidence being kept');
+        assert.strictEqual(
+            await t.redis.sismember('wam:blocks:orphaned:hashes', hash), 1,
+            'nothing can ask whether this block was orphaned, so the guard '
+            + 'that stops recordBlock running twice -- which deletes a live '
+            + "round's shares -- has one end of a block's life missing");
+    });
+
+    await test('and a block that comes back is credited, not lost', async () => {
+        // The fault mpit reported: a side branch that WINS came back to a
+        // pool that had no record it had ever found the block. Nothing
+        // re-checks it, because the only thing that walks blocks is the
+        // pending loop and the orphan had just removed it from pending.
+        const t = setup({ confirmations: -1 });
+        const hash = FRESH;
+        await t.redis.hset('wam:blocks:pending', hash, JSON.stringify({
+            height: 100, blockHash: hash, finder: 'Walice.rig1',
+            time: Date.now(), payouts: { 'Walice.rig1': 4750000000 },
+            poolFee: 47500000, minerPot: 4750000000
+        }));
+        await t.shareProcessor._checkPendingBlocks();
+
+        // The reorg is reversed: the block is back, and deep enough to credit.
+        t.daemon.getBlock = async (h) => ({ hash: h, confirmations: 101, height: 100 });
+        await t.shareProcessor._checkPendingBlocks();
+
+        assert.strictEqual((await t.redis.lrange('wam:blocks:orphaned', 0, -1)).length, 0,
+            'it was orphaned even though it is back on the chain');
+        assert.strictEqual((await t.redis.hgetall('wam:balances')).Walice, '4750000000',
+            'the block came back and the miners who earned it were paid '
+            + 'nothing. Their round was deleted when it was recorded, so there '
+            + 'is nothing left to pay them from.');
     });
 
     // ---- the runbook -----------------------------------------------------

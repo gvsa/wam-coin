@@ -48,7 +48,6 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 CHAINPARAMS="src/wam/chainparams.cpp"
-REPO="wamcoin-Project/wam-coin"
 ALSO_SOURCE=0
 
 case "${1:-}" in
@@ -363,7 +362,7 @@ printf '\n%sdoes each published archive carry this network?%s\n' "$BLD" "$OFF"
 # absence is not fatal: it is only used to tell a damaged download from a
 # damaged release, above.
 PUBLISHED_SHA="$(curl -fsSL -m 60 \
-    "https://github.com/$REPO/releases/download/$TAG/SHA256SUMS" 2>/dev/null)"
+    "$DOWNLOADS/$NEWEST/SHA256SUMS" 2>/dev/null)"
 [ -n "$PUBLISHED_SHA" ] || printf '    (SHA256SUMS was not fetched)\n'
 
 for _row in "${ASSETS[@]}"; do

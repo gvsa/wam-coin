@@ -3,65 +3,50 @@
 # Distributed under the MIT software license, see COPYING.
 #
 # ===========================================================================
-#  release_note.sh -- the RELEASE.txt inside a platform archive
+#  release_note.sh -- the note inside every archive, for every platform
 # ===========================================================================
 #
+#      bash scripts/release_note.sh --platform linux       --version v0.1.8
 #      bash scripts/release_note.sh --platform windows     --version v0.1.8
 #      bash scripts/release_note.sh --platform macos-arm64 --version v0.1.8
 #
+#      --with-gui      this release has a wallet, so the note names its file
+#      --part wallet   the note that goes in the wallet's own archive
+#
 #  It prints the note and nothing else, so it can be read by a test.
+#  scripts/test/test_release_note.sh reads all of them in a second, with no
+#  binaries, no archive and no runner.
 #
-#  WHY IT IS ITS OWN FILE
+#  ONE FILE FOR ALL THREE PLATFORMS
 #
-#  This text used to live inside package_platform.sh, and on 12 September it
-#  was wrong four times in one evening -- each time differently, each time
-#  found by unpacking a finished artifact and reading it, and each time
-#  costing a full workflow run:
+#  The Linux note used to be written by package_release.sh and the other two
+#  here. The Linux one then went on telling people to install two libraries
+#  the node had stopped needing, and to use a test network that had given way
+#  to the real one, through five releases. What is the same for everybody is
+#  written once below; only what differs is chosen by platform.
 #
-#    1. empty on macOS. It was a heredoc nested inside a command substitution
-#       nested inside another heredoc; bash 5 built it and bash 3.2, which is
-#       what macOS ships, produced nothing. The script printed "ok ... written"
-#       about a file of zero bytes.
-#    2. then the script would not parse at all on macOS, because the fix put a
-#       heredoc inside $( ), which bash 3.2 also cannot read. That exited 2
-#       before doing anything, which was at least honest.
-#    3. then it told Mac owners "These binaries were cross-compiled on Linux",
-#       which is true of Windows and false of macOS: the macOS build is
-#       native. The paragraph had been written for one platform and reused for
-#       all of them.
-#    4. and the test written to catch (3) failed on the corrected text,
-#       because it grepped for the word "cross-compiled" and the correction
-#       says "not cross-compiled from anything".
+#  WHAT BELONGS HERE
 #
-#  The root of all four is one thing, and it is not any of the four. The
-#  packaging script is parameterised by platform and I exercised exactly one
-#  branch of it -- on Linux, in WSL -- and then shipped it to a macOS runner.
-#  Every one of those faults is something a Linux run cannot reveal.
+#  Only what was done to the files being packed, stated so that a stranger can
+#  check it. When a step is removed from a release, its sentence is removed
+#  here on the same day. Anything not measured goes in the "What is NOT
+#  claimed" list.
 #
-#  So the note is separated from the packaging. It needs no binaries, no
-#  archive and no runner: a platform name and a version are enough, which
-#  means scripts/test/test_release_note.sh can exercise EVERY platform this
-#  project supports, in a second, before anything is pushed. That is the fix.
-#  The four above were repairs.
-#
-#  WHAT BELONGS HERE AND WHAT DOES NOT
-#
-#  Only claims that are true of the archive being built, stated so that a
-#  stranger can check them. Anything this project has not measured belongs in
-#  the "what is NOT claimed" list instead, and that list is the reason the file
-#  exists: a release note that only boasts is an advertisement.
+#  bash 3.2, which is what a Mac ships, reads neither a heredoc nested in
+#  another nor one inside $( ). So these are plain heredocs, one after another.
 # ===========================================================================
 
 set -uo pipefail
 
-PLATFORM=""; VERSION=""
+PLATFORM=""; VERSION=""; WITH_GUI=0; PART="node"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --platform) PLATFORM="${2:-}"; shift 2 ;;
         --version)  VERSION="${2:-}";  shift 2 ;;
         --with-gui) WITH_GUI=1;         shift 1 ;;
-        -h|--help)  sed -n '5,50p' "$0"; exit 0 ;;
+        --part)     PART="${2:-}";     shift 2 ;;
+        -h|--help)  sed -n '5,36p' "$0"; exit 0 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
@@ -70,110 +55,173 @@ done
     printf 'usage: %s --platform PLATFORM --version vX.Y.Z\n' "${0##*/}" >&2
     exit 2; }
 case "$VERSION" in v*) ;; *) VERSION="v$VERSION" ;; esac
+case "$PART" in
+    node|wallet) ;;
+    *) printf 'release_note.sh: unknown part: %s\n' "$PART" >&2; exit 2 ;;
+esac
 
-# How the binaries in this archive were actually produced, and where the
-# miner's self-test ran. Facts about the platform, kept beside the platform,
-# so that adding one cannot leave the prose describing a different one.
-# Whole paragraphs, wrapped here, rather than fragments interpolated into the
-# middle of a sentence. The fragment form put an 83-column line in the note --
-# "was compiled on that same machine, so it ran its" and then a break before
-# "own --self-test" -- because where a fragment ends is not where a line
-# should break. It also made the text impossible to check with one grep, which
-# is how the test written for it failed on the corrected version.
+# Whole paragraphs, wrapped here, and never fragments dropped into the middle
+# of a sentence: where a fragment ends is not where a line should break.
 case "$PLATFORM" in
+    linux)
+        TRIPLET="x86_64-linux-gnu"; EXT="tar.gz"; SYSTEM="Linux"
+        BUILT="Compiled on Ubuntu 22.04, on a machine of this project. It runs on any 64-bit
+Intel or AMD processor and needs nothing installed beyond glibc 2.35 or newer:
+Ubuntu 22.04, Debian 12, or anything of that age. DEPENDENCIES.txt has the
+measurements."
+        ;;
     windows)
-        TRIPLET="x86_64-w64-mingw32"
-        PRETTY="Windows"
-        BUILT_PARA="These binaries were cross-compiled on Linux by the
-platform-build workflow."
-        MINER_PARA="The miner in the separate archive was cross-compiled the
-same way. Linux cannot run it, so --self-test was run on a Windows machine
-afterwards."
+        TRIPLET="x86_64-w64-mingw32"; EXT="zip"; SYSTEM="Windows"
+        BUILT="Cross-compiled on Linux, on a machine of this project, and then run on
+Windows. It needs nothing installed: no WSL, and no Linux."
         ;;
     macos-arm64)
-        TRIPLET="arm64-apple-darwin"
-        PRETTY="macOS (Apple Silicon)"
-        BUILT_PARA="These binaries were compiled natively, on a macOS runner,
-by the platform-build workflow. Nothing here was cross-compiled."
-        MINER_PARA="The miner in the separate archive was compiled on that
-same machine, so it ran --self-test there during the build rather than on
-another one afterwards."
+        TRIPLET="arm64-apple-darwin"; EXT="tar.gz"; SYSTEM="macOS"
+        BUILT="Cross-compiled on Linux, on a machine of this project, the way Bitcoin Core
+makes its own, and then run on a Mac. It runs on Apple Silicon, on macOS 11
+or newer."
         ;;
     macos-x86_64)
-        TRIPLET="x86_64-apple-darwin"
-        PRETTY="macOS (Intel)"
-        BUILT_PARA="These binaries were compiled natively, on a macOS runner,
-by the platform-build workflow. Nothing here was cross-compiled."
-        MINER_PARA="The miner in the separate archive was compiled on that
-same machine, so it ran --self-test there during the build rather than on
-another one afterwards."
+        TRIPLET="x86_64-apple-darwin"; EXT="tar.gz"; SYSTEM="macOS"
+        BUILT="Compiled on a Mac. It runs on an Intel Mac, on macOS 11 or newer."
         ;;
     *)
         printf 'release_note.sh: unknown platform: %s\n' "$PLATFORM" >&2
         exit 2 ;;
 esac
 
-# Windows people expect a .zip and everyone else a .tar.gz, which is what
-# package_platform.sh makes. Named here so the note cannot name a file that
-# does not exist.
-case "$PLATFORM" in
-    windows) ARCHIVE_EXT="zip" ;;
-    *)       ARCHIVE_EXT="tar.gz" ;;
-esac
+# ---------------------------------------------------------------------------
+if [ "$PART" = "wallet" ]; then
+    printf 'WAM Coin graphical wallet %s -- %s\n' "$VERSION" "$TRIPLET"
+else
+    printf 'WAM Coin %s -- %s\n' "$VERSION" "$TRIPLET"
+fi
 
-# Three plain heredocs, appended in order, none of them nested and none inside
-# a command substitution. That is the whole of the portability requirement and
-# it is why this is written the long way round -- see (1) and (2) above.
-cat <<TXT
-WAM Coin $VERSION -- $TRIPLET
+# --- check it --------------------------------------------------------------
+#
+# The checker and the key come from the repository and the archive from our own
+# server, so that one host cannot replace both.
+D="https://wamcoin.org/downloads/$VERSION"
+R="https://gitlab.com/WAMCoin/wam-coin/-/raw/main"
+printf '\nCHECK IT BEFORE YOU RUN IT\n--------------------------\n'
+if [ "$PLATFORM" = "windows" ]; then
+    cat <<TXT
+In PowerShell, in the folder that holds the file you downloaded:
 
-$BUILT_PARA
+  curl.exe -LO $D/SHA256SUMS
+  curl.exe -LO $D/SHA256SUMS.asc
+  curl.exe -LO $R/SIGNING-KEY.asc
+  curl.exe -LO $R/scripts/verify_release.ps1
+  powershell -ExecutionPolicy Bypass -File verify_release.ps1
+TXT
+else
+    cat <<TXT
+In the folder that holds the file you downloaded:
 
-They were then run against the live test chain on a $PRETTY machine, which
-synced from the genesis block over the real peer-to-peer protocol and
-compared four blocks the Linux nodes have held since August: 0, 1, 5000 and
-6000. Block 1 is where the 5% treasury rule is first enforced, so a binary
-that disagrees about consensus disagrees there.
+  curl -LO $D/SHA256SUMS
+  curl -LO $D/SHA256SUMS.asc
+  curl -LO $R/SIGNING-KEY.asc
+  curl -LO $R/scripts/verify_release.sh
+  bash verify_release.sh .
+TXT
+fi
+cat <<'TXT'
 
-The chain was synced with the files in THIS archive, after stripping and
-packaging, not with an earlier build of them.
+It checks who signed the list, and that every file there is the one that was
+signed. The key is kept offline. Its fingerprint is published at
+https://wamcoin.org/security/ and in SECURITY.md in the source:
 
-$MINER_PARA
+  4BD4 A8D3 AFD4 3F5C BCB5  00E2 3798 462F E00A DBA4
 
-That check covers SHA-256, stratum byte order, the difficulty targets, and
-RandomX against the two official test vectors. A miner whose RandomX
-disagreed with the network would hash all day, find nothing, and report no
-error at all, so it is the whole question.
-
-That is what is being claimed, and all of it. What is NOT claimed:
-
-  * no human had double-clicked these before the release that carries them
-  * before $VERSION the packaging and the signature covered Linux and
-    nothing else, so this path is newer and less worn than that one
+If the check refuses, do not run anything in that folder.
 TXT
 
-# THE WALLET IS A SEPARATE DOWNLOAD, AND THE NODE HAS TO SAY SO.
-#
-# It ships in its own archive so that a node is not several times larger for
-# the people who never open a window. That only works if the node's own notes
-# name the other file -- otherwise the wallet is a download nobody is told
-# about, and the separation reads as an omission.
-if [ "${WITH_GUI:-0}" = "1" ]; then
-cat <<TXT
+# --- what is here, and how to start it --------------------------------------
+if [ "$PART" = "wallet" ]; then
+    if [ "$PLATFORM" = "windows" ]; then
+        printf '\nOPEN IT\n-------\n  bin\\wam-qt.exe       double-click it\n'
+    else
+        printf '\nOPEN IT\n-------\n  ./bin/wam-qt\n'
+    fi
+    [ "$PLATFORM" = "linux" ] && cat <<'TXT'
 
-THE GRAPHICAL WALLET IS A SEPARATE FILE
----------------------------------------
-This archive holds the node and its command-line tools. If you want a window,
-download it beside this one:
+The libraries it needs are in lib/, beside bin/. Keep the two together.
+TXT
+    cat <<'TXT'
 
-  wam-qt-$VERSION-$TRIPLET.$ARCHIVE_EXT
+It is the same node with a window. It keeps the chain and your wallet in the
+same data directory as wamd, so use it instead of wamd and never both at once
+on one directory. If wamd is running, stop it first. Nothing else is needed.
 
-It is the same node underneath. Use it INSTEAD of wamd, not beside it: never
-run both against one data directory at the same time.
+Make a backup of your wallet before you receive anything: File, Backup Wallet.
+TXT
+else
+    printf '\nWHAT IS HERE\n------------\n'
+    if [ "$PLATFORM" = "windows" ]; then
+        cat <<'TXT'
+  bin\wamd.exe          the node
+  bin\wam-cli.exe       asks a running node
+  bin\wam-tx.exe        builds and reads raw transactions
+  bin\wam-util.exe      small tools
+  bin\wam-wallet.exe    wallet maintenance, offline
+TXT
+    else
+        cat <<'TXT'
+  bin/wamd              the node
+  bin/wam-cli           asks a running node
+  bin/wam-tx            builds and reads raw transactions
+  bin/wam-util          small tools
+  bin/wam-wallet        wallet maintenance, offline
+TXT
+    fi
+    printf '\nThe miner is a file of its own, beside this one:\n\n'
+    printf '  wam-miner-%s-%s.%s\n' "$VERSION" "$TRIPLET" "$EXT"
+    # The node has to name the wallet's file, or the wallet is a download
+    # nobody is told about. And only when there is one.
+    if [ "$WITH_GUI" = "1" ]; then
+        printf '\nSo is the wallet with a window. Use it instead of wamd, never both at once\n'
+        printf 'on one data directory:\n\n'
+        printf '  wam-qt-%s-%s.%s\n' "$VERSION" "$TRIPLET" "$EXT"
+    fi
+
+    printf '\nSTART A NODE\n------------\n'
+    if [ "$PLATFORM" = "windows" ]; then
+        cat <<'TXT'
+  bin\wamd.exe                          leave this window open
+  bin\wam-cli.exe getblockchaininfo     in a second window
+  bin\wam-cli.exe getsupplyinfo
+  bin\wam-cli.exe stop
+TXT
+    else
+        cat <<'TXT'
+  ./bin/wamd -daemon
+  ./bin/wam-cli getblockchaininfo
+  ./bin/wam-cli getsupplyinfo
+  ./bin/wam-cli stop
+TXT
+    fi
+    cat <<'TXT'
+
+It finds the network by itself, fetches the chain, and checks every block for
+itself. It trusts nobody, including us.
 TXT
 fi
 
-if [ "$PLATFORM" = "windows" ]; then
+# --- what each system says about a file it does not know --------------------
+if [ "$SYSTEM" = "macOS" ]; then
+    cat <<'TXT'
+
+macOS MAY REFUSE THESE FILES THE FIRST TIME
+-------------------------------------------
+Apple approves programs through a paid developer account, and this project has
+none. Once the check above has passed, this removes the mark macOS puts on
+downloads, from these files and nothing else:
+
+  xattr -d com.apple.quarantine bin/*
+TXT
+fi
+
+if [ "$PLATFORM" = "windows" ] && [ "$PART" = "node" ]; then
     cat <<'WARN'
 
 YOUR ANTIVIRUS WILL PROBABLY OBJECT TO THE MINER, AND IT IS WRONG.
@@ -193,33 +241,54 @@ We have not paid for a publisher certificate, which is the only thing that
 removes the warning, so we are telling you about it instead of letting it
 surprise you. What to do:
 
-  1. Check the file yourself. The SHA256 below and the signature on
-     SHA256SUMS are proof that these are the bytes we built. An antivirus
-     verdict is an opinion; a signature is evidence.
+  1. Check the file yourself, as above. The signature is proof that these are
+     the bytes we made. An antivirus verdict is an opinion; a signature is
+     evidence.
   2. If you want to run it, allow that one file by name in your antivirus
      -- not a whole folder, and never the whole machine.
-  3. If you would rather not, do not. The node in the other archive is not
-     a miner and is not usually flagged, and you can run a node without
-     ever mining.
+  3. If you would rather not, do not. The node in this archive is not a
+     miner and is not usually flagged, and you can run a node without ever
+     mining.
 
 Anyone claiming to be us and asking you to switch your antivirus off
 entirely is not us.
 WARN
 fi
 
+# --- what was done, and what was not ----------------------------------------
+cat <<TXT
+
+HOW IT WAS MADE, AND WHAT WAS CHECKED
+-------------------------------------
+$BUILT
+
+On $SYSTEM, before these files were signed:
+
+  * this coin's consensus tests passed: the supply, the treasury rule, the
+    lock on the founder's reserve, and the difficulty rule
+TXT
+if [ "$PART" = "wallet" ]; then
+    cat <<'TXT'
+  * the wallet started, on a private chain of its own, and finished loading
+TXT
+else
+    cat <<'TXT'
+  * the miner matched the published vectors of RandomX and SHA-256. One that
+    did not would hash all day, find nothing, and report no error
+  * the node accepted a block built by the miner, on a private chain of their
+    own that nobody else is on
+TXT
+fi
 cat <<'TXT'
 
-VERIFY BEFORE YOU RUN IT. The checksum file is signed with a key kept
-offline, and the fingerprint is published in SECURITY.md in the source
-repository and nowhere else:
+What is NOT claimed:
 
-  4BD4 A8D3 AFD4 3F5C BCB5  00E2 3798 462F E00A DBA4
-
-  curl -LO .../SHA256SUMS
-  curl -LO .../SHA256SUMS.asc
-  curl -LO .../scripts/verify_release.sh
-  curl -LO .../SIGNING-KEY.asc
-  bash verify_release.sh .
-
-A release without SHA256SUMS.asc beside it cannot be checked. Do not run it.
+  * these are not reproducible builds. The signature proves these are the files
+    we made. It does not prove they were compiled from the published source.
+    If that matters to you, build it yourself; docs/BUILD.md has the steps
+  * there has been no paid security audit
 TXT
+[ "$SYSTEM" = "macOS" ] && cat <<'TXT'
+  * nobody on this project owns a Mac, so nobody here has used these by hand
+TXT
+printf '\nSource and downloads: https://wamcoin.org\n'

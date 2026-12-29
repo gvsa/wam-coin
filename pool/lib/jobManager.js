@@ -14,9 +14,10 @@ const { seedHeightFor, blocksUntilNextSeed } = require('./randomxSeed');
 const {
     reverseBuffer, hashToBigIntLE, difficultyToTarget, targetToDifficulty
 } = require('./util');
-const { HEADER_SIZE, EXTRANONCE2_SIZE } = require('./constants');
+const { HEADER_SIZE, EXTRANONCE2_SIZE, NTIME_ROLL_SECONDS } = require('./constants');
 // What the node meant by its answer is decided in daemon.js and nowhere else.
 const { SUBMIT } = require('./daemon');
+const VerifyQueue = require('./verifyQueue');
 
 /** Reject codes, mirroring the stratum convention used by every miner. */
 const REJECT = {
@@ -38,6 +39,39 @@ const REJECT = {
     // being saturated. They need opposite responses.
     BUSY:            [20, 'verification queue full, please resubmit']
 };
+
+/**
+ * The refusals that are OURS, not the miner's.
+ *
+ * A SHARE WE ASKED HIM TO SEND AGAIN WAS COUNTED AGAINST HIM.
+ *
+ * stratumServer has one `else` branch for every answer that is not valid, and
+ * it increments shares.invalid and bans the IP at fifty. UNAVAILABLE and BUSY
+ * both say "please resubmit" in their own text: the share was good, the pool
+ * could not take it, and the miner's claim on it was deliberately released so
+ * that he can send it again. Fifty of those during a redis blip or a RandomX
+ * saturation banned the address for ten minutes -- and a legitimate farm
+ * behind one NAT with it, because the ban is by IP.
+ *
+ * The saturation case was CREATED by the fix for dang150296's report: the
+ * in-flight bound that stops the queue growing without limit answers BUSY,
+ * and BUSY went straight into the counter that bans.
+ *
+ * Reported by Pixel, 16 December 2026, as the second half of his
+ * invalid-share report; the first half is mpit's, six days earlier.
+ *
+ * INTERNAL is here for the same reason and was missing for a day. It is
+ * answered when RandomX throws or the pool builds a header of the wrong
+ * length, and there is nothing in either that a miner did.
+ *
+ * Keyed by the message because the code is 20 for three different things.
+ */
+const OUR_FAULT = new Set([
+    REJECT.UNAVAILABLE[1], REJECT.BUSY[1], REJECT.INTERNAL[1]
+]);
+
+/** How long a solved block waits for redis before it goes to the node anyway. */
+const SPOOL_WAIT_MS = 250;
 
 class JobManager extends EventEmitter {
     constructor(daemon, config, logger) {
@@ -74,22 +108,23 @@ class JobManager extends EventEmitter {
         // dang150296 (Urriki1502) said exactly that against bb6d521, and he is
         // right: bounding the wrong thing is not bounding it.
         //
-        // So there are two numbers now. `_vmSlots` is how many may be inside
+        // So there are two numbers now. The first is how many may be inside
         // the addon at once, and it is the VM count, so no worker ever waits on
         // a VM and no threadpool thread is ever held by one. Everything else
-        // waits HERE, in JavaScript, where waiting costs a closure and not a
-        // thread -- and `_maxVerifying` bounds that queue so the memory is
-        // finite too.
+        // waits in JavaScript, where waiting costs a closure and not a thread
+        // -- and the second bounds that queue so the memory is finite too.
+        //
+        // Whose share is verified next, and whose is refused when it is full,
+        // is a third question. See verifyQueue.js.
         const vms = Math.max(1, config.randomxVmCount || 4);
-        this._vmSlots = vms;
-        this._inAddon = 0;
-        this._waiting = [];
-        this._maxVerifying = config.maxPendingVerifications || Math.max(32, vms * 8);
-        this._verifying = 0;
+        this._queue = new VerifyQueue(
+            vms, config.maxPendingVerifications || Math.max(32, vms * 8));
 
         this.currentJob = null;
         this.validJobs = new Map();          // jobId -> BlockTemplate
         this.maxJobHistory = config.maxJobHistory || 4;
+
+        this._unspooled = new Map();         // solved blocks redis has not taken yet
 
         this.extranonce1Counter = 0;
         this.pollTimer = null;
@@ -282,7 +317,7 @@ class JobManager extends EventEmitter {
     async processShare(submission) {
         const {
             jobId, extranonce1, extranonce2Hex, nTimeHex, nonceHex,
-            workerName, difficulty, ipAddress
+            workerName, difficulty, ipAddress, standing
         } = submission;
 
         const job = this.validJobs.get(jobId);
@@ -307,10 +342,9 @@ class JobManager extends EventEmitter {
         const nonce = parseInt(nonceHex, 16);
 
         // A miner may roll ntime forward, but not backwards past the template
-        // and not more than 2 minutes into the future -- beyond that the block
-        // would be rejected by peers for a bad timestamp.
+        // and not more than two minutes into the future.
         const nowSec = Math.floor(Date.now() / 1000);
-        if (nTime < job.curTime || nTime > nowSec + 120) {
+        if (nTime < job.curTime || nTime > nowSec + NTIME_ROLL_SECONDS) {
             return this._reject(REJECT.BAD_NTIME, workerName);
         }
 
@@ -330,17 +364,6 @@ class JobManager extends EventEmitter {
         // cannot silently reintroduce the leak.
         let credited = false;
         try {
-            // ---- rebuild exactly what the miner hashed --------------------
-            const extranonce2 = Buffer.from(extranonce2Hex, 'hex');
-            const coinbase = job.serializeCoinbase(extranonce1, extranonce2);
-            const merkleRoot = job.computeMerkleRoot(coinbase);
-            const header = job.serializeHeader(merkleRoot, nTime, nonce);
-
-            if (header.length !== HEADER_SIZE) {
-                this.log.error(`built a ${header.length}-byte header; expected ${HEADER_SIZE}`);
-                return this._reject(REJECT.INTERNAL, workerName);
-            }
-
             // ---- the expensive part, off the event loop -------------------
             //
             // AND BOUNDED, BECAUSE "OFF THE EVENT LOOP" IS NOT "FREE".
@@ -365,20 +388,37 @@ class JobManager extends EventEmitter {
             //
             // Reported by dang150296 (Urriki1502) on 2026-10-04 as a RandomX
             // verification queue with no explicit in-flight bound.
-            if (this._verifying >= this._maxVerifying) {
+            //
+            // The place is asked for in the ADDRESS's name, because the
+            // address is what the ban and the connection cap are keyed by. One
+            // worker name can come from many addresses and one address can
+            // claim any worker name it likes.
+            const who = ipAddress || workerName;
+            if (!await this._queue.enter(who, standing)) {
                 this.stats.verifyRejected++;
                 return this._reject(REJECT.BUSY, workerName);
             }
 
-            let powHash;
-            this._verifying++;
+            let header, coinbase, powHash;
             try {
-                powHash = await this._hashWithOneVm(job.seedHash, header);
+                // ---- rebuild exactly what the miner hashed ----------------
+                //
+                // Only once there is a place for it. This is two hashes, a
+                // merkle branch and a few buffers, and a flood that is being
+                // refused would otherwise be paid that much a share for it.
+                const extranonce2 = Buffer.from(extranonce2Hex, 'hex');
+                coinbase = job.serializeCoinbase(extranonce1, extranonce2);
+                header = job.serializeHeader(job.computeMerkleRoot(coinbase), nTime, nonce);
+                if (header.length !== HEADER_SIZE) {
+                    this.log.error(`built a ${header.length}-byte header; expected ${HEADER_SIZE}`);
+                    return this._reject(REJECT.INTERNAL, workerName);
+                }
+                powHash = await randomx.hash(job.seedHash, header);
             } catch (err) {
                 this.log.error(`RandomX hashing failed: ${err.message}`);
                 return this._reject(REJECT.INTERNAL, workerName);
             } finally {
-                this._verifying--;
+                this._queue.leave(who);
             }
 
             const hashValue = hashToBigIntLE(powHash);
@@ -501,34 +541,6 @@ class JobManager extends EventEmitter {
     //  keeps the old behaviour and says so once, loudly, rather than silently
     //  dropping the protection.
 
-    /**
-     * Hash, with at most one worker per VM inside the addon at a time.
-     *
-     * The native worker's first act is to wait on a condition variable until a
-     * RandomX VM is free, and a worker waiting there is holding a libuv
-     * threadpool thread -- four for the whole process, shared with dns, fs and
-     * crypto. Admitting more workers than there are VMs therefore converts
-     * surplus submissions into blocked threads, which is the starvation the
-     * in-flight bound alone did not prevent.
-     *
-     * Waiting in JavaScript instead costs a promise and a closure. The queue
-     * is still bounded by _maxVerifying at the call site, so this is a
-     * different place to wait rather than an unbounded one.
-     */
-    async _hashWithOneVm(seedHash, header) {
-        if (this._inAddon >= this._vmSlots) {
-            await new Promise((resolve) => this._waiting.push(resolve));
-        }
-        this._inAddon++;
-        try {
-            return await randomx.hash(seedHash, header);
-        } finally {
-            this._inAddon--;
-            const next = this._waiting.shift();
-            if (next) next();
-        }
-    }
-
     async _spool(entry) {
         if (!this._spoolStore) {
             if (!this._warnedNoSpool) {
@@ -539,6 +551,36 @@ class JobManager extends EventEmitter {
             return;
         }
         await this._spoolStore.put(entry.hash, entry);
+    }
+
+    /**
+     * Write a solved block down without holding it back.
+     *
+     * The write was awaited to the end, and a redis that is restarting
+     * answers after three reconnections and one that hangs never does -- so
+     * the block stood still while somebody else's went to the node. A redis
+     * that is well answers in under a millisecond; past SPOOL_WAIT_MS the
+     * block is offered and the write is left to finish behind it.
+     *
+     * Until it has finished the entry is kept here too, and the drain writes
+     * it again. A redis that is down for the spool is usually down for the
+     * share a moment later, and that block would be on the chain with nothing
+     * in the pool's books to say so.
+     */
+    async _spoolBriefly(entry) {
+        this._unspooled.set(entry.hash, entry);
+        const written = this._spool(entry).then(
+            () => { this._unspooled.delete(entry.hash); },
+            (err) => this.log.error(
+                `could not spool block ${entry.height} (${err.message}); it is ` +
+                'submitted anyway, and the drain will write it again'));
+
+        let timer;
+        const longEnough = new Promise((r) => {
+            timer = setTimeout(r, SPOOL_WAIT_MS);
+        });
+        await Promise.race([written, longEnough]);
+        clearTimeout(timer);
     }
 
     /**
@@ -659,6 +701,7 @@ class JobManager extends EventEmitter {
     }
 
     async _unspool(hash, refusedReason) {
+        this._unspooled.delete(hash);
         if (!this._spoolStore) return;
         await this._spoolStore.remove(hash, refusedReason);
     }
@@ -702,6 +745,10 @@ class JobManager extends EventEmitter {
         if (!this._spoolStore) return { offered: 0, settled: 0 };
         let entries;
         try {
+            for (const entry of [...this._unspooled.values()]) {
+                await this._spool(entry);
+                this._unspooled.delete(entry.hash);
+            }
             entries = await this._spoolStore.all();
         } catch (err) {
             this.log.error(`could not read the block spool: ${err.message}`);
@@ -848,7 +895,10 @@ class JobManager extends EventEmitter {
             fromSpool: true,
             coinbaseValue: e.coinbaseValue,
             distributableValue: e.distributableValue,
-            devFeeAmount: e.devFeeAmount
+            devFeeAmount: e.devFeeAmount,
+            jobId: e.jobId,
+            difficulty: e.difficulty,
+            powHash: e.powHash
         });
     }
 
@@ -896,13 +946,12 @@ class JobManager extends EventEmitter {
                           worker: share.worker, foundAt: Date.now(),
                           coinbaseValue: job.coinbaseValue,
                           distributableValue: job.distributableValue,
-                          devFeeAmount: job.devFeeAmount };
-        try {
-            await this._spool(spooled);
-        } catch (err) {
-            this.log.error(`could not spool block ${job.height} before ` +
-                           `submitting it (${err.message}); submitting anyway`);
-        }
+                          devFeeAmount: job.devFeeAmount,
+                          // And the share that found it, in case redis refuses
+                          // that one: see recordWinningShare.
+                          jobId: share.jobId, difficulty: share.difficulty,
+                          powHash: share.powHash };
+        await this._spoolBriefly(spooled);
 
         let result = await this.daemon.submitBlock(blockHex);
 
@@ -1149,7 +1198,14 @@ class JobManager extends EventEmitter {
 
     _reject([code, message], worker, extra = {}) {
         this.emit('invalidShare', { worker, code, message, ...extra });
-        return { valid: false, error: [code, message, null] };
+        // ourFault travels with the answer rather than being re-derived by
+        // the caller. There is exactly one place that knows why a share was
+        // refused, and it is this one.
+        return {
+            valid: false,
+            error: [code, message, null],
+            ourFault: OUR_FAULT.has(message)
+        };
     }
 
     // -----------------------------------------------------------------------

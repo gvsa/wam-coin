@@ -138,6 +138,8 @@ ARMS = {
     # Controls. The gate must still work in both directions.
     "an honest tree, assigned by both": (MAIN + REG_REAL, 0),
     "a tree that assigns it nowhere": (MAIN + REG_NONE, 1),
+    "one ' between the digits of a number": (MAIN + REG_REAL.replace("150", "1'050"), 0),
+    "a // comment that holds a /*": (MAIN + REG_REAL.replace("150;", "150;  // src/*.h").replace("false;", "false; /**/"), 0),
 }
 
 

@@ -1,0 +1,157 @@
+WAM Coin v0.1.16 — eight upstream security fixes this chain did not have, one of them a remote crash
+
+THIS IS THE FILE THE ANNOUNCEMENT BOT READS. Read the warning before editing.
+
+    git tag -a v0.1.16 -F posts/v0.1.16/TAG_MESSAGE.txt
+
+The annotated tag message becomes the release notes, and bots/announce.js
+posts the FIRST WHOLE PARAGRAPHS THAT FIT IN TWELVE LINES to Telegram and
+Discord, automatically, the moment the release is published. Nobody reviews
+it in between.
+
+So the first two paragraphs below have to make sense on their own, to somebody
+who sees nothing else. Everything after them is for the release page.
+
+THERE IS NO MANDATORY: LINE IN THIS RELEASE, AND ONE MUST NOT BE ADDED.
+
+Nothing here changes a rule two nodes have to agree on. A node on v0.1.15 and
+a node on this release accept exactly the same blocks. The sighash cache is a
+memo of work already being done and cannot change a computed hash; the TRUC
+gate moves a mempool policy check, not a validity rule; the rest is peer
+handling, start-up limits and the order two local objects are destroyed in.
+
+Every node should take this one anyway, and that is a different sentence.
+
+------------------------------------------------------------------------------
+
+This release carries eight security fixes from Bitcoin Core that this chain
+was missing. One is a remote crash: a miner with enough work could make a
+node read freed memory and die. Another stops a node building a block
+template while the chain reorganises — on a chain that makes a block every
+125 seconds and retargets on every one, that is the pool and every miner
+behind it, stopping.
+
+Update the node. wam-coin, wam-miner and wam-qt are published for Linux,
+Windows and macOS, and verify_release.sh checks them against a signature
+rather than a hope. Nobody needs to coordinate: v0.1.15 and v0.1.16 agree on
+every block of this chain, so take it when you can.
+
+------------------------------------------------------------------------------
+
+WHAT WAS MISSING, AND WHAT IT MEANT HERE
+
+This project is a fork of Bitcoin Core v28.1, and docs/ROADMAP.md has said
+since launch that a Core CVE is a WAM CVE until proven otherwise. Nothing was
+ever taught to check it. Measured on 29 November by reading the source rather
+than trusting an advisory, eight published fixes were absent.
+
+  CVE-2024-52911  A remote crash, rated High. The script-check guard was
+                  constructed before the data those checks read, and C++
+                  destroys local objects in reverse order, so on an early
+                  return the data went first and background threads read it
+                  freed. Fixed at the cause: the two declarations are
+                  swapped, so the guard dies first and joins its threads on
+                  every exit from the function, including an exception.
+
+  CVE-2025-62861  A reorg puts a block's transactions back in the mempool,
+                  and a policy check meant for new transactions refused them
+                  on the way in, which halted block template creation. The
+                  check is now skipped on that path. This is the one that
+                  reaches the pool.
+
+  CVE-2025-62859  A compact block reassembled with a malleated witness was
+                  handed to a function that caches its verdict on the block,
+                  so the mutation stopped being catchable and block
+                  processing stalled, repeatably. The mutation check is now
+                  explicit, with the witness root checked by name.
+
+  CVE-2025-62860  An inbound connection over Tor carries a placeholder
+                  address, and that placeholder was matched against
+                  -whitelist ranges — so an operator whose range covered it
+                  handed noban, forcerelay and mempool access to anonymous
+                  peers. No address is passed for an onion inbound now.
+
+  CVE-2025-46598  A script with many signature checks over one input made the
+                  node re-serialise the whole transaction once per check.
+                  A midstate cache, held per input, ends that.
+
+  CVE-2025-46597  -maxmempool is bounded on 32-bit builds. Half of upstream's
+                  fix was already here and taking it whole would have been a
+                  second cap on top of the first.
+
+  CVE-2025-54604  A peer could make the node write a log line per event, for
+  CVE-2025-54605  as long as it kept sending — a spoofed self-connection, or
+                  invalid blocks. Answered with a size bound rather than
+                  upstream's rate limiter, because 1 MiB per site per hour is
+                  still 8.7 GB a year: rate limiting slows disk filling and
+                  does not stop it. deploy/logrotate/wam-node bounds a
+                  debug.log, which nothing in this project had ever bounded.
+
+Four advisories published in 2026 are recorded and not fixed, because Bitcoin
+Core has published their descriptions and no patches yet. They are named on
+every run of the sweep rather than forgotten.
+
+AND A GUARD, BECAUSE A PROMISE IN A ROADMAP IS NOT A MECHANISM
+
+scripts/check_upstream_cves.py holds every published Core advisory against
+this tree and fails both ways: a fix we claim and do not have, and a fix
+recorded missing that somebody quietly applied. Its online half re-reads the
+published list and fails on an advisory it has never heard of — which is how
+the next one announces itself, instead of waiting for a stranger to notice it
+for us.
+
+scripts/test/test_patch_anchors.py checks that every change this project
+makes to Bitcoin Core still lands on upstream's own text, exactly once, and
+that its marker is absent before and present after. On its first run it found
+that every clean build had been broken for two days: a commit on 27 November
+had added a line inside a neighbouring change and silently killed another
+change's anchor, so a tree fetched from nothing stopped halfway and nothing
+said so.
+
+VERIFIED BEFORE TAGGING, NOT AFTER
+
+  36 change sets applied to a tree fetched from nothing
+  155 anchors match exactly once, and every marker lands
+  the node, the script interpreter and the unit tests all compile
+  test_bitcoin: *** No errors detected
+
+Reported by mpit on 28 November 2026, who named three of the eight and was
+right about all three — including the one whose pull request title mentions
+only debug logging. The other five came from sweeping the class rather than
+the report.
+
+Full security policy, and every finding this project has paid for:
+https://gitlab.com/WAMCoin/wam-coin/-/blob/main/SECURITY.md
+
+WHAT IS IN THIS RELEASE
+-----------------------
+
+Node, miner and wallet, for Linux, Windows and macOS:
+
+    wam-coin-v0.1.16-x86_64-linux-gnu.tar.gz
+    wam-coin-v0.1.16-x86_64-w64-mingw32.zip
+    wam-coin-v0.1.16-arm64-apple-darwin.tar.gz
+
+    wam-miner-v0.1.16-x86_64-linux-gnu.tar.gz
+    wam-miner-v0.1.16-x86_64-w64-mingw32.zip
+    wam-miner-v0.1.16-arm64-apple-darwin.tar.gz
+
+    wam-qt-v0.1.16-x86_64-linux-gnu.tar.gz
+    wam-qt-v0.1.16-x86_64-w64-mingw32.zip
+    wam-qt-v0.1.16-arm64-apple-darwin.tar.gz
+
+The wallet is a separate download so that a node is not several times larger
+for the people who never open a window.
+
+VERIFY IT
+---------
+
+    curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS
+    curl -LO https://wamcoin.org/downloads/v0.1.16/SHA256SUMS.asc
+    curl -LO https://wamcoin.org/verify_release.sh
+    curl -LO https://wamcoin.org/SIGNING-KEY.asc
+    bash verify_release.sh .
+
+It refuses on a bad signature, on a missing one, and on an archive whose name
+is not in the sums file. A download nobody checked is a download somebody
+else chose.

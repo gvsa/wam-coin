@@ -166,6 +166,32 @@ run "nothing of ours hashes on CI" "$PY" scripts/check_ci_mining.py
 # Their fourth Actions term is the words for it: a burden "disproportionate
 # to the benefits provided to users". This counts; it cannot stop a click.
 run "a failure is read, not repeated" "$PY" scripts/check_ci_reruns.py
+
+# The one build asked for there waits for its Mac in turns, and no turn may
+# begin because the build before it failed.
+run "a Mac is built on once" "$PY" scripts/test/test_one_mac_build.py
+
+# A Mac program made on Linux is first started on somebody else's Mac. What can
+# be asked of the file before that is asked here, of files made for the purpose.
+run "a file no Mac would start is refused" "$PY" scripts/test/test_macos_files.py
+
+# That one reads the count after the fact. These two are ahead of it: no push
+# starts a build there, and nothing there is deleted, moved or pushed at all
+# hours. The test replays, on a throwaway repository, a release day on which
+# one tag was made three times, and expects its first step alone to go out.
+run "a push starts nothing on CI" "$PY" scripts/check_ci_starts_by_hand.py
+run "GitHub is added to, not undone" "$PY" scripts/test/test_github_account_guards.py
+
+# The two checks above, and the network one further down, were all written
+# after an account was already gone -- and none of them has ever been the
+# thing that STOPPED a push, because each depends on somebody remembering to
+# run this sweep. On 9 December 2026 they were wired into the pre-push hook,
+# ahead of its WAM_SHIP escape and for every remote, since Actions run on the
+# GitHub mirror and the hook waved mirrors through. This asks whether that
+# wiring still holds: a clean tree must still push, or the hook gets
+# --no-verify by habit and guards nothing.
+run "the account guard stops a push" bash scripts/test/test_pre_push_refuses.sh
+
 run "mention is not use"         "$PY" scripts/check_mentions.py
 
 # And the library those checks lean on. A quotation mark that opens a region
@@ -194,7 +220,144 @@ run "every link resolves"        "$PY" scripts/check_links.py
 # a note about moving the private key onto stdin two hundred lines below the
 # function that put the password on the command line. Both written by people
 # who knew the rule. Reported 13 November 2026.
-run "no RPC password in argv"    "$PY" scripts/check_rpc_secrets.py
+# WIDENED FROM ONE FLAG TO EVERY TOOL, 28 NOVEMBER 2026.
+#
+# That check was widened five times, once per outside report, each time
+# adding one more SPELLING of `-rpcpassword`. On 27 November a reporter sent
+# `redis-cli -a "$P"` and it passed the tree, because the string
+# "rpcpassword" was not in the line. Sweeping the whole class -- every tool
+# this repository invokes that takes a secret in argv -- found two more that
+# nobody had reported: deploy/wam-backup.sh on every scheduled backup, and
+# bots/setup.sh with the NODE's RPC password on a curl command line. bots/
+# was not in the list of directories the check scanned, so it had two ways to
+# miss and used both. It reads every script in the repository now.
+run "no secret in any argv"      "$PY" scripts/check_rpc_secrets.py
+
+# AND THE GUARD ITSELF IS WATCHED FAILING.
+#
+# Every one of those five widenings was made because somebody outside this
+# project ran the guard against a line nobody here had ever run it against.
+# This plants one live command line per catalogue entry and requires a
+# refusal for each, and the shapes that must stay quiet alongside them. It
+# found a real hole on its first run: in a Python file an unquoted word in
+# an argv list is a VARIABLE, and the test for "could this be real" was
+# looking for a shell `$`.
+run "and that guard can fail"    "$PY" scripts/test/test_argv_secret_catalogue.py
+
+# EVERY UPSTREAM ADVISORY, AGAINST THE TREE WE ACTUALLY BUILD FROM.
+#
+# docs/ROADMAP.md section 5 promised, three months ago, that a Core CVE would
+# be treated as a WAM CVE. Nothing was ever taught to check it, and on
+# 2026-11-29 the cost was counted: pinned to v28.1, EIGHT published advisory
+# fixes were absent from build/wam-core. A reporter found three of them. One
+# he did not find had been disclosed on the same day as two he did.
+#
+# The first online run of this check found four more -- CVE-2026-117346 and
+# its three siblings -- that nobody here had ever seen, including a node
+# crash a miner triggers with a short reorg, on a chain that makes a block
+# every 125 seconds.
+#
+# It is red while any published advisory has no decision written against it,
+# because "nobody looked" is the state this check exists to make impossible.
+run "upstream advisories"        "$PY" scripts/check_upstream_cves.py
+
+# AND EVERY ANCHOR IN THE PATCH SET STILL MATCHES, EXACTLY ONCE.
+#
+# patch_upstream.py holds this project's changes to Bitcoin Core as anchored
+# transformations, and it can only verify them against an UNPATCHED tree --
+# which is not the tree anybody has. So an anchor broken by an edit to a
+# neighbouring change sits undetected until a release build stops halfway.
+#
+# That is not hypothetical. On 2026-11-27 commit c3cda20 added a line inside
+# the block WAM-010 emits, which silently killed WAM-013's anchor AND its
+# marker, so the patcher neither skipped nor applied it -- it aborted. Every
+# clean build was broken for two days and nothing said so, because v0.1.15
+# had been tagged six days earlier and no release was cut in between.
+#
+# This reads upstream's own text out of the .wam-orig backups, applies every
+# change in order the way the patcher does, and requires of each edit that
+# its text match exactly once, that its marker be absent before and present
+# after. The last two are what idempotence means and nothing checked them.
+run "the patch set still lands"  "$PY" scripts/test/test_patch_anchors.py
+
+# AND THE RELEASE GATE IS LOOKING AT THE CANDIDATE, NOT AT WHATEVER IS LYING
+# AROUND.
+#
+# isolated_network.sh decides whether a build may have a tag, and --tree is
+# how the build is named. It re-executes itself inside a network namespace,
+# and on 2026-11-29 the arguments did not survive that exec: the copy doing
+# the work ran with none, so TREE fell back to build/wam-core -- a node nine
+# days old -- and v0.1.16 was gated by measuring v0.1.15. The run printed
+# `from WAM Coin version v0.1.15` in its own banner above ten green checks.
+#
+# A check that runs, passes, and is about something else is this project's
+# recurring failure, not a new one. This asserts the crossing in
+# milliseconds, starting nothing and mining nothing.
+run "the release gate reads --tree" bash scripts/test/test_isolated_network_keeps_its_arguments.sh
+
+# AND THE STRANGER TEST DOES NOT CREDIT ITSELF WITH CHECKS THE SIGNATURE
+# NEVER LET IT RUN.
+#
+# Section 2 of stranger.sh reads one bit from verify_release.sh -- did it
+# exit non-zero -- which is right for a planted file and wrong for a missing
+# signature, because the verifier refuses both. Staging v0.1.16 before it was
+# signed, it printed one FAIL about the wrong event and five greens about
+# files it had never looked at.
+#
+# This builds a consistent, unsigned staging directory -- the state every
+# candidate passes through -- and requires that the section say so and claim
+# nothing else.
+run "the stranger test needs the signature" bash scripts/test/test_stranger_needs_the_signature.sh
+
+# AND THE VERIFIER'S "EVERY FILE" HAS BEEN WRONG THREE TIMES.
+#
+# Three globs in the top directory, then a name carrying a newline, then
+# `-type f`, which is not true of a symbolic link. Each one let an unsigned
+# file sit beside a genuine release while the script printed "unmodified
+# since it was signed" and exited 0. This is the check every announcement
+# tells a stranger to run.
+run "every file means every entry" bash scripts/test/test_verify_release_unlisted.sh
+
+# And the checker run whole, with this machine's tools and with the least a Mac
+# may have. A Mac with no sha256sum was told that none of the files it had just
+# downloaded were there.
+run "the checker says the same on a Mac" bash scripts/test/test_checker_on_each_system.sh
+
+# That one reads the Windows checker and this one runs it. The fourth time was
+# there: a comma PowerShell took for a second argument, and a planted wamd.exe
+# was accepted while the grep above went on saying the walk was right.
+run "the Windows checker, on Windows" "$PY" scripts/test/test_verify_release_windows.py
+
+# And no release leaves that the laboratory did not attack as it stands. The
+# question itself is asked by the push guard, of the tag, on the day.
+run "a release is attacked first" "$PY" scripts/test/test_release_was_attacked.py
+run "a backup leaves its server" "$PY" scripts/test/test_copies_leave_the_server.py
+
+# And the installer calls that verifier, so the directory it hands it has to
+# hold what was signed and nothing the installer itself made. It did not,
+# which is why it worked once.
+run "the installer works twice" bash scripts/test/test_install_release_is_rerunnable.sh
+
+# AND NOTHING OF OURS RUNS ON A MACHINE WE DO NOT OWN.
+#
+# Two GitHub accounts have been suspended for this, and the second one did
+# not mine anything. 2026-09-24: three CI steps mined two regtest blocks each
+# -- the repository, every download and wamcoin.org went 404 on a release
+# day. 2026-11-30: platform-build's chain gate ran wamd -testnet with
+# -addnode pointing at our own seeds, on a Windows runner and a macOS runner,
+# while packaging v0.1.16 -- suspended within the hour, draft release gone.
+#
+# The rule written after the first was "never mine on someone else's CI", and
+# its narrowness is what allowed the second: a node is not a miner, so the
+# sentence did not cover it. The rule is that nothing of ours runs there at
+# all -- no miner, no node on a live network, no peer-to-peer, no chain. A
+# regtest node bound to loopback with no peers is not that.
+#
+# This reads every workflow, follows the scripts they invoke to depth 3, and
+# fails if any of it can dial a peer, start a node on a live network, name
+# one of our hosts, or compute proof of work -- and also if any of the four
+# files that do those things has lost its own refusal to start under CI.
+run "CI cannot reach our network"  "$PY" scripts/test/test_ci_never_reaches_the_network.py
 
 # AND THE SAME RULE FOR THE KEY ITSELF, IN BOTH DIRECTIONS.
 #
@@ -206,6 +369,33 @@ run "no RPC password in argv"    "$PY" scripts/check_rpc_secrets.py
 #
 # Reported by Fahrizal, 18 November 2026.
 run "the founder key stays off the screen" bash scripts/test/test_secret_redaction.sh
+
+# AND THE CEREMONY DOES NOT WRITE OVER WHAT IS ALREADY AT THE PATH.
+#
+# The mode argument to os.open applies on creation only, so --out opened an
+# existing 0644 file, wrote the founder key into it, and printed "(mode
+# 0600)". Without O_EXCL it followed a symbolic link too. And O_TRUNC
+# destroyed what was there, which at that path is most likely an earlier
+# ceremony's only copy.
+run "a key file is created, not overwritten" \
+    "$PY" scripts/test/test_key_files_are_created_not_overwritten.py
+
+# And the one subcommand that holds a treasury key would send it to any node
+# named: signrawtransactionwithkey posts the WIF to whatever it reaches, over
+# HTTP, and --rpcconnect accepted anything.
+run "the key is signed with, not sent" \
+    "$PY" scripts/test/test_signing_stays_on_this_machine.py
+
+# AND THE OPERATOR'S PANEL IS REACHED BY THE OPERATOR'S BROWSER, WHICH IS NOT
+# THE SAME THING AS BY THE OPERATOR.
+#
+# ops.py binds to 127.0.0.1 and its header took that for the whole guard. No
+# other machine can reach it; a page at a name resolved to 127.0.0.1 after
+# the fact is the same origin to this machine's browser, and read everything
+# the panel knows -- which the same file calls a map for anybody who wants to
+# attack this network.
+run "the panel serves this machine only" \
+    "$PY" scripts/test/test_ops_panel_serves_this_machine.py
 
 # "A list of who runs a node is a list of who can be attacked" is written in
 # explorer/lib/network.js, which exists to avoid publishing one -- and three
@@ -239,6 +429,13 @@ run "every gated test is a decision" "$PY" scripts/check_gated_tests.py
 run "no signature check that cannot fail" "$PY" scripts/check_signature_verification.py
 run "the zone is signed and validates" "$PY" scripts/check_dnssec.py
 run "the seeds inside the binary answer" "$PY" scripts/check_fixed_seeds.py
+# A name that resolves is not a node that answers, and one of the names is
+# carried by another operator. This knocks, from a server, as a new node does.
+run "a newcomer gets in by every seed" "$PY" scripts/check_seed_doors.py
+run "a shut door is told from an open one" "$PY" scripts/test/test_seed_doors.py
+run "a server is given what its node needs" bash scripts/test/test_host_limits.sh
+run "a line that drops does not end a build" bash scripts/test/test_try_again.sh
+run "our seeds are one list"     "$PY" scripts/check_seed_lists.py
 run "a floor under what a node follows" "$PY" scripts/check_min_chain_work.py --network "$NETWORK" ${NODES:+--host ${NODES%% *}}
 
 # The listing entry repeats constants that live in src/wam. Hand-written
@@ -267,6 +464,13 @@ run "the 3 code copies of vesting agree"  "$PY" scripts/check_vesting_sync.py
 # has drifted is wrong everywhere that trusts it, at the same moment, so it
 # is asked whether it is still describing this repository.
 run "the manifest describes the repository" "$PY" scripts/check_components.py
+# What install.sh is told about the clone it runs from, for every answer.
+run "a clone learns its own age" bash scripts/test/test_checkout_check.sh
+# That answer, the floor below which a node is on another chain, and the word
+# MANDATORY in a tag all rest on one tool seeing every rule. It saw none of the
+# numbers in wam-params.h until v0.1.18.
+run "a rule that moves is seen to move" "$PY" scripts/test/test_consensus_floor.py
+run "a tag is read before it leaves" "$PY" scripts/test/test_check_tag.py
 run "no consensus field is unset" "$PY" scripts/check_consensus_params.py
 run "supply arithmetic"          "$PY" scripts/verify_supply.py
 
@@ -292,6 +496,38 @@ run "the published constants are the enforced ones" \
 run "pool, miner and node agree on addresses" \
     "$PY" scripts/check_address_agreement.py
 
+# AND ONE OUTPUT SCRIPT IS ONE PAYEE.
+#
+# bech32 is case-insensitive, so wam1q... and WAM1Q... are two strings and one
+# output script. The pool keyed balances by the string a miner typed, so one
+# miner could hold two balances -- and the node refuses a batch carrying both,
+# every 600 seconds, for ever, taking every other miner in that batch with it.
+#
+# pool/test/address-case-fold.test.js proves the fold at the doors a test can
+# instantiate. StratumClient is not exported, so the line that actually puts
+# an identity into the PPLNS window cannot be driven from a test -- and it is
+# the line a future edit is most likely to write back unfolded, because the
+# unfolded version is the shorter thing to type. This reads the source.
+#
+# Reported by Pixel, 16 December 2026, and by Rein, 22 December 2026.
+run "one script is one payee"    "$PY" scripts/check_address_fold.py
+
+# AND EVERY OPERATOR SCRIPT STARTS AGAINST EVERY CONFIG WE SHIP.
+#
+# pool/scripts/resolve_lost_payment.js read config.daemon where every shipped
+# config writes daemons, so it exited 2 on "at least one daemon must be
+# configured" before printing a line -- and it is the script somebody reaches
+# for when a payment has ALREADY gone wrong. check_pool_config_keys.py refuses
+# the shape; this starts each one and requires that it gets past its own
+# configuration before it fails at anything else.
+#
+# The commit that fixed that script said this file ran "every operator script
+# in this directory once against a shipped config". This file did not exist
+# for two days, and the sweep found the dangling reference, not a person.
+run "operator scripts start"     bash scripts/test/test_pool_scripts_start.sh
+run "every key the pool reads is one a config writes" \
+    "$PY" scripts/check_pool_config_keys.py
+
 # And the phone runs the same miner as the desktop. contrib/ carries its own
 # copy of miner/src for the Gradle build, and on 8 November two reported and
 # paid JSON faults were fixed in one of the two trees. The announcement was
@@ -300,12 +536,46 @@ run "pool, miner and node agree on addresses" \
 run "the phone runs the same miner" \
     "$PY" scripts/check_android_miner.py
 
+# And it still compiles. miner_jni.cpp is the only C++ here that nothing on
+# a developer's machine builds -- the NDK does it, and everywhere else it is
+# a text file. It was missing the desktop's rekey cooldown and carrying an
+# extranonce2 shift that is undefined at size 8, in a file neither compiled
+# nor diffed. Reported by mpit, 26 November 2026.
+run "the phone's C++ still compiles" \
+    bash scripts/test/test_android_jni_syntax.sh
+
+# And the six functional tests this project wrote are actually run. On
+# 27 November 2026 nothing ran any of them: not this file, not preflight,
+# not either CI workflow. Six tests, one holding down a paid finding and one
+# holding down a finding from the day before, green on every run because
+# they were on no run. The third time this shape has turned up in a week.
+#
+# They need a built node and say "could not check" without one, which is not
+# a pass.
+run "the functional tests we wrote" \
+    bash scripts/test/test_wam_functional.sh
+
 # And the miner's own tests are actually run. Until 9 November 2026 nothing
 # in this repository opened miner/test/ -- three test programs, one of them
 # extended the day before to hold down a paid finding, and no gate that could
 # have told us whether any of them still passed.
 run "the miner's unit tests" \
     bash scripts/test_miner.sh
+
+# And every one of them is on that list, and none sends the miner to a pool
+# that would have it mining on the computer of whoever runs this.
+run "every miner test is run, and none of them mines" \
+    bash scripts/test/test_miner_suite_complete.sh
+
+# And the one thing no unit test can reach: the real binary, driven the way
+# the page drives it. --ui must WAIT when no address was given, because the
+# page exists to ask for one; Stop must not kill the process, because the
+# page would go with it; and Stop must land while the miner is in a connect
+# backoff, because a wrong pool address is exactly when it is pressed. All
+# three were wrong at some point on 9 December 2026 while this was written.
+# It exits 2 and says so when the miner has not been built.
+run "the miner's page waits, starts and stops" \
+    bash scripts/test/test_ui_session.sh
 
 # How much has been paid in bounties is stated in four places by hand. On
 # 2026-10-13 the front page's footer said 21,000 WAM, which was right and
@@ -357,6 +627,24 @@ run "a hung ssh is not a failing service" "$PY" scripts/test/test_panel_ssh_sile
 # that the packaging is parameterised by platform and only one branch was ever
 # run -- on Linux. This exercises all three, needing none of them.
 run "each platform note is true of it" bash scripts/test/test_release_note.sh
+# And the list that is signed holds all three platforms, or it is not signed.
+run "three platforms or no signature" bash scripts/test/test_sign_refuses_a_partial_release.sh
+run "hardening is read on three systems" bash scripts/test/test_hardening_reads_each_system.sh
+run "a release names nobody" "$PY" scripts/test/test_builder_name.py
+# A GUARD NOBODY RUNS IS NOT A GUARD.
+#
+# bots/test/ holds a hundred and twenty-seven cases over what reaches Telegram
+# and Discord, and this sweep ran none of them -- not one, since the directory
+# was created. bots/README.md gives a for-loop a person is expected to type.
+#
+# The cost is measured. The preamble test written on 2026-11-26, after the
+# channels twice received the tag file's editing instructions instead of the
+# release, said in its own comment that release.yml hands the bot a body with
+# the preamble still in it -- which stopped being true in the same commit that
+# wrote the test. It asserted a dead premise for eight days, and the fault it
+# could no longer see was that the workflow and the bot now both cut, so the
+# second cut took the two paragraphs written to stand alone.
+run "the bots say what we meant" bash scripts/test/test_bots.sh
 run "embedded python parses"     bash scripts/test/test_embedded_python.sh
     # The wallet's own words. Added after the first GUI build answered
     # `help validateaddress` with "the given bitcoin address" -- in a window
@@ -377,6 +665,18 @@ run "service hardening"          bash scripts/test/test_harden.sh
 # one. Knowing about a trap is not a guard rail.
 run "units that resolve ~ have a HOME"  bash scripts/test/test_service_home.sh
 
+# The backup opens what is in its archive and cannot know what never got there.
+# A node that would not name its wallets was written down as having none.
+run "a backup missing something is not written" bash scripts/test/test_backup_is_whole.sh
+
+# What a host does with a certificate it is sent, and whose keys the server that
+# answers strangers can read. Both were reported from outside: one took a
+# certificate nobody had signed and kept every real renewal out after it, the
+# other opened every key on the host to read one.
+run "only a certificate a browser would take is taken" bash scripts/test/test_accept_cert.sh
+run "the Electrum server reads its own key and no other" bash scripts/test/test_electrumx_certificate.sh
+run "a repaired helper reaches the hosts" bash scripts/test/test_installed_helpers.sh
+
 # And the reason that one had to be found by a person: a timer stays active
 # however often the service beneath it fails, so a check that failed every
 # time it ran read as healthy on every panel here. wam-backup did it nightly
@@ -391,6 +691,13 @@ run "units report their own failure"  bash scripts/test/test_onfailure.sh
 # machine-readable copies and reads no document a human reads -- and neither
 # did anything else here. This one reads what we publish.
 run "published claims match consensus"  "$PY" scripts/check_published_claims.py
+
+# And the other kind of published number: not a claim about the chain, but a
+# claim about a file of ours. docs/MINE.md prints the sha256 of
+# verify_release.sh so a reader can see a substituted checker. The moment
+# anybody edits that script the printed number is false, and the reader who
+# follows our instructions cannot tell our carelessness from an attack.
+run "the checker's hash is the checker's" "$PY" scripts/check_checker_hash.py
 
 # The line above asks whether a published number matches the constant the
 # network enforces. It can only ask that where a constant exists to ask it
@@ -522,6 +829,9 @@ run "the live site is this repository" "$PY" scripts/check_site_published.py
 # server in August, was fixed by hand, and happened again to the BitcoinTalk
 # thread three weeks later -- because the fix was a person remembering.
 run "the channel list names all of us"  "$PY" scripts/check_channels.py
+# It also refuses any file here that points at a GitHub name that is gone, and
+# this is that rule tried on every shape a link takes.
+run "a link to a lost name is refused" "$PY" scripts/test/test_dead_links.py
 
 # And that the signature on it still covers the bytes it names. CHANNELS.txt
 # tells its reader to run `gpg --verify`, and on 8 September the file was
@@ -805,9 +1115,9 @@ else
         if [ "$NETWORK" = mainnet ]; then
             run "a server we do not own agrees" \
                 "$PY" scripts/check_electrum.py --node "$1" --network "$NETWORK" \
-                wam.zcd.lol
+                wam.zcd.lol wamcoin.vslabs.co.in
         else
-            skip "a server we do not own agrees" "it serves mainnet only"
+            skip "a server we do not own agrees" "they serve mainnet only"
         fi
 
         # The pool had found 150 blocks, owed 16,176 WAM to two miners and had
