@@ -1,0 +1,118 @@
+/* MINIMAL OVERRIDE FOR BLACK BACKGROUND */
+        :root, html, body {
+            background-color: #000000 !important;
+            color: #f4f4f5 !important;
+
+
+            /* Force CSS variables to use light/dark values for a dark background */
+        --text: #f4f4f5 !important;
+        --text-main: #f4f4f5 !important;
+        --text-muted: #71717a !important;
+        --panel-bg: #141414 !important;
+        --border-muted: #27272a !important;
+
+        }
+
+        /* Block layout structural refinements mapping to the pool's palette */
+        .content-card {
+            background: var(--panel-bg, #141414);
+            border: 1px solid var(--border-muted, #27272a);
+            border-radius: 6px;
+            padding: 1.5rem;
+            margin-top: 1rem;
+            /* Expanded Layout: No shrinking, no text wrapping */
+            width: max-content;
+            min-width: 100%;
+        }
+
+        .command-group {
+            margin-bottom: 1.5rem;
+            padding-bottom: 1.5rem;
+            border-bottom: 1px solid var(--border-muted, #27272a);
+        }
+
+        .command-group:last-child {
+            margin-bottom: 0;
+            padding-bottom: 0;
+            border-bottom: none;
+        }
+
+        .command-group h3 {
+            margin-top: 0;
+            margin-bottom: 0.75rem;
+            font-size: 0.95rem;
+            font-weight: 500;
+            color: var(--text-muted, #71717a);
+        }
+
+        .code-container {
+            position: relative;
+            background-color: #000000; /* Pure black terminal background */
+            border: 1px solid var(--border-muted, #27272a);
+            border-radius: 4px;
+            padding: 1rem 5.5rem 1rem 1rem; /* Right padding preserves room for copy button */
+            overflow-x: visible; /* Forced expansion instead of scrollbars */
+            width: max-content;
+            min-width: 100%;
+            box-sizing: border-box;
+        }
+
+        pre {
+            margin: 0;
+            white-space: pre;
+            word-break: normal;
+        }
+
+        code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+            font-size: 0.925rem;
+            color: var(--text-main, #f4f4f5);
+        }
+
+        .pool-link {
+            color: var(--accent-green, #4ade80);
+            text-decoration: none;
+        }
+
+        .pool-link:hover {
+            text-decoration: underline;
+        }
+
+        /* Disclaimer specific styling */
+        .disclaimer-box {
+            border-left: 3px solid var(--border-muted, #27272a);
+            padding: 0.5rem 0 0.5rem 0.75rem;
+            margin: 1rem 0 1.5rem 0;
+            font-size: 0.875rem;
+            color: var(--text-muted, #71717a);
+            line-height: 1.4;
+        }
+
+        /* Copy to Clipboard Button Styles */
+        .copy-btn {
+            position: absolute;
+            top: 50%;
+            right: 0.75rem;
+            transform: translateY(-50%);
+            background: #1c1c1e;
+            border: 1px solid #2c2c2e;
+            border-radius: 4px;
+            color: #a1a1aa;
+            padding: 0.35rem 0.65rem;
+            font-size: 0.75rem;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .copy-btn:hover {
+            background: #2c2c2e;
+            color: #f4f4f5;
+            border-color: #3a3a3c;
+        }
+
+        .copy-btn.copied {
+            background: #14532d;
+            border-color: #166534;
+            color: #4ade80;
+        }

@@ -1,0 +1,9 @@
+# https://wampool.vslabs.co.in robots.txt
+
+User-agent: *
+Allow: /
+Allow: /setup.html
+Allow: /index.html
+
+# Explicit path to your production sitemap
+Sitemap: https://wampool.vslabs.co.in/sitemap.xml
