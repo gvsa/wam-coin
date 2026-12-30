@@ -74,20 +74,21 @@ const code = src
  * first time somebody edited the real one -- which is how the difficulty fix
  * came to exist in one place and not the other two.
  */
-function lift(name) {
-    const at = src.indexOf(`function ${name}(`);
-    assert.ok(at >= 0, `pool/web/app.js no longer defines ${name}()`);
-    let depth = 0, i = src.indexOf('{', at);
-    const start = i;
-    do {
-        if (src[i] === '{') depth++;
-        else if (src[i] === '}') depth--;
-        i++;
-    } while (depth > 0 && i < src.length);
-    const body = src.slice(at, i);
+function lift(name, ...uses) {
+    const body = (one) => {
+        const at = src.indexOf(`function ${one}(`);
+        assert.ok(at >= 0, `pool/web/app.js no longer defines ${one}()`);
+        let depth = 0, i = src.indexOf('{', at);
+        do {
+            if (src[i] === '{') depth++;
+            else if (src[i] === '}') depth--;
+            i++;
+        } while (depth > 0 && i < src.length);
+        return src.slice(at, i);
+    };
     const ctx = { module: {} };
     vm.createContext(ctx);
-    vm.runInContext(`${body}; module.exports = ${name};`, ctx);
+    vm.runInContext(`${[...uses, name].map(body).join('\n')}; module.exports = ${name};`, ctx);
     return ctx.module.exports;
 }
 
@@ -107,6 +108,16 @@ function lift(name) {
                 `difficulty ${d} prints as ${JSON.stringify(shown)}, which has `
                 + 'no significant digit in it');
         }
+    });
+
+    test('a number of blocks is shown as the time they take', () => {
+        // 125.2 s a block, which is what the chain settles at, and not the
+        // 120 of the constant: 24 blocks hold 23 intervals (wam-params.h).
+        const blocksTime = lift('blocksTime', 'duration');
+        assert.strictEqual(blocksTime(2048), '2d 23h');
+        assert.strictEqual(blocksTime(327731), '474d 23h');
+        assert.ok(!/[Bb]locks?\w*\s*\*\s*120\b/.test(code),
+            'the page still turns blocks into time at 120 s each');
     });
 
     test('and the network difficulty still prints as it did', () => {

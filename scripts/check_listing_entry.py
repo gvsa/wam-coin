@@ -274,6 +274,22 @@ def main():
     if ports_ok:
         ok(f"{len(el)} electrum server(s), all on the published mainnet ports")
 
+    # A wallet told a wrong balance by one of these was sent there by us, so
+    # each of them is asked for its height twice: on the panel somebody looks at
+    # every day, and in the sweep. The fourth server was published on 27
+    # December 2026 and added to the sweep, and the panel never heard of it.
+    watched = True
+    for s in el:
+        host = s.get("url", "").rsplit(":", 1)[0]
+        for where in ("ops/ops.py", "scripts/sweep.sh"):
+            if not re.search(r"(?<![\w.-])" + re.escape(host) + r"(?![\w.-])",
+                             (REPO / where).read_text(encoding="utf-8")):
+                watched = False
+                bad(f"{host} is published to wallets and {where} never asks it "
+                    f"anything")
+    if watched:
+        ok(f"every one of them is watched by the panel and by the sweep")
+
     # And what a wallet is actually handed, which is a different file.
     #
     # Everything above reads OUR copy. A wallet reads GLEECBTC/coins, and the

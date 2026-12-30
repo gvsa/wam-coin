@@ -631,17 +631,17 @@ CHECKS = [
      [sys.executable, "scripts/check_electrum.py",
       "--node", "169.58.159.165", "--network", "mainnet",
       "electrum.wamcoin.org", "electrum2.wamcoin.org"], 200),
-    # Its own row, because this one is not ours: cup runs it in Seoul, on a
-    # machine we hold no ssh on and should not. A reboot of his must not redden
-    # the row that judges ours -- a red line nobody can act on is how people
-    # learn to ignore red lines. It still has to be able to fail: electrums/WAM
-    # advertises this endpoint, so a wallet told a wrong balance by it was sent
-    # there by us. The action on this line is to tell the operator, or to take
-    # the endpoint out of the entry.
+    # Their own row, because these are not ours: cup runs one, in Seoul, and
+    # Jeeves runs the other, on machines we hold no ssh on and should not. A
+    # reboot of theirs must not redden the row that judges ours -- a red line
+    # nobody can act on is how people learn to ignore red lines. It still has to
+    # be able to fail: electrums/WAM advertises both, so a wallet told a wrong
+    # balance by either was sent there by us. The action on this line is to tell
+    # the operator, or to take the endpoint out of the entry.
     ("a server we do not own agrees",
      [sys.executable, "scripts/check_electrum.py",
       "--node", "169.58.159.165", "--network", "mainnet",
-      "wam.zcd.lol"], 150),
+      "wam.zcd.lol", "wamcoin.vslabs.co.in"], 150),
     ("deployed code is origin/main",
      ["bash", "scripts/check_deployed_code.sh"] + ALL_IPS, 300),
     ("the same keys get a shell everywhere",

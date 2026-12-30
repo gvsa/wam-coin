@@ -1703,16 +1703,24 @@ int Run(int argc, char** argv)
             // this. A build that speaks TLS and still prints the stunnel
             // recipe is telling somebody to work around a feature they
             // already have.
+            //
+            // And it has to match the pool it is given for: see TlsAddress.
+            const std::string known = wam::TlsAddress(opt.host);
+            const std::string use = known.empty()
+                ? "stratum+ssl://" + opt.host + ":<port>" : known;
             if (wam::Transport::Available()) {
-                Warn("  This build speaks TLS: the pool offers it on 3336, so "
-                     "use");
-                Warn("    -o stratum+ssl://" + opt.host + ":3336");
+                Warn("  This build speaks TLS, so use");
+                Warn("    -o " + use);
             } else {
-                Warn("  This build has no TLS. The pool offers it on 3336; "
-                     "terminate it");
-                Warn("  beside the miner (stunnel or socat) and point -o at "
-                     "127.0.0.1.");
-                Warn("  miner/README.md has the two commands.");
+                Warn("  This build has no TLS. Terminate it beside the miner "
+                     "(stunnel or socat)");
+                Warn("  and point -o at 127.0.0.1. miner/README.md has the two "
+                     "commands, for");
+                Warn("    " + use);
+            }
+            if (known.empty()) {
+                Warn("  with the port the pool's own page names for TLS, if it "
+                     "has one.");
             }
         }
     }

@@ -34,6 +34,7 @@
 
 const assert = require('assert');
 const { nextHalvingHeight, SUBSIDY_HALVING_INTERVAL } = require('../lib/constants');
+const Collector = require('../lib/collector');
 
 const GRN = '\x1b[32m', RED = '\x1b[31m', BLD = '\x1b[1m', OFF = '\x1b[0m';
 let pass = 0;
@@ -108,6 +109,32 @@ test('the countdown is never zero while the old subsidy is still paid', () => {
                 `height ${h} said one block to go and ${h + 1} pays the same`);
         }
     }
+});
+
+// HOW LONG THAT IS, WHICH IS A SECOND QUESTION.
+//
+// The difficulty is worked out over 24 blocks that hold 23 intervals, so a
+// block takes 120 * 24 / 23 seconds once it has settled. A countdown at the
+// 120 of the constant is a day short for every 23 it shows.
+const A_BLOCK = 120 * 24 / 23;
+const near = (got, blocks) => assert.ok(Math.abs(got - blocks * A_BLOCK) < 1,
+    `${blocks} blocks are ${Math.round(blocks * A_BLOCK)} s, and it says ${got}`);
+
+test('the time to the halving is at the pace the chain keeps, from the node', () => {
+    const e = Collector.prototype._emission.call({}, 72000, {
+        halving_interval: 200000, block_subsidy: 50, treasury_subsidy: 2.5,
+        miner_subsidy: 47.5, next_halving_height: 200001, blocks_until_halving: 128001 });
+    near(e.secondsUntilHalving, 128001);
+});
+
+test('and when the node cannot be asked', () => {
+    near(Collector.prototype._emission.call({}, 72000, null).secondsUntilHalving, 128001);
+});
+
+test('so are the time to the end of the treasury and to the next key', () => {
+    near(Collector.prototype._treasury.call({}, 100000, null).secondsRemaining, 300000);
+    near(Collector.prototype._randomx.call({}, 72000,
+        { blocks_until_rotation: 2048 }).secondsUntilRotation, 2048);
 });
 
 console.log();

@@ -459,7 +459,7 @@ and runs no market, and what you mine may never be worth anything. Mine
 because you want to hold the coin of a chain you can verify, not because you
 expect a market.
 
-Coins from a block cannot be spent for 100 blocks, about three hours. That is
+Coins from a block cannot be spent for 100 blocks, about 3.5 hours. That is
 consensus, not the pool.
 
 ## Which pool
@@ -646,7 +646,7 @@ nowhere else. Check it with `--check` before you start: if you paste an
 address from another chain, or one character wrong, the miner refuses by name
 rather than mining for hours into nothing.
 
-**A found block is immature for 100 blocks** -- about three hours -- before
+**A found block is immature for 100 blocks** -- about 3.5 hours -- before
 you can spend it. That is a consensus rule, not a delay we added, and it is
 the same rule for our pool.
 

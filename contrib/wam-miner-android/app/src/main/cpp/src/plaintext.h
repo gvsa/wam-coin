@@ -124,6 +124,21 @@ inline HostKind ClassifyHost(const std::string& host)
     return HostKind::Public;
 }
 
+// THE PORT A POOL ENCRYPTS ON IS THE POOL'S TO SAY.
+//
+// There is no standard one and no way to ask. Up to v0.1.18 the miner answered
+// every plaintext connection with "the pool offers it on 3336", which is true
+// of this project's own pool: on another one, a miner who did as the program
+// said reached a closed port. An address is given here only where it is known,
+// and an empty answer means that the pool's own page has to say.
+inline std::string TlsAddress(const std::string& host)
+{
+    std::string h;
+    h.reserve(host.size());
+    for (char c : host) h += (char)std::tolower((unsigned char)c);
+
+    return h == "pool.wamcoin.org" ? "stratum+ssl://" + h + ":3336" : "";
+}
 
 } // namespace wam
 

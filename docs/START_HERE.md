@@ -443,9 +443,9 @@ stats    3.41 kH/s   accepted 20  rejected 0  blocks 1
 |---|---|
 | A new block every | about 2 minutes |
 | Paid per block | 50 WAM (47.5 to miners) |
-| Halves every | 200,000 blocks — roughly 15 months |
+| Halves every | 200,000 blocks — about nine and a half months |
 | Ever created, at most | 22,000,000 WAM |
-| Rewards become spendable after | 100 blocks — about 3 hours |
+| Rewards become spendable after | 100 blocks — about three and a half hours |
 
 That last row surprises people. A mining reward is frozen for 100 blocks before
 it can be spent. Every coin that works this way does the same thing, for a

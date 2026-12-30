@@ -880,6 +880,8 @@ def build_changes() -> list[Change]:
              "test/functional/feature_wam_header_dos.py"),
             ("test/functional/feature_wam_seed_thrash.py",
              "test/functional/feature_wam_seed_thrash.py"),
+            ("test/functional/feature_wam_wallet_crash.py",
+             "test/functional/feature_wam_wallet_crash.py"),
         ]))
 
     # -----------------------------------------------------------------------
@@ -1864,6 +1866,8 @@ MAGIC_BYTES = {
                     "    'feature_wam_pow.py',\n"
                     "    'feature_wam_randomx_epoch.py',\n"
                     "    'feature_wam_header_dos.py',\n"
+                    "    'feature_wam_seed_thrash.py',\n"
+                    "    'feature_wam_wallet_crash.py',\n"
                     "    # vv Tests less than 5m vv\n"),
             ),
         ]))
@@ -3529,6 +3533,75 @@ MAGIC_BYTES = {
                             '    const QString translation_path{":/qt-translations/"};\n'
                             '#elif (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))\n'
                             '    const QString translation_path{QLibraryInfo::location(QLibraryInfo::TranslationsPath)};\n',
+            ),
+        ],
+    ))
+
+    changes.append(Change(
+        id="WAM-037",
+        title="A computer that dies in the middle of a reorganisation",
+        rationale=(
+            "The wallet writes what a reorganisation did to its transactions at "
+            "once. How far it has read the chain it writes only when the node "
+            "writes the chain state: at a clean shutdown, and otherwise about "
+            "once a day. A computer that stops in between wakes up on the block "
+            "that lost, with a wallet that has already let that block go.\n\n"
+            "Two things followed. The wallet believed it had read the block, so "
+            "a block that stayed in the chain after all was missing from the "
+            "balance until somebody ran rescanblockchain, and nothing said so. "
+            "And a block that was taken off a second time failed an assertion in "
+            "AddToWallet, wallet.cpp:1108, which stopped the node on that start "
+            "and on every one after it.\n\n"
+            "It takes a miner, a lost race and a hard stop. Two blocks competed "
+            "for one height here twenty-two times in the thirty days before this "
+            "was written.\n\n"
+            "Upstream has repaired both since the release this chain is built "
+            "on: #31757 lets a reward be given up twice, and #30221 writes how "
+            "far the wallet has read whenever a block is taken off. This is "
+            "those two, with two differences. The note is written before the "
+            "transactions and not after them, so there is no moment at which a "
+            "stop leaves the old state behind. And whatever is given up already "
+            "stays given up, not the reward alone: with #31757's line a payment "
+            "in that block which its owner had abandoned by hand still failed "
+            "the assertion. Both halves are needed, because the second is what "
+            "opens a wallet that an older release left in that state.\n\n"
+            "test/functional/feature_wam_wallet_crash.py holds each of them "
+            "down. Not consensus."),
+        edits=[
+            Edit(
+                file="src/wallet/wallet.cpp",
+                description="note how far back the chain has gone before anything else",
+                marker="WAM: first how far back the chain has gone",
+                anchor="    m_last_block_processed = *Assert(block.prev_hash);\n"
+                       "\n"
+                       "    int disconnect_height = block.height;\n",
+                replacement=(
+                    "    m_last_block_processed = *Assert(block.prev_hash);\n"
+                    "\n"
+                    "    // WAM: first how far back the chain has gone, then the rest. What is\n"
+                    "    // written below is on the disk at once and the chain state is not, so a\n"
+                    "    // computer that stops now wakes up on this block again. This note is what\n"
+                    "    // makes the wallet read it again.\n"
+                    "    CBlockLocator parent;\n"
+                    "    chain().findBlock(m_last_block_processed, FoundBlock().locator(parent));\n"
+                    "    if (!parent.IsNull()) WalletBatch(GetDatabase()).WriteBestBlock(parent);\n"
+                    "\n"
+                    "    int disconnect_height = block.height;\n"),
+            ),
+            Edit(
+                file="src/wallet/wallet.cpp",
+                description="what the wallet has given up already stays given up",
+                marker="WAM: a block can be taken off twice",
+                anchor="    for (const CTransactionRef& ptx : Assert(block.data)->vtx) {\n"
+                       "        SyncTransaction(ptx, TxStateInactive{});\n",
+                replacement=(
+                    "    for (const CTransactionRef& ptx : Assert(block.data)->vtx) {\n"
+                    "        // WAM: a block can be taken off twice, when the computer stopped in\n"
+                    "        // between. What the wallet gave up the first time stays given up;\n"
+                    "        // anything else fails an assertion in AddToWallet and stops the node.\n"
+                    "        const auto known = mapWallet.find(ptx->GetHash());\n"
+                    "        const bool given_up = known != mapWallet.end() && known->second.isAbandoned();\n"
+                    "        SyncTransaction(ptx, TxStateInactive{/*abandoned=*/given_up});\n"),
             ),
         ],
     ))

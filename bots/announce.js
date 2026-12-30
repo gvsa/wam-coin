@@ -132,6 +132,11 @@ function hashrate(hs) {
     return `${hs.toFixed(2)} ${units[i]}`;
 }
 
+// What a block takes once the difficulty has settled, which is what a number of
+// blocks is worth in time. 120 is what the chain aims for; it measures 24
+// blocks that hold 23 intervals (WAM_DGW_PAST_BLOCKS in wam-params.h).
+const SECONDS_PER_BLOCK = 120 * 24 / 23;
+
 function duration(seconds) {
     if (!Number.isFinite(seconds) || seconds <= 0) return '—';
     const d = Math.floor(seconds / 86400);
@@ -231,7 +236,7 @@ function heartbeat(s, cfg) {
         lines.push(`${b('Emission')}      complete — miners are paid by fees alone`);
     } else if (sup.blocks_until_halving > 0) {
         lines.push(`${b('Next halving')}  in ${num(sup.blocks_until_halving)} blocks ` +
-                   `(${duration(sup.blocks_until_halving * 120)})`);
+                   `(${duration(sup.blocks_until_halving * SECONDS_PER_BLOCK)})`);
     }
 
     const rx = s.randomx;

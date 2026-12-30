@@ -102,6 +102,127 @@ def num(s: str) -> int:
 
 
 # ---------------------------------------------------------------------------
+# A number of blocks, and the time written beside it
+# ---------------------------------------------------------------------------
+#
+# THE CLAIM IS THE TWO TOGETHER, AND NOT A WORD NEAR THEM.
+#
+# How long N blocks take follows from N. So this does not look for "halving"
+# or for a tilde: it reads a number of blocks with a length of time beside it,
+# in digits or in words, in English or in Arabic, and works the time out.
+# Looking for one spelling let the guide for beginners say "Halves every |
+# 200,000 blocks -- roughly 15 months", in two languages, for four months.
+#
+# A time is right when it is the true one rounded the way it is written: 3.48
+# hours are "3.5 hours", and "three and a half", and also "about three".
+
+MONTH = 365.2425 * 86400 / 12
+UNITS = [                                  # seconds, name, spelling, the dual
+    (60, "minutes", "minutes?|دقيقة|دقائق", "دقيقتين|دقيقتان"),
+    (3600, "hours", "hours?|ساعة|ساعات", "ساعتين|ساعتان"),
+    (86400, "days", "days?|يوما?|ايام", "يومين|يومان"),
+    (7 * 86400, "weeks", "weeks?|اسبوعا?|اسابيع", "اسبوعين|اسبوعان"),
+    (MONTH, "months", "months?|شهرا?|اشهر", "شهرين|شهران"),
+    (12 * MONTH, "years", "years?|سنة|سنوات|عاما?|اعوام", "سنتين|سنتان|عامين|عامان"),
+]
+
+
+def _number_words():
+    en = ("one two three four five six seven eight nine ten eleven twelve "
+          "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
+    words = {w: i for i, w in enumerate(en, 1)}
+    for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty "
+                          "ninety".split(), 2):
+        words[w] = 10 * i
+        words.update({f"{w}-{one}": 10 * i + n for n, one in enumerate(en[:9], 1)})
+    ones = {3: "ثلاث", 4: "اربع", 5: "خمس", 6: "ست", 7: "سبع", 8: "ثماني", 9: "تسع"}
+    tens = {20: "عشر", 30: "ثلاث", 40: "اربع", 50: "خمس", 60: "ست", 70: "سبع",
+            80: "ثمان", 90: "تسع"}
+    ar = {"عشر": 10, "عشرة": 10, "احد عشر": 11, "احدي عشرة": 11,
+          "اثنا عشر": 12, "اثني عشر": 12, "اثنتا عشرة": 12, "اثنتي عشرة": 12}
+    for n, w in ones.items():
+        ar.update({w: n, w + "ة": n, w + "ة عشر": 10 + n, w + " عشرة": 10 + n})
+    for n, w in tens.items():
+        for end in ("ون", "ين"):
+            ar[w + end] = n
+            ar.update({f"{o}{f} و{w}{end}": n + k
+                       for k, o in ones.items() for f in ("", "ة")})
+    return {**words, **ar}
+
+
+NUMBER_WORDS = _number_words()
+_TIME = re.compile(
+    r"(?<![\w.])(?:(?P<n>\d[\d,]*(?:\.\d+)?|"
+    + "|".join(sorted(NUMBER_WORDS, key=len, reverse=True))
+    + r")(?P<half>\s*½| and a half)?[\s-]*(?:"
+    + "|".join(f"(?P<u{i}>{u[2]})" for i, u in enumerate(UNITS)) + r")"
+    + "|" + "|".join(f"(?P<d{i}>{u[3]})" for i, u in enumerate(UNITS))
+    + r")(?!\w)(?P<after>\s+ونصف)?", re.I)
+_BLOCKS = re.compile(r"(?<![\w.])(\d[\d,']*)[\s-]*(?:blocks?|كتلة|كتل)(?!\w)"
+                     r"|(?:height|block|الارتفاع|الكتلة|السجل)(?:\s+رقم)?"
+                     r"\s+(\d[\d,']*)", re.I)
+
+
+def fold(text: str) -> str:
+    """One spelling for what is read as one: no markup, no vowel marks, one
+    kind of digit."""
+    text = re.sub(r"[*_`|]+", " ", re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"[\u0640\u064b-\u0652\u0670]", "", text)
+    return text.translate(str.maketrans("أإآٱى٠١٢٣٤٥٦٧٨٩٬٫", "اااا\u064a0123456789,."))
+
+
+# What stands between a number of blocks and a time that is not theirs: the end
+# of the sentence, another block, a rate ("720 blocks a day, and ..."), or "in",
+# which tells what the chain did once ("900 blocks in 79 hours").
+_ANOTHERS = re.compile(r"[.;!?؛؟]|\bblocks?\b|كتلة|كتل|الكتلة|\bin\s*$"
+                       r"|^\s*(?:an?|per|every|each)\s", re.I)
+# Fifty blocks may take half as long again as the average says, and nine take
+# any time at all. Below this a time is something that was measured.
+FEW_BLOCKS = 50
+
+
+def wrong_durations(line: str, seconds_a_block: float, after: str = ""):
+    """(blocks, the time as written, the true one, its unit) for each number
+    of blocks on the line whose time is not that many blocks long. `after` is
+    the line that follows, for a sentence that goes on there."""
+    if re.match(r"\s*(?:\||#)", line) or re.match(r"\s*(?:\||#|[-*+]\s|\d+\.\s)", after):
+        after = ""                      # a row, a heading or an item ends here
+    text = fold(line)
+    own = len(text)
+    text += " " + fold(after)
+    times = [m for m in _TIME.finditer(text)
+             if not re.match(r"[\s-]*blocks?\b", text[m.end():], re.I)]
+    for b in _BLOCKS.finditer(text):
+        if b.start() >= own or num(b.group(1) or b.group(2)) < FEW_BLOCKS:
+            continue
+        beside = None
+        for m in times:
+            if m.start() >= b.end():
+                between = text[b.end():m.start()]
+                if len(between) <= 40 and not _ANOTHERS.search(between):
+                    beside = m
+                break
+            if re.fullmatch(r"\s*\(\s*", text[m.end():b.start()]):
+                beside = m
+                break
+        if beside is None:
+            continue
+        g = beside.groupdict()
+        i = next(i for i in range(len(UNITS)) if g[f"u{i}"] or g[f"d{i}"])
+        said, step = 2.0, 1.0
+        if g["n"]:
+            word = g["n"].lower()
+            said = float(NUMBER_WORDS.get(word) or word.replace(",", ""))
+            step = 10.0 ** -len(word.partition(".")[2])
+        if g["half"] or g["after"]:
+            said, step = said + 0.5, 0.5
+        true = num(b.group(1) or b.group(2)) * seconds_a_block / UNITS[i][0]
+        if abs(said - true) > step / 2 + 1e-6:
+            yield (num(b.group(1) or b.group(2)), beside.group(0).strip(),
+                   true, UNITS[i][1])
+
+
+# ---------------------------------------------------------------------------
 # What the repository actually contains
 # ---------------------------------------------------------------------------
 
@@ -174,6 +295,7 @@ def emission():
         out.update({
             "equilibrium": eq,
             "blocks_per_day": 86400 / eq,
+            "shares": [subsidy * share / 1e10 for share in (pct, 100 - pct, 100)],
             "halving_months": interval * eq / month,
             "emission_years": last_paying_height * eq / year,
             "maturity_hours": (maturity * eq / 3600) if maturity else None,
@@ -432,9 +554,23 @@ def main() -> int:
                         r"\*{0,2}([\d.]+)\s*(?:s\b|second)", re.I),
              e["equilibrium"], 0.1, "seconds a block at equilibrium"),
         ]
+        # What a day of blocks pays, to the treasury, to miners and together.
+        a_day = [e["blocks_per_day"] * wam for wam in e["shares"]]
+        per_day = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*WAM\s+(?:a|per)\s+day", re.I)
         for rel in docs:
-            text = read(ROOT / rel)
-            for i, line in enumerate(text.splitlines(), 1):
+            lines = read(ROOT / rel).splitlines()
+            for i, line in enumerate(lines, 1):
+                for m in per_day.finditer(fold(line)):
+                    got = float(m.group(1).replace(",", ""))
+                    if min(abs(got - w) / w for w in a_day) > 0.01:
+                        bad(f"{rel}:{i} states {m.group(1)} WAM a day; "
+                            f"{e['blocks_per_day']:.0f} blocks a day pay "
+                            + ", ".join(f"{w:,.0f}" for w in a_day))
+                for blocks, said, true, unit in wrong_durations(
+                        line, e["equilibrium"], "".join(lines[i:i + 1])):
+                    bad(f"{rel}:{i} puts {blocks:,} blocks at \"{said}\"; at "
+                        f"{e['equilibrium']:.4f} s a block they take "
+                        f"{true:.2f} {unit}")
                 # The pipes go before the match, for the same reason as
                 # _flat() in check_published_claims.py: every one of these
                 # figures lives in a markdown table, with the claim in one

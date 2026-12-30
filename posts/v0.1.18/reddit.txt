@@ -1,0 +1,65 @@
+REDDIT -- a self post from u/WAMCoinCore, posted by hand. Reddit joins lines
+that are one newline apart, so a line that must stand alone has a blank line
+after it or begins with `* `. Paste it as it is.
+
+After the files are on wamcoin.org and signed, not before.
+
+TITLE
+=================================================
+WAM Coin v0.1.18: we attacked it ourselves first, and macOS is back
+
+BODY
+=================================================
+**If you run a pool, update it today.** In v0.1.17 one miner can stop every payment, two copies of the pool can pay the same debt twice, and one address can keep everybody else's shares from being looked at. None of that works against this release.
+
+**Miners, update as well.** In v0.1.17 a pool can write over what your terminal shows, and in many terminals put an address of its own in your clipboard. On Windows another account of the same computer can run its code in your miner.
+
+Node, miner and wallet, for Linux, Windows and macOS. No consensus rule changes. WAM is Bitcoin Core v28.1 with RandomX proof of work, so it mines on an ordinary CPU.
+
+**We attacked it first**
+
+Every fix has a test, and a test is written by the hand that wrote the fix. So we attacked this release ourselves as well: a real node on a private chain, a real Redis, the real pool and miner, and the files people download. Twenty-seven attacks, each of them against v0.1.17 too. Ten repairs came out of it, four of them to fixes this release already carried.
+
+The attacks and the numbers: https://gitlab.com/WAMCoin/wam-lab
+
+**For pools**
+
+* Two spellings of one bech32 address are one miner. They held two balances, and the node refuses a payment that carries both, so nobody was paid.
+
+* What to pay is decided after the right to pay is taken. Two pool processes could pay the same balances.
+
+* A share is counted once. When a block left the chain the same share could be handed in again, and it was paid twice out of the other miners' part.
+
+* One address, or two hundred, cannot take the verification queue.
+
+**For miners**
+
+* What a pool says is shown and not carried out. The words it refuses with could hold commands to your terminal.
+
+* The Windows miner looked for a settings file at the root of the drive, where every account of the computer may make a folder, and loaded the library that file named. It reads none now.
+
+* A solo miner gives its threads a better template when the node has one, so transactions that arrive between two blocks are included.
+
+* A pool that accepts the connection and closes it is called again after 2, 4, 8 and 16 seconds, not without pause.
+
+**Downloads**
+
+* https://wamcoin.org/downloads/v0.1.18/
+
+macOS is back, for Apple Silicon. Check the signature before you run anything.
+
+Everything that changed:
+
+* https://gitlab.com/WAMCoin/wam-coin/-/tags/v0.1.18
+
+**The source is in three places, at three companies**
+
+* https://gitlab.com/WAMCoin/wam-coin
+
+* https://github.com/WAMcoin-official/wamcore
+
+* https://gitea.com/WAMCoin/wam-coin
+
+https://wamcoin.org and https://wamcoin.net
+
+Questions: https://discord.gg/Gxvmrjy9Qb

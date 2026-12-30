@@ -284,7 +284,7 @@ static constexpr int64_t WAM_PREMINE_TRANCHE_AMOUNT = 400'000 * WAM_COIN;
 // The first tranche used to be liquid at genesis, described as working capital
 // for listings, audits and infrastructure. That justification does not survive
 // looking at the other half of the design: the 5% treasury pays from block 1
-// and delivers 750,000 WAM over roughly eighteen months, and *that* is the
+// and delivers 750,000 WAM over roughly nineteen months, and *that* is the
 // operating money. The reserve was never needed for it.
 //
 // So the only thing an unlocked tranche bought was 400,000 WAM that the founder
@@ -374,7 +374,7 @@ static constexpr int WAM_COINBASE_MATURITY = 100;
 // ---------------------------------------------------------------------------
 
 /**
- * Length of a RandomX key epoch in blocks. Every 2048 blocks (~2.8 days) the
+ * Length of a RandomX key epoch in blocks. Every 2048 blocks (~3.0 days) the
  * RandomX key changes, which forces every miner and pool to rebuild the
  * 2 GiB dataset. This is what keeps the algorithm hostile to fixed-function
  * ASICs while remaining cheap for CPUs.

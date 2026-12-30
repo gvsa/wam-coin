@@ -718,6 +718,12 @@ run "the checker's hash is the checker's" "$PY" scripts/check_checker_hash.py
 run "figures about ourselves are measured" \
     "$PY" scripts/check_published_counts.py
 
+# That check also reads a number of blocks beside a time and works the time out
+# at 125.2 s a block, in English and in Arabic. This is what it has to refuse
+# and what it has to let be.
+run "a number of blocks beside a time is worked out" \
+    "$PY" scripts/test/test_published_durations.py
+
 # And the claims nothing can check, because they are about the future. Until
 # 2026-10-04 the front page said the founder's mining addresses "will be
 # published here" and that his share of the hash rate would fall "so you can

@@ -280,7 +280,7 @@ Check it rather than believe it, from any node:
     wam-cli scantxoutset start '["addr(WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE)"]'
 
 At height 19,371 that returned 10,760 unspent outputs totalling
-26,927.24421040 WAM. One output per block, and it accrues 1,800 WAM per day.
+26,927.24421040 WAM. One output per block, and it accrues about 1,725 WAM per day.
 
 **Every coin that has ever left the treasury is a bounty or one test coin.**
 This paragraph said "the treasury has never moved a coin since block 1", and

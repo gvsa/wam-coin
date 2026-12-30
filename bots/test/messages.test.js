@@ -112,7 +112,9 @@ test('a heartbeat', () => {
     assert.ok(out.includes('<b>Hashrate</b>      1.50 kH/s'));
     assert.ok(out.includes('<b>Block reward</b>  50.00 WAM  (47.50 miner + 2.50 treasury)'));
     assert.ok(out.includes('<b>Supply</b>        61,700 / 22,000,000  (0.28%)'));
-    assert.ok(out.includes('<b>Next halving</b>  in 198,766 blocks'));
+    // At 125.2 s a block, which is what this chain settles at, and not at the
+    // 120 s that it aims for: those make it 276 days.
+    assert.ok(out.includes('<b>Next halving</b>  in 198,766 blocks (~288 days)'), out);
     assert.ok(out.includes('<b>RandomX key</b>   rotates in 40 blocks'));
     assert.ok(out.endsWith('https://explorer.wamcoin.org'));
 });

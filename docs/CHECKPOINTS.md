@@ -41,10 +41,9 @@ from a single node, and why it requires the block to be buried.
    is not evidence. A node can be on a fork and report it with complete
    confidence, because from the inside a fork looks exactly like the chain.
 
-2. **At least 1,000 blocks of burial** — about 33 hours at a two-minute
-   target. A checkpoint that could still be reorganised out from under the
-   release is a checkpoint on a guess. `--bury` can be raised, never
-   quietly lowered.
+2. **At least 1,000 blocks of burial** — about 35 hours. A checkpoint that
+   could still be reorganised out from under the release is a checkpoint on
+   a guess. `--bury` can be raised, never quietly lowered.
 
 3. **Never on the day of a release.** Generate the entry, read it, sleep,
    and check it again against a node the next morning. There is no situation

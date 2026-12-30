@@ -53,6 +53,10 @@ module.exports = {
     DEVFEE_LAST_HEIGHT: 400000,
 
     POW_TARGET_SPACING: 120,
+    // What a block takes once the difficulty has settled, which is what a
+    // number of blocks is worth in time. 120 is what the chain aims for; it
+    // measures 24 blocks that hold 23 intervals (WAM_DGW_PAST_BLOCKS).
+    SECONDS_PER_BLOCK: 120 * 24 / 23,
     // The consensus constant. A coinbase is SPENDABLE one block later, at
     // depth 101: Core's wallet asks for (COINBASE_MATURITY + 1) - depth.
     // Anything deciding whether a coin can move must use the second number.
