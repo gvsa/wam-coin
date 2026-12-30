@@ -9,6 +9,7 @@
 #      bash scripts/build_openssl.sh --target linux
 #      bash scripts/build_openssl.sh --target mingw64
 #      bash scripts/build_openssl.sh --target macos-arm64
+#      bash scripts/build_openssl.sh --target linux-aarch64
 #
 #  It prints the install prefix on the last line. Nothing else goes to stdout,
 #  so a caller can read it:
@@ -117,6 +118,8 @@ done
 case "$TARGET" in
     linux)
         CONFIG_TARGET="linux-x86_64"; CROSS="" ;;
+    linux-aarch64)
+        CONFIG_TARGET="linux-aarch64"; CROSS="aarch64-linux-gnu-" ;;
     mingw64)
         CONFIG_TARGET="mingw64";      CROSS="x86_64-w64-mingw32-" ;;
     macos-arm64)
