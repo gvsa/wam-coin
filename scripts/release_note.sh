@@ -9,6 +9,7 @@
 #      bash scripts/release_note.sh --platform linux       --version v0.1.8
 #      bash scripts/release_note.sh --platform windows     --version v0.1.8
 #      bash scripts/release_note.sh --platform macos-arm64 --version v0.1.8
+#      bash scripts/release_note.sh --platform linux-arm64 --version v0.1.8
 #
 #      --with-gui      this release has a wallet, so the note names its file
 #      --part wallet   the note that goes in the wallet's own archive
@@ -68,6 +69,14 @@ case "$PLATFORM" in
         BUILT="Compiled on Ubuntu 22.04, on a machine of this project. It runs on any 64-bit
 Intel or AMD processor and needs nothing installed beyond glibc 2.35 or newer:
 Ubuntu 22.04, Debian 12, or anything of that age. DEPENDENCIES.txt has the
+measurements."
+        ;;
+    linux-arm64)
+        TRIPLET="aarch64-linux-gnu"; EXT="tar.gz"; SYSTEM="Linux"
+        BUILT="Cross-compiled on Linux, on a machine of this project, and then run on
+64-bit ARM. It runs on ARMv8-A or newer (such as Raspberry Pi 4 or ARM
+servers) and needs nothing installed beyond glibc 2.35 or newer: Ubuntu
+22.04, Debian 12, or anything of that age. DEPENDENCIES.txt has the
 measurements."
         ;;
     windows)
@@ -143,7 +152,7 @@ if [ "$PART" = "wallet" ]; then
     else
         printf '\nOPEN IT\n-------\n  ./bin/wam-qt\n'
     fi
-    [ "$PLATFORM" = "linux" ] && cat <<'TXT'
+    { [ "$PLATFORM" = "linux" ] || [ "$PLATFORM" = "linux-arm64" ]; } && cat <<'TXT'
 
 The libraries it needs are in lib/, beside bin/. Keep the two together.
 TXT
