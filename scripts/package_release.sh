@@ -7,11 +7,14 @@
 # ===========================================================================
 #
 #      bash scripts/package_release.sh [--version v0.1.0]
+#      bash scripts/package_release.sh [--arch aarch64] [--version v0.1.0]
 #
 #  Produces, under out/release/:
 #
 #      wam-coin-<version>-x86_64-linux-gnu.tar.gz   node, cli, tools, wallet
 #      wam-miner-<version>-x86_64-linux-gnu.tar.gz  the reference miner
+#      wam-coin-<version>-aarch64-linux-gnu.tar.gz  (with --arch aarch64)
+#      wam-miner-<version>-aarch64-linux-gnu.tar.gz (with --arch aarch64)
 #      SHA256SUMS                                   for both
 #
 #  PORTABILITY IS THE WHOLE POINT
@@ -93,18 +96,54 @@ TREE="${TREE:-$BUILD_BASE/wam-core}"
 WORK="${WORK:-$BUILD_BASE/release}"
 OUT="${OUT:-$REPO/out/release}"
 JOBS="${JOBS:-$(nproc)}"
-PLATFORM="x86_64-linux-gnu"
-
-# The baseline every x86-64 CPU made since 2003 supports. RandomX picks up
-# AES-NI and AVX2 at runtime regardless.
-PORTABLE_FLAGS="-O3 -mtune=generic"
+TARGET_ARCH="${TARGET_ARCH:-}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --arch)    TARGET_ARCH="${2:-}"; shift 2 ;;
+        --arch=*)  TARGET_ARCH="${1#--arch=}"; shift 1 ;;
         --version) VERSION="$2"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
+
+if [ -z "$TARGET_ARCH" ]; then
+    case "${HOST:-}" in
+        aarch64-linux-gnu) TARGET_ARCH="aarch64" ;;
+        x86_64-pc-linux-gnu|x86_64-linux-gnu|"") TARGET_ARCH="x86_64" ;;
+        *) printf 'unsupported HOST: %s\n' "$HOST" >&2; exit 2 ;;
+    esac
+fi
+
+case "$TARGET_ARCH" in
+    x86_64)
+        PLATFORM="x86_64-linux-gnu"
+        HOST_TRIPLET="x86_64-pc-linux-gnu"
+        CROSS_PREFIX=""
+        RX_ARCH="x86-64"
+        OSSL_TARGET="linux"
+        PORTABLE_FLAGS="-O3 -mtune=generic"
+        NOTE_PLATFORM="linux"
+        ;;
+    aarch64|arm64)
+        TARGET_ARCH="aarch64"
+        PLATFORM="aarch64-linux-gnu"
+        HOST_TRIPLET="aarch64-linux-gnu"
+        CROSS_PREFIX="aarch64-linux-gnu-"
+        RX_ARCH="armv8-a"
+        OSSL_TARGET="linux-aarch64"
+        PORTABLE_FLAGS="-O3 -march=armv8-a"
+        NOTE_PLATFORM="linux-arm64"
+        ;;
+    *)
+        printf 'unsupported target architecture: %s (expected x86_64 or aarch64)\n' "$TARGET_ARCH" >&2
+        exit 2
+        ;;
+esac
+
+HOST_ARCH="$(uname -m)"
+IS_CROSS=0
+[ "$TARGET_ARCH" != "$HOST_ARCH" ] && IS_CROSS=1
 
 [ -n "$VERSION" ] || VERSION="v0.1.0-$(date -u +%Y%m%d)"
 
@@ -157,22 +196,32 @@ step "2. RandomX, rebuilt for the baseline"
 RX_SRC="${RX_SRC:-$BUILD_BASE/randomx}"
 [ -d "$RX_SRC" ] || fail "RandomX sources not found at $RX_SRC"
 
-RX_BUILD="$WORK/randomx"
+RX_BUILD="$WORK/randomx-$TARGET_ARCH"
 # Always asked of make, which rebuilds what is older than its source. This ran
 # only when no library was there, so a machine that had packaged a release in
 # August linked that August's library in December -- built before the assembly
 # carried its stack note -- and the v0.1.17 miner shipped with an executable
 # stack that v0.1.13 to v0.1.16 did not have.
 mkdir -p "$RX_BUILD"
+if [ "$IS_CROSS" = "1" ]; then
+    RX_CMAKE_ARGS=(
+        -DCMAKE_SYSTEM_NAME=Linux
+        -DCMAKE_SYSTEM_PROCESSOR="$TARGET_ARCH"
+        -DCMAKE_C_COMPILER="${CROSS_PREFIX}gcc"
+        -DCMAKE_CXX_COMPILER="${CROSS_PREFIX}g++"
+    )
+else
+    RX_CMAKE_ARGS=()
+fi
 (
     cd "$RX_BUILD"
-    cmake "$RX_SRC" -DARCH=x86-64 -DCMAKE_BUILD_TYPE=Release > /tmp/wam_rx_cmake.log 2>&1 \
+    cmake "$RX_SRC" -DARCH="$RX_ARCH" -DCMAKE_BUILD_TYPE=Release "${RX_CMAKE_ARGS[@]}" > /tmp/wam_rx_cmake.log 2>&1 \
         || { tail -20 /tmp/wam_rx_cmake.log; exit 1; }
     make -j"$JOBS" randomx > /tmp/wam_rx_make.log 2>&1 \
         || { tail -20 /tmp/wam_rx_make.log; exit 1; }
 ) || fail "could not build a portable RandomX -- see /tmp/wam_rx_make.log"
 [ -f "$RX_BUILD/librandomx.a" ] || fail "the portable RandomX build produced no library"
-ok "librandomx.a  ARCH=x86-64, not native"
+ok "librandomx.a  ARCH=$RX_ARCH, not native"
 
 # ---------------------------------------------------------------------------
 step "3. the miner, rebuilt for the baseline"
@@ -217,20 +266,25 @@ step "3. the miner, rebuilt for the baseline"
 # the whole point. A platform that silently shipped without TLS is how this
 # started.
 OSSL_PREFIX="$(BUILD_DIR="$WORK" JOBS="$JOBS" \
-    bash "$REPO/scripts/build_openssl.sh" --target linux \
+    bash "$REPO/scripts/build_openssl.sh" --target "$OSSL_TARGET" \
     2> /tmp/wam_openssl_release.log | tail -1)"
 [ -n "$OSSL_PREFIX" ] && [ -f "$OSSL_PREFIX/lib/libssl.a" ] \
     || { tail -25 /tmp/wam_openssl_release.log
          fail "the pinned OpenSSL did not build -- see /tmp/wam_openssl_release.log"; }
 ok "OpenSSL       $(basename "$OSSL_PREFIX"), static, no-asm"
 
-MINER_OUT="$WORK/wam-miner"
+MINER_OUT="$WORK/wam-miner-$TARGET_ARCH"
+MINER_RUN_TEST=1
+[ "$IS_CROSS" = "1" ] && MINER_RUN_TEST=0
+
+CXX="${CROSS_PREFIX}g++" \
 RANDOMX_INCLUDE="$RX_SRC/src" \
 RANDOMX_LIB="$RX_BUILD/librandomx.a" \
 CXXFLAGS="$PORTABLE_FLAGS" \
 OPENSSL_PREFIX="$OSSL_PREFIX" \
 WAM_MINER_TLS=1 \
 WAM_MINER_TLS_STATIC=1 \
+RUN_SELF_TEST="$MINER_RUN_TEST" \
 OUT="$MINER_OUT" \
     bash "$REPO/miner/build.sh" > /tmp/wam_miner_release.log 2>&1 \
     || { tail -25 /tmp/wam_miner_release.log; fail "the portable miner build failed"; }
@@ -249,9 +303,13 @@ grep -q "OpenSSL linked statically" /tmp/wam_miner_release.log \
      without TLS, or asking a downloader for a library it does not carry."; }
 ok "TLS           in the published binary, statically linked"
 
-"$MINER_OUT" --self-test --no-colour > /tmp/wam_miner_selftest.log 2>&1 \
-    || { tail -20 /tmp/wam_miner_selftest.log; fail "the release miner fails its own self-test"; }
-ok "self-test     passed on the release binary"
+if [ "$IS_CROSS" = "0" ]; then
+    "$MINER_OUT" --self-test --no-colour > /tmp/wam_miner_selftest.log 2>&1 \
+        || { tail -20 /tmp/wam_miner_selftest.log; fail "the release miner fails its own self-test"; }
+    ok "self-test     passed on the release binary"
+else
+    printf '  \033[33mnote\033[0m  cross-build (%s): skipping --self-test on %s host (run on ARM64 hardware)\n' "$PLATFORM" "$HOST_ARCH"
+fi
 
 # AND THE SAME QUESTION THE OTHER TWO PLATFORMS ARE ASKED.
 #
@@ -260,10 +318,14 @@ ok "self-test     passed on the release binary"
 # identical check the Windows and macOS runners make on theirs. Three
 # platforms answering one question is the thing that was missing when all
 # three shipped without TLS for different reasons and nothing compared them.
-bash "$REPO/scripts/check_miner_tls.sh" "$MINER_OUT" > /tmp/wam_miner_tls.log 2>&1 \
-    || { cat /tmp/wam_miner_tls.log
-         fail "the release miner does not speak TLS, or found no trust store"; }
-ok "TLS           proven on the binary, not inferred from its size"
+if [ "$IS_CROSS" = "0" ]; then
+    bash "$REPO/scripts/check_miner_tls.sh" "$MINER_OUT" > /tmp/wam_miner_tls.log 2>&1 \
+        || { cat /tmp/wam_miner_tls.log
+             fail "the release miner does not speak TLS, or found no trust store"; }
+    ok "TLS           proven on the binary, not inferred from its size"
+else
+    printf '  \033[33mnote\033[0m  cross-build (%s): skipping runtime check_miner_tls.sh on %s host\n' "$PLATFORM" "$HOST_ARCH"
+fi
 
 # ---------------------------------------------------------------------------
 step "4. assembling"
@@ -292,11 +354,11 @@ if [ "$HAVE_GUI" = "1" ]; then
     mkdir -p "$WALLET_DIR/bin"
     cp "$TREE/src/qt/wam-qt" "$WALLET_DIR/bin/"
 fi
-cp "$MINER_OUT" "$MINER_DIR/"
+cp "$MINER_OUT" "$MINER_DIR/wam-miner"
 
 # Debug symbols are most of the size and none of the use. 339 MB -> ~30 MB.
-strip "$NODE_DIR"/* "$MINER_DIR"/wam-miner 2>/dev/null || true
-[ "$HAVE_GUI" = "1" ] && strip "$WALLET_DIR/bin/wam-qt" 2>/dev/null || true
+"${CROSS_PREFIX}strip" "$NODE_DIR"/* "$MINER_DIR"/wam-miner 2>/dev/null || true
+[ "$HAVE_GUI" = "1" ] && "${CROSS_PREFIX}strip" "$WALLET_DIR/bin/wam-qt" 2>/dev/null || true
 ok "stripped      symbols removed"
 
 # THE WALLET CARRIES ITS LIBRARIES, THE SAME WAY THE NODE DOES.
@@ -323,7 +385,7 @@ ok "stripped      symbols removed"
 # RPATH of $ORIGIN/../lib so it finds them wherever the user unpacks it. The
 # rule keeps no list of names: ask a stranger for nothing but glibc.
 if [ "$HAVE_GUI" = "1" ]; then
-    DEPENDS_LIB="$TREE/depends/${HOST_TRIPLET:-x86_64-pc-linux-gnu}/lib"
+    DEPENDS_LIB="$TREE/depends/$HOST_TRIPLET/lib"
     if carry_libs "$WALLET_DIR/bin/wam-qt" "$DEPENDS_LIB" "$WALLET_DIR/lib"; then
         CARRIED_N="$(find "$WALLET_DIR/lib" -name '*.so*' -type f 2>/dev/null | wc -l)"
         ok "wallet        carries $CARRIED_N library/libraries of its own"
@@ -349,12 +411,12 @@ if [ "$HAVE_GUI" = "1" ]; then
     # It needs nothing installed: what it links that a bare glibc system lacks
     # was just put in lib/ beside it, and check_shared_deps.sh refuses the
     # release below if anything is left over.
-    bash "$REPO/scripts/release_note.sh" --platform linux --version "$VERSION" \
+    bash "$REPO/scripts/release_note.sh" --platform "$NOTE_PLATFORM" --version "$VERSION" \
         --part wallet > "$WALLET_DIR/README.txt" \
         || fail "release_note.sh failed for the wallet"
 fi
 
-bash "$REPO/scripts/release_note.sh" --platform linux --version "$VERSION" \
+bash "$REPO/scripts/release_note.sh" --platform "$NOTE_PLATFORM" --version "$VERSION" \
     $NOTE_GUI > "$WORK/stage/wam-coin-$VERSION/RELEASE.txt" \
     || fail "release_note.sh failed"
 
@@ -383,8 +445,14 @@ BASE_LIBS='linux-vdso|ld-linux|libc\.so|libm\.so|libgcc_s|libstdc\+\+|libpthread
 # was the one this whole release exists to produce. Third time today: the Qt
 # sonames, the glibc symbol floor, and now this. One shape, three places, and
 # every one of them fired on good news.
-NEEDED="$(ldd "$WORK/stage/wam-coin-$VERSION/bin/wamd" 2>/dev/null \
-          | awk '/=>/ {print $1}' | grep -vE "$BASE_LIBS" | sort -u || true)"
+if [ "$IS_CROSS" = "0" ]; then
+    NEEDED="$(ldd "$WORK/stage/wam-coin-$VERSION/bin/wamd" 2>/dev/null \
+              | awk '/=>/ {print $1}' | grep -vE "$BASE_LIBS" | sort -u || true)"
+else
+    NEEDED="$(readelf -d "$WORK/stage/wam-coin-$VERSION/bin/wamd" 2>/dev/null \
+              | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\].*/\1/p' \
+              | grep -vE "$BASE_LIBS" | sort -u || true)"
+fi
 
 if [ -z "$NEEDED" ]; then
     ok "no dependencies beyond the C library -- this runs anywhere"
@@ -452,7 +520,7 @@ for b in $PORT_BINS; do
     # ordinary thing -- and the script would have died before reaching them.
     # Latent only because every binary here happens to be C++; the first C one
     # would have found it the hard way, in a release.
-    bsyms="$(objdump -T "$b" 2>/dev/null \
+    bsyms="$("${CROSS_PREFIX}objdump" -T "$b" 2>/dev/null \
              | grep -oE 'GLIBCXX_[0-9.]+|GLIBC_[0-9.]+' | sort -u || true)"
     bg="$(printf '%s\n' "$bsyms" | grep '^GLIBC_'   | vermax || true)"; bg="${bg:-0}"
     bx="$(printf '%s\n' "$bsyms" | grep '^GLIBCXX_' | vermax || true)"; bx="${bx:-0}"
@@ -618,7 +686,7 @@ step "4d. instructions the machine downloading this may not have"
 if bash "$REPO/scripts/check_isa_baseline.sh" \
         "$WORK/stage/wam-coin-$VERSION/bin/"* \
         "$WORK/stage/wam-miner-$VERSION/"* >/tmp/wam_isa.log 2>&1; then
-    ok "every packaged binary stays within the x86-64 baseline"
+    ok "every packaged binary stays within the $RX_ARCH baseline"
 else
     sed 's/^/  /' /tmp/wam_isa.log
     fail "a packaged binary carries instructions the baseline does not have"
