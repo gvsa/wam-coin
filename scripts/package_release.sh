@@ -96,7 +96,7 @@ TREE="${TREE:-$BUILD_BASE/wam-core}"
 WORK="${WORK:-$BUILD_BASE/release}"
 OUT="${OUT:-$REPO/out/release}"
 JOBS="${JOBS:-$(nproc)}"
-TARGET_ARCH="${TARGET_ARCH:-}"
+TARGET_ARCH="x86_64"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -106,14 +106,6 @@ while [ $# -gt 0 ]; do
         *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
-
-if [ -z "$TARGET_ARCH" ]; then
-    case "${HOST:-}" in
-        aarch64-linux-gnu) TARGET_ARCH="aarch64" ;;
-        x86_64-pc-linux-gnu|x86_64-linux-gnu|"") TARGET_ARCH="x86_64" ;;
-        *) printf 'unsupported HOST: %s\n' "$HOST" >&2; exit 2 ;;
-    esac
-fi
 
 case "$TARGET_ARCH" in
     x86_64)

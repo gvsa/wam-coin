@@ -97,7 +97,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 . "$HERE/scripts/lib/shared_deps.sh"
 . "$HERE/scripts/lib/try_again.sh"
 
-TARGET_ARCH="${TARGET_ARCH:-}"
+TARGET_ARCH="x86_64"
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)   TARGET_ARCH="${2:-}"; shift 2 ;;
@@ -106,14 +106,6 @@ while [ $# -gt 0 ]; do
         *) die "unknown argument: $1" ;;
     esac
 done
-
-if [ -z "$TARGET_ARCH" ]; then
-    case "${HOST:-}" in
-        aarch64-linux-gnu) TARGET_ARCH="aarch64" ;;
-        x86_64-pc-linux-gnu|x86_64-linux-gnu|"") TARGET_ARCH="x86_64" ;;
-        *) die "unsupported HOST: $HOST" ;;
-    esac
-fi
 
 case "$TARGET_ARCH" in
     x86_64)
