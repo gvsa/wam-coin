@@ -171,8 +171,8 @@ note "wsl --shutdown, a Windows reboot, and laptop sleep all stop the VM"
 note "itself. Linger brings the services back on the next WSL start, but"
 note "something on the Windows side has to start WSL. Verified separately."
 note ""
-note "A laptop is not production infrastructure. Phase 2 of docs/ROADMAP.md"
-note "moves the testnet nodes to a real always-on server."
+note "A laptop is not production infrastructure: a node that answers strangers"
+note "belongs on a server that is always on."
 
 # ---------------------------------------------------------------------------
 echo

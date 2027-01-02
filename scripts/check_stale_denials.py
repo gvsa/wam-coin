@@ -134,9 +134,51 @@ DENIALS = [
      "whether anyone prices it is not ours to state"),
     (r"لا تُشترى|لا يُشترى|لا تُباع",
      "what somebody buys or sells with his own money is his business"),
+    # THE LAUNCH THAT WAS STILL TO COME, THREE MONTHS AFTER IT.
+    #
+    # Until 31 December 2026 the Arabic half of the front page said that
+    # mainnet opens on 15 September and that the test network runs until then,
+    # under an English half that had been corrected in September. The chip at
+    # the top said the same in both languages to whoever reads the page
+    # without running its script, which is every search engine.
+    (r"\bmainnet (opens|launches|will (open|launch|go live))\b",
+     "mainnet opened at 00:00 UTC on 15 September 2026"),
+    (r"\bmainnet (in\b.{0,12}\bdays?|tomorrow|15 sep)",
+     "mainnet opened at 00:00 UTC on 15 September 2026"),
+    (r"\btestnet (still |also )?(runs|running)\b",
+     "nobody keeps a miner on the test network since mainnet opened"),
+    (r"(?<!\w)س?تُفتح الشبكة الرئيسية|الإطلاق (بعد|غداً|15 سبتمبر)|حتى ذلك الحين",
+     "mainnet opened at 00:00 UTC on 15 September 2026"),
+    (r"الشبكة التجريبية تعمل|تعمل الشبكة التجريبية",
+     "nobody keeps a miner on the test network since mainnet opened"),
+    # WHAT THE TEST NETWORK LEFT ON THE PAGE A NEWCOMER READS FIRST.
+    #
+    # START_HERE taught the test network until 19 September. On 31 December it
+    # still said, in both languages, that a new address looks like twam1, and
+    # under "when something goes wrong" that it has to. The live chain gives
+    # wam1, and the live pool refuses the other.
+    (r"\b(something like|must (start|begin) with) `twam1",
+     "an address on the live chain begins with wam1"),
+    (r"(شيء مثل|يجب أن يبدأ ب) ?`twam1",
+     "an address on the live chain begins with wam1"),
+    (r"\btest network (still |also )?runs\b",
+     "nobody keeps a miner on the test network since mainnet opened"),
+    (r"ما زالت شبكة (ال)?تجربة",
+     "nobody keeps a miner on the test network since mainnet opened"),
+    # The menu is GitHub's and the link beside it goes to GitLab, which has no
+    # such menu. None of the three homes keeps a list of releases either, so
+    # whoever followed that instruction was never told of one.
+    (r"Watch ▾",
+     "no home of ours has that menu; the list of tags has a feed"),
 ]
 
-COMPILED = [(re.compile(p, re.IGNORECASE), why) for p, why in DENIALS]
+
+def bare(text):
+    """Arabic without its vowel signs, which one writer sets and another omits."""
+    return re.sub("[\u0640\u064b-\u0652\u0670]", "", text)
+
+
+COMPILED = [(re.compile(bare(p), re.IGNORECASE), why) for p, why in DENIALS]
 
 # "He promises nothing to anyone -- no return, no appreciation, no exchange
 # listing" is a rule about what this project undertakes, not a claim that no
@@ -180,7 +222,7 @@ def main() -> int:
             if RULE_FORM.search(line) or OUR_SCOPE.search(line):
                 continue
             for rx, why in COMPILED:
-                m = rx.search(line)
+                m = rx.search(bare(line))
                 if m:
                     findings.append((rel, n, m.group(0), why, line.strip()))
 

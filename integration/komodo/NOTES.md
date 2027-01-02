@@ -162,6 +162,7 @@ the genesis hash *and* the claimed height against the node over ssh, and probes
 every A record behind a name separately. The first three were measured
 2026-11-02:
 
+<!-- wam:quote-begin -->
 ```
 electrum.wamcoin.org    169.58.159.165:50002 SSL   height 33344, ElectrumX 2.0.0
                         169.58.159.165:50001 TCP   height 33344
@@ -170,6 +171,7 @@ electrum2.wamcoin.org    13.140.33.187:50002 SSL   height 33344, ElectrumX 2.0.0
 wam.zcd.lol                            :50002 SSL   height 33344, ElectrumX 2.0.0
                                        :50001 TCP   height 33344
 ```
+<!-- wam:quote-end -->
 
 and the fourth, `wamcoin.vslabs.co.in`, on 2026-12-26: ElectrumX 2.0.1, SSL and
 WSS both at height 70330, which was our own node's height at that moment.

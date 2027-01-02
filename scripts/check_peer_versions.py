@@ -44,6 +44,8 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
+import machines  # noqa: E402
 from consensus_floor import floor as consensus_floor  # noqa: E402
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
@@ -106,7 +108,7 @@ def main():
     #
     # Pass --ours to add a machine for one run. Nothing about a home line
     # belongs in a file anybody can read.
-    ap.add_argument("--ours", default="169.58.159.165,5.223.52.200,13.140.33.187",
+    ap.add_argument("--ours", default=",".join(machines.addresses()),
                     help="addresses we run ourselves, excluded from the count of "
                          "independent operators")
     ap.add_argument("--window-hours", type=int, default=48,

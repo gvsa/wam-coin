@@ -15,7 +15,7 @@
  there is nothing to do.
 
  Decided by the founder on 16 October 2026, and written into
- docs/ROADMAP.md Phase 5.4: the node moves rarely and deliberately, and the
+ docs/ROADMAP.md, decision 4: the node moves rarely and deliberately, and the
  things around it move whenever each is ready. That cannot be done while one
  number means seven things, and undoing it is the work.
 
@@ -136,17 +136,18 @@ COMPONENTS = [
 # because "what does this project run" had no single answer, and the ops
 # panel, the sweep and docs/LAUNCH_DAY.md each carried their own partial one.
 #
-# Read off the hosts on 2026-10-18 rather than remembered.
+# Which machine runs which is not written here: a machine is asked, with
+# scripts/wam-facts.sh, and the machines are in deploy/machines.txt.
 
 SERVICES = [
-    {"unit": "wamd.service",              "where": "all three", "what": "testnet node"},
-    {"unit": "wamd-mainnet.service",      "where": "all three", "what": "mainnet node"},
-    {"unit": "wam-pool.service",          "where": "Germany",    "what": "stratum pool"},
-    {"unit": "wam-announce.service",      "where": "Germany",    "what": "Telegram and Discord announcements"},
-    {"unit": "wam-dashboard.service",     "where": "Germany",    "what": "the ops panel"},
-    {"unit": "electrumx@mainnet.service", "where": "Germany, US-east", "what": "Electrum server"},
-    {"unit": "electrumx@testnet.service", "where": "Germany, US-east", "what": "Electrum server, testnet"},
-    {"unit": "wam-miner.service",         "where": "Germany, US-east", "what": "our own miner"},
+    {"unit": "wamd.service",                  "what": "testnet node"},
+    {"unit": "wamd-mainnet.service",          "what": "mainnet node"},
+    {"unit": "wam-dashboard.service",         "what": "the explorer"},
+    {"unit": "wam-pool.service",              "what": "stratum pool"},
+    {"unit": "wam-announce.service",          "what": "Telegram and Discord announcements"},
+    {"unit": "wam-electrumx@mainnet.service", "what": "Electrum server"},
+    {"unit": "wam-electrumx@testnet.service", "what": "Electrum server, testnet"},
+    {"unit": "wam-miner.service",             "what": "our own miner"},
 ]
 
 
@@ -234,6 +235,14 @@ def check(repo):
         if not c["recognise"]:
             problems.append(f"component {c['name']!r} has no word a reader "
                             f"would recognise it by")
+    installer = (repo / "install.sh").read_text(encoding="utf-8")
+    for s in SERVICES:
+        unit = re.sub(r"@[^.]+\.", "@.", s["unit"])
+        if not (repo / "deploy/systemd" / unit).is_file() \
+                and f"/etc/systemd/system/{unit}" not in installer:
+            problems.append(f"service {s['unit']!r} is a name nothing here "
+                            f"installs: no such file in deploy/systemd, and "
+                            f"install.sh does not write it")
     return problems
 
 

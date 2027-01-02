@@ -128,6 +128,7 @@ fi
 # Measured, not assumed: deploy.sh reports what it did, and this asks the
 # hosts afterwards what they actually hold.
 printf '\n%sverifying from the hosts%s\n' "$BLD" "$OFF"
-bash scripts/check_deployed_code.sh 169.58.159.165 5.223.52.200 13.140.33.187 \
-    | tail -4
+. scripts/lib/machines.sh
+MACHINES=($(wam_machines)) || exit 1
+bash scripts/check_deployed_code.sh "${MACHINES[@]}" | tail -4
 exit "${PIPESTATUS[0]}"

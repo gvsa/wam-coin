@@ -28,7 +28,7 @@ but a chain client inside their node.
 
 | Venue | What it consumes | Ready |
 |---|---|---|
-| [Komodo Wallet](komodo/) | PR to `GLEECBTC/coins`: coin entry, electrum servers, explorer, icon | **MERGED 2026-09-22, live on dex.gleec.com** — not by our [#1975](https://github.com/GLEECBTC/coins/pull/1975) but by the maintainer's own [#2034](https://github.com/GLEECBTC/coins/pull/2034), which is why it survived. See [NOTES.md](komodo/NOTES.md) |
+| [Komodo Wallet](komodo/) | PR to `GLEECBTC/coins`: coin entry, electrum servers, explorer, icon | **MERGED 2026-09-22, live on dex.gleec.com** — not by our [#1975](https://github.com/GLEECBTC/coins/pull/1975) but by the maintainer's own [#2034](https://github.com/GLEECBTC/coins/pull/2034), which is why it survived. A line about the links followed on 2026-10-30 ([#2077](https://github.com/GLEECBTC/coins/pull/2077)) and a fourth Electrum server on 2026-12-27 ([#2261](https://github.com/GLEECBTC/coins/pull/2261)). See [NOTES.md](komodo/NOTES.md) |
 | [Block DX](blockdx/) | PR to `blocknetdx/blockchain-configuration-files`: 2 confs + manifest | **gone with the account** — was [#197](https://github.com/blocknetdx/blockchain-configuration-files/pull/197), open and being worked on. The entry now carries v0.1.10 |
 | [Haveno](haveno/) | PR to `haveno-dex/haveno`: asset class, test, service entry | gone with the account — was [#2528](https://github.com/haveno-dex/haveno/pull/2528), closed, needs a market price first |
 | [BasicSwap DEX](basicswap/) | PR to `basicswap/basicswap`: a Python interface package | gone with the account — was [#701](https://github.com/basicswap/basicswap/pull/701), closed with *"mainnet is scheduled for 2026-09-15"*, resubmit after |
@@ -108,25 +108,23 @@ being read by anyone.
 Komodo Wallet requires **ElectrumX servers with valid SSL** for a UTXO coin —
 it is a directory in their repository, not an optional field.
 
-**Two run**, at `electrum.wamcoin.org` and `electrum2.wamcoin.org`, on
-deliberately different providers — two servers at one provider are one
-outage. Both were verified from a machine other than themselves: valid
-certificate, protocol answers, and a genesis hash matching what the node
-reports. `integration/electrumx/` builds one from nothing.
+**Four are published**, in `komodo/electrums-WAM.json` and in GLEEC's own list:
+`electrum.wamcoin.org` and `electrum2.wamcoin.org`, which this project runs,
+and `wam.zcd.lol` and `wamcoin.vslabs.co.in`, which cup and Jeeves run. Servers
+that share an operator or a provider fail together, so the last two are worth
+more than two more of ours. Each was verified from a machine other than itself
+before it was published: valid certificate, protocol answers, and a genesis hash
+matching what a node reports. `integration/electrumx/` builds one from nothing,
+and all four are asked for their height by `ops/ops.py` and `scripts/sweep.sh`.
 
-Since 2026-08-29 there is one instance per network — `wam-electrumx@testnet`
-and `wam-electrumx@mainnet`, each with its own env file, database and ports.
-Before that a single instance served whichever network it was installed for,
-and running the installer for mainnet on launch night would have overwritten
-the testnet configuration in place.
-
-Testnet now answers on **51001/51002/51004**. The mainnet numbers —
-50001/50002/50004, which are what `komodo/electrums-WAM.json` publishes — are
-held empty until 15 September, and the mainnet instances are installed on
-both hosts and deliberately not started. A testnet server answering on a
-mainnet port is worse than silence: a reviewer who connects, gets a working
-server, and reads back a genesis hash that is not the one in the entry has
-found a defect in the submission.
+There is one instance per network, `wam-electrumx@testnet` and
+`wam-electrumx@mainnet`, each with its own env file, database and ports: a
+single instance would let an installation for one network overwrite the
+configuration of the other. Mainnet uses **50001/50002/50004**, which are what
+the entry publishes, and testnet **51001/51002/51004**. A testnet server
+answering on a mainnet port is worse than silence: a reviewer who connects, gets
+a working server, and reads back a genesis hash that is not the one in the entry
+has found a defect in the submission.
 
 None of this ever blocked the other two: BasicSwap and Block DX run the daemon
 directly and never speak the Electrum protocol.

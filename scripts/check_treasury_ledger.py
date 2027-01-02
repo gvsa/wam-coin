@@ -6,7 +6,7 @@
  check_treasury_ledger.py -- the ledger's own numbers, against the chain
 ===============================================================================
 
-     python3 scripts/check_treasury_ledger.py --node 169.58.159.165
+     python3 scripts/check_treasury_ledger.py --node 192.0.2.1
 
  WHY THIS EXISTS
 

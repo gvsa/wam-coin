@@ -368,9 +368,8 @@ echo "=================================================================="
 echo
 echo " Still to do, and not done here because each needs a decision:"
 echo
-echo "   * point ${NETWORK} DNS at this machine, then get a certificate:"
-echo "       sudo apt-get install -y certbot"
-echo "       sudo certbot certonly --standalone -d explorer.wamcoin.org"
+echo "   * point ${NETWORK} DNS at this machine, then put the explorer behind"
+echo "     a certificate: docs/SERVER_SETUP.md, section 6."
 echo
 echo "   * set -listen=1 in the wamd unit so peers can reach you."
 echo "     A seed node that does not listen is not a seed node."

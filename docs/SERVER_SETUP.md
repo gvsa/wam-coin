@@ -144,16 +144,20 @@ seed2.wamcoin.org.     CNAME   <their host name>.
 
 ---
 
-## 6. Certificates for the dashboards
+## 6. The explorer, behind a certificate
 
-Only after DNS resolves:
+Only after DNS resolves.
 
-```bash
-sudo apt-get install -y certbot
-sudo certbot certonly --standalone -d explorer.wamcoin.org
+The explorer speaks plain HTTP, to its own machine and nobody else. nginx
+stands in front of it, and holds the certificate and the limit for each
+visitor. Three files do it, and the commands are at the top of the first and
+the last:
+
+```text
+deploy/systemd/wam-dashboard.service         the service
+deploy/explorer.json                         its settings, in /etc/wam
+deploy/nginx/explorer.wamcoin.org.conf       the name and the certificate
 ```
-
-Then put the paths into `explorer/config.json` and restart it.
 
 ---
 

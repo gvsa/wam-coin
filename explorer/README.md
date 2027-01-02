@@ -111,7 +111,9 @@ WantedBy=multi-user.target
 
 The default bind is `127.0.0.1`. Before changing it:
 
-- Put TLS in front (nginx / Caddy). The dashboard speaks plain HTTP by design.
+- Put TLS in front (nginx / Caddy). The dashboard speaks plain HTTP by design. What
+  explorer.wamcoin.org runs is in `deploy/systemd/wam-dashboard.service`,
+  `deploy/explorer.json` and `deploy/nginx/explorer.wamcoin.org.conf`.
 - Never expose RPC port 9554 itself. `getblocktemplate` requires an unlocked node; anyone
   who reaches that port reaches the wallet.
 - The dashboard exposes no private data and accepts no request bodies, but `/api/search`

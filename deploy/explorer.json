@@ -1,0 +1,4 @@
+{
+  "_comment": "explorer.wamcoin.org behind nginx. Everybody arrives from 127.0.0.1 there, so this limit is for all visitors together, and nginx holds the one for each of them. The node's address and password come from WAM_CONF.",
+  "explorerRequestsPerMinute": 1200
+}

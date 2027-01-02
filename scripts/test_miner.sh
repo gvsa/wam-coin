@@ -332,6 +332,21 @@ except OSError:
             failed=$((failed + 1))
         fi
     done
+
+    # The warning goes on to say where the pool encrypts. This name belongs to
+    # nobody, so nobody can have told the miner a port for it: only that the
+    # pool's own page is the place to look.
+    out="$(timeout 8 ./miner/wam-miner -o stratum+tcp://pool.invalid:3333 -u "$ADDR" 2>&1)"
+    if printf '%s' "$out" | grep -q "3336"; then
+        printf '  %sFAIL%s  names an encrypted port on a pool it knows nothing about:\n' "$RED" "$OFF"
+        printf '%s\n' "$out" | grep "3336" | sed 's/^/          /'
+        failed=$((failed + 1))
+    elif printf '%s' "$out" | grep -q "the pool's own page"; then
+        printf '  %sok%s    sends a miner to the pool for its encrypted port\n' "$GRN" "$OFF"
+    else
+        printf '  %sFAIL%s  says nothing about an encrypted port\n' "$RED" "$OFF"
+        failed=$((failed + 1))
+    fi
 else
     printf '  %s!!%s    the refusals were not checked at all\n' "$YLW" "$OFF"
     printf '          %s\n' "$policy_unchecked"

@@ -63,6 +63,20 @@ void Is(const std::string& host, wam::HostKind want, const char* why)
                 host.c_str(), Name(got), Name(want), why);
 }
 
+void Named(const std::string& host, const std::string& want, const char* why)
+{
+    const std::string got = wam::TlsAddress(host);
+    if (got == want) {
+        ++g_pass;
+        std::printf("  \033[32mok\033[0m    %-28s %-9s %s\n",
+                    host.c_str(), got.empty() ? "not known" : "known", why);
+        return;
+    }
+    g_fail.push_back(host);
+    std::printf("  \033[31mFAIL\033[0m  %-28s told to use \"%s\", must be \"%s\" -- %s\n",
+                host.c_str(), got.c_str(), want.c_str(), why);
+}
+
 } // namespace
 
 int main()
@@ -112,6 +126,18 @@ int main()
        "and one that starts like a LAN");
     Is("999.999.999.999", wam::HostKind::Public, "out of range, so not parsed");
     Is("10.0.0",          wam::HostKind::Public, "three octets is not 10/8");
+
+    // THE PORT A POOL ENCRYPTS ON IS THE POOL'S TO SAY.
+    //
+    // Up to v0.1.18 every plaintext connection was answered with "the pool
+    // offers it on 3336", whichever pool it was. That is true of one pool. On
+    // the others a miner who did as the program said reached a closed port.
+    std::printf("\n\033[1m  where a pool is known to encrypt\033[0m\n\n");
+    Named("pool.wamcoin.org", "stratum+ssl://pool.wamcoin.org:3336", "this project's own pool");
+    Named("Pool.WAMcoin.org", "stratum+ssl://pool.wamcoin.org:3336", "case cannot change the answer");
+    Named("pool.example.org", "", "somebody else's pool");
+    Named("pool.wamcoin.org.example.org", "", "a name that merely starts like it");
+    Named("203.0.113.9", "", "an address");
 
     std::printf("\n");
     if (!g_fail.empty()) {

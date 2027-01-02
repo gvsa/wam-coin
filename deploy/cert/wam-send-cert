@@ -39,11 +39,17 @@
 
 set -uo pipefail
 
-# Every host that serves wamcoin.org except this one.
-PEERS="${WAM_CERT_PEERS:-169.58.159.165}"
+# Every host that serves wamcoin.org except this one: one address on a line, in
+# a file on this host. A machine of ours need not serve the site.
+PEERS="${WAM_CERT_PEERS:-$(cat /etc/wam/cert-peers 2>/dev/null)}"
 
 LIVE=/etc/letsencrypt/live/wamcoin.org
 log() { printf '%s wam-send-cert: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"; }
+
+if [ -z "${PEERS//[[:space:]]/}" ]; then
+    log "no other host serves wamcoin.org, so there is nobody to send it to"
+    exit 0
+fi
 
 for f in fullchain.pem privkey.pem; do
     if [ ! -s "$LIVE/$f" ]; then

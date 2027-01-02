@@ -92,10 +92,12 @@
 
     <div class="card">
       <h2>Founder reserve vesting</h2>
-      <table class="data compact" id="vestTable">
-        <thead><tr><th>#</th><th>Amount</th><th>Unlocks</th><th>Status</th></tr></thead>
-        <tbody><tr><td colspan="4" class="empty">waiting for the node</td></tr></tbody>
-      </table>
+      <div class="tablewrap">
+        <table class="data compact" id="vestTable">
+          <thead><tr><th>#</th><th>Amount</th><th>Unlocks</th><th>Status</th></tr></thead>
+          <tbody><tr><td colspan="4" class="empty">waiting for the node</td></tr></tbody>
+        </table>
+      </div>
       <p class="fine">
         Enforced by <code>OP_CHECKLOCKTIMEVERIFY</code> in the genesis block itself.
         Verify independently with <code>wam-cli getblock &lt;genesis&gt; 2</code>.

@@ -17,7 +17,7 @@ The founder and operating allocations are stated up front, separately, with thei
 
 | Allocation | Amount | Share | Status |
 |---|---:|---:|---|
-| **Public mining** | 19,250,000 WAM | **87.50%** | issued to miners over ~25 years |
+| **Public mining** | 19,250,000 WAM | **87.50%** | issued to miners over ~26 years |
 | Founder reserve | 2,000,000 WAM | 9.09% | genesis block, **five yearly tranches of 400,000: 2027→2031** |
 | Operating budget | 750,000 WAM | 3.41% | 5% of subsidy, **ends at block 400,000** |
 | *Founder + operating* | *2,750,000 WAM* | ***12.50%*** | — |
@@ -25,7 +25,7 @@ The founder and operating allocations are stated up front, separately, with thei
 Both founder allocations are time-constrained by consensus, not by promise. The reserve is
 locked behind `OP_CHECKLOCKTIMEVERIFY` in the genesis block itself, releasing 20% per year
 across five tranches. The operating fee expires permanently at height 400,000 — roughly
-eighteen months after launch — after which miners receive **100%** of every block subsidy.
+nineteen months after launch — after which miners receive **100%** of every block subsidy.
 
 Every number in this document is checkable. `scripts/verify_supply.py` reads the constants
 directly out of the consensus header and replays the entire emission schedule with exact
@@ -240,7 +240,7 @@ the audience for whom "forever" is the objectionable word.
 
 **What it funds.** Exchange listings, an independent security audit, seed-node and explorer
 infrastructure, legal and entity costs, and development. Unlocked and flowing from block 1
-at roughly **1,800 WAM per day**, which is why the founder reserve does not need to be
+at roughly **1,725 WAM per day**, which is why the founder reserve does not need to be
 liquid (§3.5).
 
 ### 3.3 Enforcement
@@ -316,7 +316,7 @@ public will hold this schedule to, so timestamps are what consensus enforces.
 **Why none of it is liquid at launch.** An earlier version of this schedule released the <!-- wam:quote-line -->
 first tranche at genesis, and justified it as working capital for listings, audits and
 infrastructure. That justification did not survive the paragraph after it: the operating fee
-(§3.2) already delivers ~1,800 WAM per day, unlocked from block 1, and *that* is what pays
+(§3.2) already delivers ~1,725 WAM per day, unlocked from block 1, and *that* is what pays
 for operations. The reserve was never needed for it.
 
 So the only thing an unlocked tranche bought was 400,000 WAM the founder could sell on day
@@ -389,9 +389,9 @@ seed_height = floor((height − 64) / 2048) × 2048
 key         = block_hash(seed_height)
 ```
 
-- **Epoch length: 2,048 blocks** (~2.8 days). Rotation forces every miner to rebuild the
+- **Epoch length: 2,048 blocks** (~3.0 days). Rotation forces every miner to rebuild the
   2 GiB dataset, which keeps the algorithm hostile to hardware built around a fixed key.
-- **Lag: 64 blocks** (~2.1 hours). By the time a height becomes a seed it is buried deeply
+- **Lag: 64 blocks** (~2.2 hours). By the time a height becomes a seed it is buried deeply
   enough that no realistic reorganisation can change it, so no miner ever discards a
   dataset because of a reorg.
 

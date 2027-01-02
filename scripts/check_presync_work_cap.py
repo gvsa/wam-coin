@@ -107,8 +107,8 @@ def main() -> int:
 
     try:
         out = subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no",
-             f"root@{args.rpc}",
+            ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
+             "-o", "StrictHostKeyChecking=accept-new", f"root@{args.rpc}",
              f"wam-cli -datadir={args.datadir} getblockchaininfo"],
             capture_output=True, text=True, timeout=60)
         info = json.loads(out.stdout)

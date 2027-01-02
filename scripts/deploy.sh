@@ -3,8 +3,8 @@
 #  deploy.sh -- put origin/main on the servers, and prove it landed
 # ===========================================================================
 #
-#      bash scripts/deploy.sh                       # both seeds
-#      bash scripts/deploy.sh 169.58.159.165        # one of them
+#      bash scripts/deploy.sh                 # every machine of ours
+#      bash scripts/deploy.sh 192.0.2.1       # one of them
 #
 #  WHY THIS EXISTS
 #
@@ -35,8 +35,9 @@ cd "$(dirname "$0")/.."
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YEL=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 
+. scripts/lib/machines.sh
 HOSTS=("$@")
-[ ${#HOSTS[@]} -gt 0 ] || HOSTS=(169.58.159.165 5.223.52.200 13.140.33.187)
+[ ${#HOSTS[@]} -gt 0 ] || HOSTS=($(wam_machines)) || exit 2
 
 TRIES=4
 

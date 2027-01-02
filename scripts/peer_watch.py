@@ -64,17 +64,9 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE / "lib")]
+import machines  # noqa: E402
 from wamnotify import send as notify  # noqa: E402
-
-# The other seeds, by address, as the node itself sees them. A name would need
-# DNS to resolve before this check could run, and DNS is one of the things
-# that breaks.
-SEEDS = {
-    "169.58.159.165": "Germany",
-    "5.223.52.200": "Singapore",
-    "13.140.33.187": "US-east",
-}
 
 STATE = pathlib.Path(os.environ.get("WAM_PEER_WATCH_STATE",
                                     "/var/lib/wam-peer-watch/state.json"))
@@ -88,20 +80,6 @@ CLI = os.environ.get("WAM_CLI", "/opt/wam-current-bin/wam-cli")
 NETWORK = os.environ.get("WAM_NETWORK", "testnet")
 CONF = os.environ.get("WAM_CONF", "/root/.wam/wam.conf")
 DATADIR = os.environ.get("WAM_DATADIR", "/root/.wam")
-
-
-def me():
-    """This host's own address, so it does not watch itself."""
-    try:
-        out = subprocess.run(["hostname", "-I"], capture_output=True,
-                             text=True, timeout=10).stdout.split()
-        for a in out:
-            if a in SEEDS:
-                return a
-    except Exception:
-        pass
-    # Falls back to the hostname, which our seeds carry: seed3, vmi..., etc.
-    return None
 
 
 def wamcli(*args):
@@ -166,11 +144,13 @@ def main():
         print(json.dumps(state, indent=2) if state else "no state yet")
         return 0
 
-    self_addr = me()
-    watched = {ip: name for ip, name in SEEDS.items() if ip != self_addr}
+    # By address, as the node itself sees them. A name would need DNS to resolve
+    # before this could run, and DNS is one of the things that breaks.
+    self_addr = machines.here()
+    watched = {ip: name for name, ip in machines.others()}
     if not watched:
-        print("this host is not in SEEDS, or is the only one -- nothing to watch")
-        return 2
+        print("this is the only machine of ours, so there is no other to watch")
+        return 0
 
     seen = visible_peers()
     if seen is None:

@@ -38,9 +38,10 @@ printf '\n%severy archive gets a note that is true of it%s\n' "$BLD" "$OFF"
 
 V=v9.9.9
 
-for plat in linux windows macos-arm64 macos-x86_64; do
+for plat in linux linux-arm64 windows macos-arm64 macos-x86_64; do
     case "$plat" in
         linux)        T=x86_64-linux-gnu;    X=tar.gz; S=Linux ;;
+        linux-arm64)  T=aarch64-linux-gnu;   X=tar.gz; S=Linux ;;
         windows)      T=x86_64-w64-mingw32;  X=zip;    S=Windows ;;
         macos-arm64)  T=arm64-apple-darwin;  X=tar.gz; S=macOS ;;
         macos-x86_64) T=x86_64-apple-darwin; X=tar.gz; S=macOS ;;
@@ -75,7 +76,7 @@ for plat in linux windows macos-arm64 macos-x86_64; do
             has   "$w: gives the shell checker"       "verify_release\.sh"
         fi
         case "$plat" in
-            windows|macos-arm64)
+            linux-arm64|windows|macos-arm64)
                 has   "$w: says cross-compiled"         "Cross-compiled on Linux"
                 has   "$w: and where it was then run"   "then run on" ;;
             *)  hasnt "$w: does not say cross-compiled" "Cross-compiled on Linux" ;;

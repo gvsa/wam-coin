@@ -12,7 +12,7 @@ WHY THIS EXISTS
 
 The treasury is one key until the 2-of-3 arrangement exists, and it holds
 every coin WAM-1 has ever paid it -- 12,322 WAM at height 4,929, rising by
-1,800 a day. Importing that key into a wallet on a machine with a network
+1,725 a day. Importing that key into a wallet on a machine with a network
 interface, to move 500 WAM, risks the whole balance to save an afternoon.
 
 So the transaction is built where the chain is, signed where the key is, and

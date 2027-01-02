@@ -179,7 +179,7 @@ while IFS='|' read -r label line; do
     fi
 done <<'PLANTS'
 mining, the first account|wam-cli -regtest generatetoaddress 2 "$addr"
-a node on the live test network, the third account|wamd -testnet -addnode=169.58.159.165
+a node on the live test network, the third account|wamd -testnet -addnode=192.0.2.1
 a node backgrounded with -daemon|wamd -daemon
 the miner, mining|./bin/wam-miner --solo --threads 4
 a third-party miner|xmrig -o pool.example.com:3333

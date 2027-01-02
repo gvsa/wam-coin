@@ -25,6 +25,11 @@ and both are new in v0.1.8 — including what each operating system will say
 about the files when you first run them, which is explained there rather
 than left to surprise you.
 
+The commands fetch the programs from wamcoin.org. The same files are on the
+releases page of [GitLab](https://gitlab.com/WAMCoin/wam-coin/-/releases),
+[GitHub](https://github.com/WAMcoin-official/wamcore/releases) and
+[Gitea](https://gitea.com/WAMCoin/wam-coin/releases), signed with the same key.
+
 ## Linux — nine lines
 
 ```
@@ -459,7 +464,7 @@ and runs no market, and what you mine may never be worth anything. Mine
 because you want to hold the coin of a chain you can verify, not because you
 expect a market.
 
-Coins from a block cannot be spent for 100 blocks, about three hours. That is
+Coins from a block cannot be spent for 100 blocks, about 3.5 hours. That is
 consensus, not the pool.
 
 ## Which pool
@@ -646,7 +651,7 @@ nowhere else. Check it with `--check` before you start: if you paste an
 address from another chain, or one character wrong, the miner refuses by name
 rather than mining for hours into nothing.
 
-**A found block is immature for 100 blocks** -- about three hours -- before
+**A found block is immature for 100 blocks** -- about 3.5 hours -- before
 you can spend it. That is a consensus rule, not a delay we added, and it is
 the same rule for our pool.
 
@@ -660,9 +665,13 @@ writes `<datadir>/.cookie` at startup and clients read it, so `wam-cli` needs
 the same `-datadir=` as the daemon. A leftover `wam.conf` carrying
 `rpcuser`/`rpcpassword` fights the cookie; delete those two lines.
 
-**`accepted` stays at 0.** Usually the wrong address format — it must start
-with `wam1`. An address beginning `twam1` belongs to the test chain and the
-pool refuses it.
+**"the pool refused to authorize".** The address is wrong. It must begin with
+`wam1`, `W` or `w`; one that begins with `twam1` is for the test network. Copy
+the address, do not retype it.
+
+**`accepted` stays at 0.** On a pool, the first one can take a few minutes on a
+slow machine. When you mine alone, with `--solo`, this number counts blocks, and
+it stays at 0 until you find one.
 
 **No block ever found.** Normal. One machine among many finds one rarely,
 which is what the pool is for; your share of what the pool finds is paid to

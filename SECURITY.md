@@ -41,8 +41,8 @@ that everyone can see where the coins went.
 
 ## What happens next
 
-**The published tiers, paid in mainnet WAM.** These were announced before
-launch, on BitcoinTalk and in the channels:
+**The published tiers, paid in mainnet WAM.** There has been a table since
+before launch, on BitcoinTalk and in the channels. This is the one in force:
 
 | | |
 |---|---|
@@ -52,7 +52,14 @@ launch, on BitcoinTalk and in the channels:
 | Credit without entitlement — paying out coins nobody earned | 1,000 WAM |
 | Bulk deanonymisation of miners or users | 600 WAM |
 | Denial of service against the pool, the explorer or a seed | 400 WAM |
-| Hardening, a misconfiguration, or a document that misleads | 250 WAM |
+| Hardening, or a misconfiguration | 250 WAM |
+| A wrong number or command, on a page or a screen, that harms nobody and stops nothing | 50 WAM |
+
+**One question separates the last two: does it harm anybody, or stop anything
+from working?** If it does, it is a hole like any other and takes the rung of the
+harm, even when it stands on a page. A page that has its reader run a file nobody
+checked is a hole. Everything wrong on one page is one report. Spelling and
+wording are thanked, and not paid.
 
 They are a floor and not a ceiling. A finding that matters more than its rung
 can be paid more than its rung, and when that happens it will be said plainly
@@ -72,10 +79,10 @@ from 10,000 to 15,000, deanonymisation rose from 1,000 to 2,500, and the
 classes that previously had no rung of their own now have one — which tells a
 reviewer where to look, and that brings more reports rather than fewer.
 
-**What changed on 8 November 2026, and why, in full.** Every amount above
-except the last was reduced. The top rung went from 50,000 WAM to 3,000.
-Nothing already reported is re-read against this table: every finding below
-keeps the classification it was given, and the 10,250 paid on 8 November was
+**What changed on 8 November 2026, and why, in full.** Every amount was
+reduced except the smallest, 250 WAM. The top rung went from 50,000 WAM to
+3,000. Nothing already reported is re-read against that table: every finding
+below keeps the classification it was given, and the 10,250 paid on 8 November was
 judged under the old one and paid in full at the rungs the reporter named
 himself.
 
@@ -99,12 +106,12 @@ at a new chain is whether anything was handed out before they arrived. A
 lump arriving and leaving has that shape whatever the reason behind it.
 
 *Three. The amounts had drifted away from what this coin costs to make.*
-Miners take 47.5 WAM a block and the chain makes thirty blocks an hour, so
-every machine on this network together earns about 1,425 WAM an hour. That
-figure does not move with the hash rate; it is what consensus pays. 10,250
-WAM is seven hours of all of it, or — measured against one person instead of
-everyone, on the day it was paid — about 120 days of an average miner in our
-pool. And the direction runs one way only: the hash rate rises, difficulty
+Miners take 47.5 WAM a block and the chain makes about twenty-nine blocks an
+hour, so every machine on this network together earns about 1,370 WAM an hour.
+That figure does not move with the hash rate; it is what consensus pays. 10,250
+WAM is seven and a half hours of all of it, or — measured against one person
+instead of everyone, on the day it was paid — about 120 days of an average miner
+in our pool. And the direction runs one way only: the hash rate rises, difficulty
 follows it, and the block keeps paying the same 47.5 WAM until it halves at
 height 200,000, so the same sum costs more work to produce every month that
 passes. A figure fixed in coin is a figure that grows in labour, and the one
@@ -120,10 +127,30 @@ discretion above the table did not move either — it matters more now than it
 did when the top rung was 50,000, and it is the reason a lower ceiling is not
 the same thing as a cap.
 
+**What changed on 31 December 2026, and why.** The last row named two different
+things at one price: a weakness in the code, and a mistake on a page. They are
+two rows now. A weakness in the code or in a setting keeps its 250 WAM. A mistake
+that harms nobody and stops nothing is 50. No other amount moved.
+
+*One. The rewards were made for holes:* theft, a back door, coins created out of
+nothing. Reading a page is not one of them.
+
+*Two. WAM is not printed.* Its supply has a limit, and a coin takes time and work
+to mine. On 8 November, 250 WAM was about three days of an average miner in our
+pool.
+
+*Three. The treasury is finite*, and it is kept for those who protect this
+network and those who build on it.
+
+On 8 November we left the bottom rung where it was. Since then we have seen it
+pay for mistakes in wording at the price of a fault in the code, and this
+corrects it. **A report that reached us before this table was published is paid by
+the table that stood on the day it arrived.**
+
 **Findings already accepted keep the classification they were given.** The
 10,000 and the 1,000 below were judged under the three-row table and are not
 re-read against the one that replaced it, and nothing below is re-read
-against the table of 8 November.
+against the tables of 8 November and 31 December.
 
 **One payment per root cause, not per symptom.** Three reports that are three
 faces of one state machine are one finding, which is how the 10,000 below was
@@ -132,10 +159,10 @@ reveals an inflation bug is worth the top rung, and a month of reading that
 finds nothing is worth thanks.
 
 **What does not qualify**, said rather than left to be discovered: a
-theoretical bug with no demonstrated path; anything that needs the operator's
-own key or physical access; software this project did not write; social
-engineering; and denial of service by raw volume, which anybody can do to
-anything.
+theoretical bug with no demonstrated path; spelling and wording; anything that
+needs the operator's own key or physical access; software this project did not
+write; social engineering; and denial of service by raw volume, which anybody
+can do to anything.
 
 This file said the opposite of all of it until 2026-09-14 — "there is no bug
 bounty" — while three other places in the repository said "there is a bounty"
@@ -280,7 +307,7 @@ Check it rather than believe it, from any node:
     wam-cli scantxoutset start '["addr(WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE)"]'
 
 At height 19,371 that returned 10,760 unspent outputs totalling
-26,927.24421040 WAM. One output per block, and it accrues 1,800 WAM per day.
+26,927.24421040 WAM. One output per block, and it accrues about 1,725 WAM per day.
 
 **Every coin that has ever left the treasury is a bounty or one test coin.**
 This paragraph said "the treasury has never moved a coin since block 1", and
@@ -756,7 +783,7 @@ Not a consensus or payout fault — what pays miners was always right. It is a
 number we publish: `explorer/lib/collector.js` serves it and `bots/announce.js`
 posts "Next halving in N blocks" from it, so the wrong figure reached the
 channels and the explorer rather than stopping at an RPC nobody calls by hand.
-That is the rung for something we publish that misleads.
+That was the rung for something we publish that misleads.
 
 Found by dang150296 (Urriki1502) in a second independent review that rebuilt the
 patched Core from the v0.1.13 tag and ran native regtest, and reported with the
@@ -1178,9 +1205,9 @@ is followed, accepted 18 November 2026, PAID 22 November 2026.** Part of the
 same five transactions.
 
 The pool's own pause banner told the operator what to do next, and doing it
-left the payout loop paused with nothing able to clear it. The table calls a
-document that misleads 250; this one's effect is that payments stop and stay
-stopped, so it was taken at the denial-of-service rung instead. That it was
+left the payout loop paused with nothing able to clear it. The table of that day
+put a document that misleads at 250; this one's effect is that payments stop and
+stay stopped, so it was taken at the denial-of-service rung instead. That it was
 raised rather than taken at the lower row is said plainly, because the rule
 here is that a rung can be raised afterwards and never lowered.
 

@@ -3,6 +3,11 @@
 Patches, bug reports and review are all welcome. Security issues are not — those
 go to [SECURITY.md](SECURITY.md), privately.
 
+You do not have to contribute here to use this code: fork it, build it, publish
+it. [Build on WAM](docs/DEVELOPERS.md) says what is open to you without asking,
+and lists the work the treasury pays for. This page is about what a change has
+to pass before it is merged into this repository.
+
 ## Before anything else: how this repository is built
 
 WAM is a fork of Bitcoin Core v28.1, and it is **not a copy of it**. Upstream is
@@ -22,7 +27,7 @@ your change will be lost the next time anyone re-runs the script. Edit the chang
 set, or edit the WAM sources in `src/wam/`, and let the script apply them.
 
 Run `python3 scripts/patch_upstream.py --list` to read every change WAM makes to
-Bitcoin, in about ten minutes. If you are reviewing this project for the first
+Bitcoin, in about a quarter of an hour. If you are reviewing this project for the first
 time, read that list before you read any code.
 
 ## Building

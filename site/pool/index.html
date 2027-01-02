@@ -67,6 +67,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
   <a href="/whitepaper/">whitepaper</a>
   <a href="/security/">security</a>
   <a href="/build/">build</a>
+  <a href="/developers/">developers</a>
   <a href="/rehearsals/">rehearsals</a>
   <a href="https://gitlab.com/WAMCoin/wam-coin/-/blob/main/docs/POOL_OPERATOR.md">source</a>
 </nav>
@@ -154,7 +155,7 @@ else:              seed_height = floor((height - lag) / epoch) * epoch
 
 seed = the hash of the block at seed_height</code></pre>
 <p>That first line is not decoration. Without it the arithmetic goes negative for the first <code>lag</code> blocks of a chain, and mainnet's first 64 blocks are exactly where a launch-day pool starts.</p>
-<table><tr><th></th><th>epoch</th><th>lag</th></tr><tr><td>mainnet</td><td>2048 blocks (~2.8 days)</td><td>64</td></tr><tr><td>testnet</td><td>256 blocks (~8 hours)</td><td>16</td></tr><tr><td>regtest</td><td>64 blocks</td><td>4</td></tr></table>
+<table><tr><th></th><th>epoch</th><th>lag</th></tr><tr><td>mainnet</td><td>2048 blocks (~3.0 days)</td><td>64</td></tr><tr><td>testnet</td><td>256 blocks (~8.9 hours)</td><td>16</td></tr><tr><td>regtest</td><td>64 blocks</td><td>4</td></tr></table>
 <p><strong>Epoch 0 is not a block hash.</strong> Before the first rotation the key is the fixed string <code>WAM/RandomX/epoch-0/2026</code>. A pool that starts from genesis and computes a block hash for epoch 0 will reject every share on the chain's first 2048 blocks, and mainnet spends its first three days there.</p>
 <p>The node will tell you what it expects, at any height, and this is the authority — not this table:</p>
 <pre><code>wam-cli getrandomxinfo</code></pre>
@@ -163,7 +164,7 @@ blocks_until_rotation, memory_bytes</code></pre>
 <p><code>bootstrap: true</code> means epoch 0 — the string key. <code>blocks_until_rotation</code> is what a pool schedules its next seed build against.</p>
 <p><code>pool/lib/randomxSeed.js</code> is the reference implementation, about eighty lines, and <code>pool/test/</code> exercises it across rotations. Reading it is faster than reading this section.</p>
 <p>Announce the seed to miners over stratum as <code>mining.set_seedhash</code>, and when it disagrees with <code>getrandomxinfo</code> you have found your bug rather than ours — see Troubleshooting.</p>
-<blockquote><p><strong>Test across a rotation before mainnet, not after.</strong> Testnet rotates every 256 blocks, so a rotation arrives in about eight hours; mainnet takes 2.8 days. A seed implementation that has never crossed a boundary is untested in the one respect that matters, and launch day is a bad time to find that out — every miner rebuilds at once and a pool that computes the new key wrongly rejects all of them.</p>
+<blockquote><p><strong>Test across a rotation before mainnet, not after.</strong> Testnet rotates every 256 blocks, so a rotation arrives in about nine hours; mainnet takes three days. A seed implementation that has never crossed a boundary is untested in the one respect that matters, and launch day is a bad time to find that out — every miner rebuilds at once and a pool that computes the new key wrongly rejects all of them.</p>
 <p>This section exists because a pool operator asked for it on 8 September and the page had nothing: it described how to <em>run</em> our pool through a rotation and never said how the seed is derived, because whoever it was written for already had our code.</p></blockquote>
 <hr>
 <h2 id="randomx-memory">RandomX memory</h2>

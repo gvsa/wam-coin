@@ -8,6 +8,7 @@
 #
 #      bash scripts/fetch-upstream.sh          # fetch and patch Core first
 #      bash scripts/build_linux.sh
+#      bash scripts/build_linux.sh --arch aarch64
 #
 #  WHY THIS EXISTS
 #
@@ -82,10 +83,6 @@ die()  { printf '\n  %sFAIL%s  %s\n\n' "$RED" "$OFF" "$*" >&2; exit 1; }
 [ "$(uname -s)" = "Linux" ] || die "this builds natively and must run on Linux.
           For Windows use scripts/build_windows.sh, for macOS build_macos.sh."
 
-MACH="$(uname -m)"
-[ "$MACH" = "x86_64" ] || die "the published Linux release is x86_64 only.
-          This machine is $MACH. docs/ROADMAP.md section 7 records why."
-
 BUILD_DIR="${BUILD_DIR:-$HERE/build}"
 CORE_DIR="$BUILD_DIR/wam-core"
 RANDOMX_DIR="$BUILD_DIR/randomx"
@@ -99,7 +96,40 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # package_release.sh so the rule has one home.
 . "$HERE/scripts/lib/shared_deps.sh"
 . "$HERE/scripts/lib/try_again.sh"
-HOST_TRIPLET="x86_64-pc-linux-gnu"
+
+TARGET_ARCH="x86_64"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)   TARGET_ARCH="${2:-}"; shift 2 ;;
+        --arch=*) TARGET_ARCH="${1#--arch=}"; shift 1 ;;
+        -h|--help) sed -n '5,12p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) die "unknown argument: $1" ;;
+    esac
+done
+
+case "$TARGET_ARCH" in
+    x86_64)
+        HOST_TRIPLET="x86_64-pc-linux-gnu"
+        CROSS_PREFIX=""
+        RX_ARCH="x86-64"
+        ;;
+    aarch64|arm64)
+        TARGET_ARCH="aarch64"
+        HOST_TRIPLET="aarch64-linux-gnu"
+        CROSS_PREFIX="aarch64-linux-gnu-"
+        RX_ARCH="armv8-a"
+        ;;
+    *)
+        die "unsupported target architecture '$TARGET_ARCH' (expected x86_64 or aarch64)"
+        ;;
+esac
+
+MACH="$(uname -m)"
+IS_CROSS=0
+[ "$TARGET_ARCH" != "$MACH" ] && IS_CROSS=1
+if [ "$IS_CROSS" = "1" ] && [ "$MACH" != "x86_64" ]; then
+    die "cross-building $HOST_TRIPLET is supported from an x86_64 Linux host (got $MACH)."
+fi
 
 echo
 echo "=================================================================="
@@ -142,6 +172,12 @@ for t in cmake autoconf automake libtoolize pkg-config make curl patch python3 p
            sqlite come from depends, not apt -- that is the entire point of
            this script, see the header)"
 done
+if [ -n "$CROSS_PREFIX" ]; then
+    for t in "${CROSS_PREFIX}gcc" "${CROSS_PREFIX}g++" "${CROSS_PREFIX}ar" "${CROSS_PREFIX}ranlib"; do
+        command -v "$t" >/dev/null || die "$t is not installed. On Debian/Ubuntu:
+          sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu"
+    done
+fi
 ok "build tools present"
 
 [ -d "$CORE_DIR" ] || die "$CORE_DIR is not here. Run scripts/fetch-upstream.sh first."
@@ -158,16 +194,29 @@ printf '\n%s1. librandomx.a%s\n' "$BLD" "$OFF"
 # And built every time, whatever is already there: a library left by another
 # day was made from that day's sources and that day's flags, and make does
 # nothing when neither has changed.
-RX_BUILD="$RANDOMX_DIR/build"
-log "cmake, ARCH=x86-64"
-cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH=x86-64 \
-    -DCMAKE_BUILD_TYPE=Release >/dev/null \
+if [ "$IS_CROSS" = "1" ]; then
+    RX_BUILD="$RANDOMX_DIR/build-$TARGET_ARCH"
+    RX_CMAKE_ARGS=(
+        -DCMAKE_SYSTEM_NAME=Linux
+        -DCMAKE_SYSTEM_PROCESSOR="$TARGET_ARCH"
+        -DCMAKE_C_COMPILER="${CROSS_PREFIX}gcc"
+        -DCMAKE_CXX_COMPILER="${CROSS_PREFIX}g++"
+    )
+else
+    RX_BUILD="$RANDOMX_DIR/build"
+    RX_CMAKE_ARGS=()
+fi
+log "cmake, ARCH=$RX_ARCH"
+cmake -S "$RANDOMX_DIR" -B "$RX_BUILD" -DARCH="$RX_ARCH" \
+    -DCMAKE_BUILD_TYPE=Release "${RX_CMAKE_ARGS[@]}" >/dev/null \
     || die "cmake could not configure RandomX"
 cmake --build "$RX_BUILD" -j"$JOBS" >/dev/null \
     || die "librandomx.a did not build"
 [ -f "$RX_BUILD/librandomx.a" ] || die "librandomx.a was not produced"
 
-if [ -x "$RX_BUILD/randomx-tests" ]; then
+if [ "$IS_CROSS" = "1" ]; then
+    warn "cross-build ($HOST_TRIPLET) -- skipping randomx-tests on $MACH host"
+elif [ -x "$RX_BUILD/randomx-tests" ]; then
     "$RX_BUILD/randomx-tests" >/dev/null 2>&1 \
         && ok "librandomx passes RandomX's own reference vectors" \
         || die "librandomx FAILS the reference test vectors.
@@ -296,7 +345,10 @@ printf '\n%s4. the consensus tests, before anything is kept%s\n' "$BLD" "$OFF"
 # The monetary schedule and the 5% treasury rule are the two things a
 # different compiler or a different library version could quietly get wrong,
 # and a node that gets either wrong forks itself off the chain at block 1.
-if [ -x ./src/test/test_bitcoin ]; then
+if [ "$IS_CROSS" = "1" ]; then
+    warn "cross-build ($HOST_TRIPLET) -- skipping test_bitcoin on $MACH host"
+    warn "run src/test/test_bitcoin and wam-miner --self-test on real ARM64 hardware"
+elif [ -x ./src/test/test_bitcoin ]; then
     ./src/test/test_bitcoin --run_test='wam_*' \
         > "$BUILD_DIR/tests-linux.log" 2>&1 \
         || die "the WAM unit tests FAIL. Refusing to keep this binary.

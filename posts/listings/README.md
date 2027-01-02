@@ -1,17 +1,18 @@
 # Where every listing request stands
 
-Measured from the GitHub API on 2026-09-19, and the three rows that moved
-re-measured on 2026-10-30, not recalled. Nine requests were opened; this is
-what became of them and what, if anything, is owed.
+Measured from the GitHub API on 2026-09-19, and the rows that moved measured
+again when they did, not recalled. This is what became of each request and what,
+if anything, is owed.
 
 | repo | # | state | what happened |
 |---|---|---|---|
 | satoshilabs/slips | 2051 | **merged** | coin type 5718349 and prefixes wam/twam/wamrt, 26 August |
-| blocknetdx/blockchain-configuration-files | 197 → 199 → **200** | **open** | 197 superseded by 199 when the first account closed; 199 went down with the account that pushed it; recovered and reopened as #200 on 30 October |
+| blocknetdx/blockchain-configuration-files | 197 → 199 → 200 | not open | the same entry three times, never refused and never merged. `integration/blockdx/` holds it, ready to be sent again |
 | MetacoSA/NBitcoin | 1362 → 1369 → **1392** | **MERGED 2026-12-04** | three pull requests for one 110-line commit: #1362 (19 Oct) and #1369 (30 Oct) each went down with the account that pushed it. `81fff83` was recovered both times from `refs/pull/<n>/head` in MetacoSA's own repository and merged as `d081293` by NicolasDorier, unchanged, with no review comments |
 | KomodoPlatform/coins | 21, 23 | gone, not reopened | the obsolete mirror. Its maintainer confirmed on 1 October that GLEEC's registry replaced it, and WAM is already merged there |
 | GLEECBTC/coins | 1975 → **2034** | **MERGED 2026-09-22** | cipig fixed the conflicts himself, opened #2034, ran the first WAM swap and merged it. WAM is live on dex.gleec.com. #1975 closed as superseded |
 | GLEECBTC/coins | **2077** | **MERGED 2026-10-30** | the merged entry's `links.github` started answering 404 when the account that pushed it was suspended. One line, opened 13:05Z and merged by cipig at 13:20Z |
+| GLEECBTC/coins | **2261** | **MERGED 2026-12-27** | a fourth Electrum server, `wamcoin.vslabs.co.in`, run by Jeeves. Nothing was removed |
 | basicswap/basicswap | 701 | closed | "Mainnet is scheduled for 2026-09-15" — a deferral, not a refusal |
 | bisq-network/bisq | 8030 | closed | he could not find the project — only the BEP-20 gaming token — and the ticker conflicts with it |
 | haveno-dex/haveno | 2528 | closed | "We only consider coins with market traction / price" — the only market condition anyone set |

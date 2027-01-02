@@ -12,11 +12,11 @@ what you expect, and the numbers you need are in the table at the end.
 
 WAM is money that no company issues and no bank holds.
 
-There is a list of every payment ever made, and thousands of computers each
-keep their own copy of that list. When you send WAM, your payment is announced
-to all of them, they check it against their copies, and if it is valid they all
-add it. Nobody can quietly change the list afterwards, because everyone else
-still holds the version without your change.
+There is a list of every payment ever made, and many computers, run by people
+who do not know each other, each keep their own copy of that list. When you send
+WAM, your payment is announced to all of them, they check it against their
+copies, and if it is valid they all add it. Nobody can quietly change the list
+afterwards, because everyone else still holds the version without your change.
 
 That list is the *blockchain*. A computer keeping a copy is a *node*.
 
@@ -41,7 +41,7 @@ someone with one computer can take part, not only someone with a warehouse.
 That is all. No graphics card, no special hardware, no money to start.
 
 > **Windows.** Since **v0.1.8** there are signed Windows downloads — a `.zip`
-> with the node and a second one with the miner — and they need no WSL and no
+> each for the node, the wallet and the miner — and they need no WSL and no
 > Linux. [MINE.md → Windows](MINE.md#windows) is the shortest path: seven
 > lines.
 >
@@ -61,9 +61,9 @@ That is all. No graphics card, no special hardware, no money to start.
 > WSL, not what Windows needs on top of it.
 >
 > **Mac — Apple Silicon only.** Since **v0.1.8** there is a signed download
-> for Macs with an M-series chip: two `.tar.gz` archives, node and miner, run
-> on a Mac before they were signed, and covered by the same `SHA256SUMS` and
-> signature as everything else.
+> for Macs with an M-series chip: three `.tar.gz` archives, the node, the wallet
+> and the miner, run on a Mac before they were signed, and covered by the same
+> `SHA256SUMS` and signature as everything else.
 >
 > There is no `.dmg` and no installer. You unpack the archives and run the
 > binaries from a terminal, exactly as on Linux. macOS will also refuse to
@@ -139,6 +139,10 @@ The rest of this page is the terminal. Everything in it still applies.
 curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
 curl -LO https://wamcoin.org/downloads/v0.1.18/SHA256SUMS
 ```
+
+The same files are on the releases page of [GitLab](https://gitlab.com/WAMCoin/wam-coin/-/releases),
+[GitHub](https://github.com/WAMcoin-official/wamcore/releases) and
+[Gitea](https://gitea.com/WAMCoin/wam-coin/releases), signed with the same key.
 
 ### Check that it is really our file
 
@@ -218,27 +222,24 @@ That prints how many blocks you have. It should climb until it matches what
 > Nothing is downloaded in that time and nothing is wrong. Then the count
 > starts climbing and does not stop.
 >
-> **How long the whole thing takes depends on your processor, and the spread
-> is wide.** Three cold starts measured on 7 September 2026, from empty
-> directories:
+> **How long the whole thing takes depends on your processor, and on how long
+> the chain is when you start.** Checking RandomX is nearly all of the cost, so
+> what counts is how many blocks your machine checks in a second:
 >
-> | | to the first block | whole chain |
+> | | blocks checked in a second | the chain of 31 December 2026 |
 > |---|---|---|
-> | Linux release, ordinary desktop | 2 seconds | **2m 51s** (6,666 blocks) |
-> | Linux release, loaded 6-core server | — | 12 blocks/second |
-> | Windows build, Windows 11 laptop | 80 seconds | about 10 minutes |
+> | Linux, a fast laptop | 61 | 20 minutes |
+> | Linux, an ordinary desktop | 39 | half an hour |
+> | Windows 11, a laptop | 13 | an hour and a half |
+> | Linux, a loaded server with six cores | 12 | an hour and three quarters |
 >
-> So: two or three minutes on a good machine, ten on a slower one, and the
-> limit is the processor rather than the connection — RandomX verification is
-> the whole cost. The first of those rows was measured by somebody outside
-> this project, on his own hardware, which is why it is first.
+> That chain had 73,608 blocks, and it grows by about 690 a day. To know your own
+> time, divide `headers`, below, by the speed nearest to your machine. The first
+> row was measured on 31 December 2026 and the others on 7 September; the desktop
+> was measured by somebody outside this project.
 >
-> This paragraph exists because somebody started a node on 7 September, waited
-> **three minutes and fifty-two seconds**, and left. Nothing had gone wrong:
-> he had the first 4,000 block headers and was downloading blocks when he
-> quit. He had no way of knowing that, because this page did not tell him.
->
-> To see that it is working rather than guess, watch the **headers**:
+> A count that climbs slowly is not a fault. To see that the node is working
+> rather than guess, watch the **headers**:
 >
 > ```bash
 > ./wam-cli getblockchaininfo | grep -E '"blocks"|"headers"'
@@ -252,8 +253,8 @@ That prints how many blocks you have. It should climb until it matches what
 > So `headers` climbing to roughly what
 > [explorer.wamcoin.org](https://explorer.wamcoin.org) shows means your node
 > found the network and knows where the tip is. If `headers` is still 0 after
-> a minute, that is the real problem, and it is a connection problem rather
-> than a slow one.
+> two or three minutes, that is the real problem, and it is a connection problem
+> rather than a slow one.
 >
 > **Ignore `verificationprogress`.** Bitcoin Core reports it and every guide
 > about other coins tells you to watch it. On WAM it reads `1` at every height
@@ -286,6 +287,9 @@ make as many as you like, and you do not register it with anyone.
 ./wam-cli -rpcwallet=mine getnewaddress
 ```
 
+You will get an address that begins with `wam1`. That is yours. Anyone can send
+to it; only you can spend from it.
+
 > **Back it up before you do anything else.** One command, now, while there is
 > nothing in it to lose:
 >
@@ -293,11 +297,9 @@ make as many as you like, and you do not register it with anyone.
 > ./wam-cli -rpcwallet=mine backupwallet ~/wam-wallet-backup.dat
 > ```
 >
-> This page says the same thing again further down, and on 6 September that was
-> a hundred lines too late: somebody following it created a wallet, tidied his
-> directory an hour later, and deleted the only copy. On the test chain that cost
-> nothing. The habit is what is being built here, and the person who builds it
-> on 15 September has money in the file.
+> Somebody following this page created a wallet, tidied the folder an hour later,
+> and deleted the only copy. That was on the test network, and it cost nothing.
+> Here there is money in the file.
 
 **If you restart the node and `wam-cli` answers `-18 Requested wallet does not
 exist or is not loaded`,** the wallet is on disk and simply not open. Bitcoin
@@ -342,9 +344,6 @@ This procedure is here because somebody reinstalled his operating system on
 8 September 2026, restored his wallet with no instructions to follow, got it
 right, and wrote down what he did. [MINE.md](MINE.md) carries the same steps
 next to the backup command.
-
-You will get something like `twam1q4syaj2akkysnsymxm8g85whanz23v3jn0jm6dd`.
-That is yours. Anyone can send to it; only you can spend from it.
 
 > **The one rule that matters.** The file `wallet.dat` inside the node's folder
 > holds the keys to your money. Copy it somewhere safe. If you lose it, the
@@ -403,10 +402,8 @@ this one — so run the two from their own directories.
 Replace `YOUR_ADDRESS` with the address from step 4. Keep the `.rig1` — it is
 just a name for this machine, so you can tell your computers apart later.
 
-**3333 is the port.** It has been the live pool since mainnet opened at
-00:00 UTC on 15 September 2026. Before that the test pool used 13333, and
-13333 answers nothing now — if you were mining there and it stopped, this is
-why.
+**3336 is the pool's encrypted port.** A miner that answers that it has no TLS is
+older than v0.1.17: update it.
 
 `-t 4` is how many processor cores to use. Leave one or two free if you want
 the computer to stay usable.
@@ -415,11 +412,12 @@ the computer to stay usable.
 
 | Port | For | Meaning |
 |---|---|---|
-| **3333** | a laptop or desktop | start here |
+| **3336** | any computer | start here: the connection is encrypted |
+| 3333 | a laptop or desktop | the same, without encryption |
 | 3334 | a server | fewer, larger reports |
 | 3335 | a farm of machines | |
 
-If you are not sure, use 3333. The pool adjusts to your speed by itself.
+If you are not sure, use 3336. The pool adjusts to your speed by itself.
 
 ### What you will see
 
@@ -443,9 +441,9 @@ stats    3.41 kH/s   accepted 20  rejected 0  blocks 1
 |---|---|
 | A new block every | about 2 minutes |
 | Paid per block | 50 WAM (47.5 to miners) |
-| Halves every | 200,000 blocks — roughly 15 months |
+| Halves every | 200,000 blocks — about nine and a half months |
 | Ever created, at most | 22,000,000 WAM |
-| Rewards become spendable after | 100 blocks — about 3 hours |
+| Rewards become spendable after | 100 blocks — about three and a half hours |
 
 That last row surprises people. A mining reward is frozen for 100 blocks before
 it can be spent. Every coin that works this way does the same thing, for a
@@ -464,10 +462,8 @@ found it, 2.50 to the treasury, by a rule every node checks.
 worth anything. Mine because you want to hold the coin of a chain you can
 verify yourself, not because you are expecting a market.
 
-A test network still runs for people developing against it, and this page does
-not cover it: until 19 September it taught the test chain and mentioned the
-real one at the bottom, so readers made a `twam1` address, pointed it at the
-live pool, and hashed for nothing.
+An address that begins with `twam1` belongs to the test network, which is for
+people who develop. The live pool refuses it.
 
 ---
 
@@ -495,9 +491,14 @@ seconds on 7 September with a node that was working correctly.
 Check the pool address for typing mistakes. Some networks block unusual ports;
 try from a different connection.
 
+**The miner says "the pool refused to authorize".**
+The address is wrong. It must begin with `wam1`, `W` or `w`; one that begins with
+`twam1` is for the test network. Copy the address, do not retype it.
+
 **The miner runs but `accepted` stays at 0.**
-Usually the wrong address format. It must start with `twam1` on the test
-network — a mainnet address will be refused.
+On a pool, the first one can take a few minutes on a slow machine. When you mine
+alone, with `--solo`, this number counts blocks, and it stays at 0 until you find
+one.
 
 **Everything looks fine and I have never found a block.**
 That is normal. One machine among many finds one rarely; that is what the pool
@@ -523,9 +524,13 @@ anything rewritten from scratch.
 
 ## Stay told about releases
 
-Subscribe to releases on the repository:
-**[gitlab.com/WAMCoin/wam-coin](https://gitlab.com/WAMCoin/wam-coin)**
-→ **Watch ▾** → **Custom** → **Releases** ✓
+Every release is announced on [Telegram](https://t.me/wam_coin_updates) and on
+[Discord](https://discord.gg/Gxvmrjy9Qb). To hear of it without an account
+anywhere, give a feed reader this address. GitLab writes it from our signed tags:
+
+```
+https://gitlab.com/WAMCoin/wam-coin/-/tags?format=atom
+```
 
 This matters more than it sounds. Some releases change a consensus rule —
 v0.1.5 moved the mainnet treasury address before launch, and a node left on
@@ -542,8 +547,8 @@ You may need to upgrade, or other nodes may need to upgrade.
 ```
 
 But that lives in the log and in `getnetworkinfo`, and nobody watches a node
-that has been quietly working for a week. A release notification arrives where you got the software, before
-any of that happens.
+that has been quietly working for a week. The announcement reaches you before any
+of that happens.
 
 You can also read it from the node itself at any time:
 

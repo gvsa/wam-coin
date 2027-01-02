@@ -53,12 +53,13 @@
 #  answer lives.
 # ===========================================================================
 
-# Same defaults as scripts/deploy.sh. Override for a different pair:
+# Every machine of ours. Override for others:
 #   WAM_TOOL_HOSTS="203.0.113.4" bash scripts/check_dns_seeds.sh
-# All three. With only two named, a check that borrows a tool (dig, curl)
-# had nowhere to go the moment those two were a commit behind -- which is
-# exactly what happened to the DNS seed check on 18 September.
-WAM_TOOL_HOSTS="${WAM_TOOL_HOSTS:-169.58.159.165 5.223.52.200 13.140.33.187}"
+# With only some of them named, a check that borrows a tool (dig, curl) has
+# nowhere to go the moment those are a commit behind -- which is exactly what
+# happened to the DNS seed check on 18 September.
+. "$(dirname -- "${BASH_SOURCE[0]}")/machines.sh"
+WAM_TOOL_HOSTS="${WAM_TOOL_HOSTS:-$(wam_machines | tr '\n' ' ')}"
 WAM_REMOTE_REPO="${WAM_REMOTE_REPO:-/opt/wam}"
 
 # run_elsewhere <path relative to repo root> [args...]

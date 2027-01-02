@@ -1,0 +1,68 @@
+# ===========================================================================
+#  explorer.wamcoin.org
+# ===========================================================================
+#
+#      apt-get install --no-install-recommends nodejs        18 or newer
+#      mkdir -p /etc/wam
+#      install -m 644 deploy/explorer.json /etc/wam/explorer.json
+#      install -m 644 deploy/systemd/wam-dashboard.service /etc/systemd/system/
+#      systemctl daemon-reload && systemctl enable --now wam-dashboard
+#      curl -fs localhost:8081/api/health
+#
+#  Then the name and its certificate: deploy/nginx/explorer.wamcoin.org.conf.
+#  install.sh writes a shorter unit under the same name, for a dashboard that
+#  only its own machine can open.
+#
+#  This one faces the whole internet, so it runs as nobody: an account that
+#  exists only while it runs, and that owns one folder. The node's password is
+#  read by systemd and handed to it alone, so there is no second copy to keep
+#  in step.
+#
+#  The node comes first. On a machine with one core, a busy page must not slow
+#  the node down, and a page that grows is stopped before the node is.
+# ===========================================================================
+
+[Unit]
+Description=WAM Network Dashboard, explorer.wamcoin.org
+Documentation=https://gitlab.com/WAMCoin/wam-coin/-/blob/main/explorer/README.md
+After=network-online.target wamd-mainnet.service
+Wants=network-online.target
+OnFailure=wam-alert@%n.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=wam-explorer
+LoadCredential=wam.conf:/root/.wam-mainnet/wam.conf
+Environment=WAM_CONF=%d/wam.conf
+Environment=HOME=/var/lib/wam-explorer
+WorkingDirectory=/opt/wam/explorer
+ExecStart=/usr/bin/node --max-old-space-size=192 /opt/wam/explorer/server.js --config /etc/wam/explorer.json
+Restart=always
+RestartSec=10
+
+Nice=10
+CPUWeight=20
+MemoryMax=384M
+OOMScoreAdjust=500
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

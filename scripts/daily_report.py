@@ -65,17 +65,21 @@ import urllib.parse
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "scripts", "lib"))
+import machines  # noqa: E402
 CONF = "/etc/wam/announce.json"
 STATE = "/var/lib/wam-report/state.json"
 FACTS = "/usr/local/bin/wam-facts"
 KEY = "/root/.ssh/id_report"
 
-ME = ("Germany", None)                     # gathered by running facts locally
-OTHERS = [("Singapore", "5.223.52.200"),
-          # US-east was missing from every daily report since it was added on
-          # 16 September: the list was written when there were two machines.
-          # The restricted key was authorised on it on 18 September.
-          ("US-east", "13.140.33.187")]
+
+def everyone():
+    """(place, address) for each machine of ours. This one comes first and has
+    no address: its facts are read here, and the others' through the key."""
+    me = machines.here()
+    place = next((p for p, a in machines.running() if a == me), "this machine")
+    return [(place, None)] + machines.others()
+
 
 # Consensus floor: below this a node is rejected on mainnet. Read from the
 # repository rather than written here, so it cannot go stale.
@@ -199,7 +203,7 @@ def next_number(dry):
 
 def build(n):
     machines = []
-    for name, host in [ME] + OTHERS:
+    for name, host in everyone():
         facts, why = read_facts(host)
         machines.append((name, facts, why))
 

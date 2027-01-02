@@ -16,7 +16,7 @@ parts that are uncomfortable.
 | Rate | 5% of every block subsidy, enforced by consensus rule WAM-1 |
 | Ends at | block 400,000 |
 | Total | **750,000 WAM**, about 3.41% of the 22,000,000 cap |
-| Over | roughly 18 months at two-minute blocks |
+| Over | roughly 19 months |
 | Address | `WdMMqW1DcgWZ6HtyJuEMdce6QkKg4raGmE` |
 | Controlled by | **one key, one person, one piece of paper** |
 
@@ -78,7 +78,7 @@ Naming a person before that is theatre.
 | By | What |
 |---|---|
 | **before 2026-09-15** | this document exists and has been read — done, this is it |
-| **2026-09-15** | launch. The treasury address begins receiving **1,800 WAM a day** — 2.5 per block, 720 blocks |
+| **2026-09-15** | launch. The treasury address begins receiving about **1,725 WAM a day** — 2.5 per block, 690 blocks |
 | **within 30 days of launch** | the 2-of-3 keys are generated on the air-gapped machine, by the same ritual as the founder key, and each of the three is written on paper and placed in a different physical location |
 | **within 30 days of launch** | the multi-signature address is derived, written down, and **tested with a small amount on testnet first** — a multi-sig nobody has spent from is a multi-sig nobody knows works |
 | **first sweep, within 14 days** | the treasury balance is swept to the multi-sig address. The transaction id is published |
@@ -106,9 +106,9 @@ closes it.
 It does not remove the single-key window entirely. Between one sweep and the
 next, the doorway address holds real coins with one key on it.
 
-The cadence is a week, and the number is why. At 1,800 WAM a day, a month
-leaves about **54,000 WAM** sitting on one key — 7% of everything the
-treasury will ever collect, on one piece of paper. A week is 12,600, which
+The cadence is a week, and the number is why. At 1,725 WAM a day, a month
+leaves about **52,000 WAM** sitting on one key — 7% of everything the
+treasury will ever collect, on one piece of paper. A week is 12,000, which
 is still not small and is the point at which more frequent sweeps start
 costing more in tired-hands mistakes than they save in exposure.
 

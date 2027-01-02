@@ -56,11 +56,14 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import machines  # noqa: E402
+
 # Delivery -- Telegram where there is a token, a parked file where there is
 # not -- lives in one module, because the second thing that needed to raise an
 # alarm (unit_alert.py) would otherwise have copied these rules, and a copy is
 # where two versions start to differ.
-from wamnotify import send as notify
+from wamnotify import send as notify  # noqa: E402
 
 STATE = "/var/lib/wam-login-watch/state.json"
 AUTHKEYS = "/root/.ssh/authorized_keys"
@@ -236,7 +239,6 @@ def examine(events, state, dry, quiet_first_run):
     return alarms
 
 
-OTHERS = ["5.223.52.200"]
 REPORT_KEY = "/root/.ssh/id_report"
 
 # The parked file holds up to two hundred lines, and a machine in a restart
@@ -248,9 +250,9 @@ FORWARD_PER_RUN = 6
 
 
 def collect_parked(state):
-    """Forward what the other machine could not send itself.
+    """Forward what the other machines could not send themselves.
 
-    It cannot tell us it has already been forwarded -- the key it accepts
+    One cannot tell us it has already been forwarded -- the key it accepts
     runs one read-only command and cannot write anything back -- so the
     dedupe is kept here, by hash. A line seen once is never sent twice.
     """
@@ -258,7 +260,7 @@ def collect_parked(state):
         return []
     forwarded = set(state.get("forwarded", []))
     out = []
-    for ip in OTHERS:
+    for _, ip in machines.others():
         try:
             p = subprocess.run(
                 ["ssh", "-i", REPORT_KEY, "-o", "BatchMode=yes",

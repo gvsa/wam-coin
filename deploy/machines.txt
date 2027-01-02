@@ -1,0 +1,17 @@
+# The machines this project runs. This is the one list of them: every tool that
+# has to know our machines reads it, and scripts/check_seed_lists.py refuses a
+# tool that keeps a list of its own.
+#
+#     a shell script     . scripts/lib/machines.sh, then wam_machines
+#     Python             scripts/lib/machines.py
+#
+# A machine that joins is one line here, and nothing else has to change.
+#
+# A machine that leaves keeps its line, and `runs` becomes `gone`. Its address
+# belongs to somebody else from that day, so nothing of ours may go there
+# again; a line that was simply deleted could not say so.
+#
+# address          place        state
+5.223.52.200       Singapore    runs
+169.58.159.165     Germany      gone
+13.140.33.187      US-east      gone

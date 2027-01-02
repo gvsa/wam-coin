@@ -215,8 +215,8 @@ where a launch-day pool starts.
 
 | | epoch | lag |
 |---|---|---|
-| mainnet | 2048 blocks (~2.8 days) | 64 |
-| testnet | 256 blocks (~8 hours) | 16 |
+| mainnet | 2048 blocks (~3.0 days) | 64 |
+| testnet | 256 blocks (~8.9 hours) | 16 |
 | regtest | 64 blocks | 4 |
 
 **Epoch 0 is not a block hash.** Before the first rotation the key is the fixed
@@ -248,7 +248,7 @@ disagrees with `getrandomxinfo` you have found your bug rather than ours — see
 Troubleshooting.
 
 > **Test across a rotation before mainnet, not after.** Testnet rotates every
-> 256 blocks, so a rotation arrives in about eight hours; mainnet takes 2.8
+> 256 blocks, so a rotation arrives in about nine hours; mainnet takes three
 > days. A seed implementation that has never crossed a boundary is untested in
 > the one respect that matters, and launch day is a bad time to find that out —
 > every miner rebuilds at once and a pool that computes the new key wrongly

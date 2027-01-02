@@ -24,6 +24,7 @@ const {
     COIN, SUBSIDY_HALVING_INTERVAL, INITIAL_BLOCK_SUBSIDY_WAM, MAX_HALVINGS,
     MAX_MONEY_WAM, GENESIS_PREMINE_WAM, DEVFEE_PERCENT, DEVFEE_LAST_HEIGHT,
     POW_TARGET_SPACING, PREMINE_TRANCHE_AMOUNT_WAM, PREMINE_UNLOCK_TIMES,
+    SECONDS_PER_BLOCK,
     nextHalvingHeight,
 } = require('./constants');
 
@@ -316,7 +317,7 @@ class Collector {
                 halvingInterval: interval,
                 nextHalvingHeight: nextHalving,
                 blocksUntilHalving: blocksToHalving,
-                secondsUntilHalving: blocksToHalving * POW_TARGET_SPACING,
+                secondsUntilHalving: blocksToHalving * SECONDS_PER_BLOCK,
                 emissionEndsAtHeight: MAX_HALVINGS * interval,
                 source: 'node'
             };
@@ -344,7 +345,7 @@ class Collector {
             halvingInterval: SUBSIDY_HALVING_INTERVAL,
             nextHalvingHeight: nextHalving,
             blocksUntilHalving: blocksToHalving,
-            secondsUntilHalving: blocksToHalving * POW_TARGET_SPACING,
+            secondsUntilHalving: blocksToHalving * SECONDS_PER_BLOCK,
             emissionEndsAtHeight: MAX_HALVINGS * SUBSIDY_HALVING_INTERVAL,
             source: 'local'
         };
@@ -375,7 +376,7 @@ class Collector {
             active,
             lastHeight,
             blocksRemaining: remaining,
-            secondsRemaining: remaining * POW_TARGET_SPACING,
+            secondsRemaining: remaining * SECONDS_PER_BLOCK,
             requiredNow: devfeeRpc ? this._toSat(devfeeRpc.required_now) : null,
             lifetimeTotal: devfeeRpc ? this._toSat(devfeeRpc.lifetime_total) : null
         };
@@ -390,7 +391,7 @@ class Collector {
             epochBlocks: rx.epoch_blocks,
             epochLag: rx.epoch_lag,
             blocksUntilRotation: rx.blocks_until_rotation,
-            secondsUntilRotation: (rx.blocks_until_rotation || 0) * POW_TARGET_SPACING,
+            secondsUntilRotation: (rx.blocks_until_rotation || 0) * SECONDS_PER_BLOCK,
             memoryBytes: rx.memory_bytes
         };
     }

@@ -435,7 +435,8 @@ run "a newcomer gets in by every seed" "$PY" scripts/check_seed_doors.py
 run "a shut door is told from an open one" "$PY" scripts/test/test_seed_doors.py
 run "a server is given what its node needs" bash scripts/test/test_host_limits.sh
 run "a line that drops does not end a build" bash scripts/test/test_try_again.sh
-run "our seeds are one list"     "$PY" scripts/check_seed_lists.py
+run "our machines are one list"  "$PY" scripts/check_seed_lists.py
+run "and that guard can fail"    "$PY" scripts/test/test_machines_list.py
 run "a floor under what a node follows" "$PY" scripts/check_min_chain_work.py --network "$NETWORK" ${NODES:+--host ${NODES%% *}}
 
 # The listing entry repeats constants that live in src/wam. Hand-written
@@ -471,6 +472,7 @@ run "a clone learns its own age" bash scripts/test/test_checkout_check.sh
 # numbers in wam-params.h until v0.1.18.
 run "a rule that moves is seen to move" "$PY" scripts/test/test_consensus_floor.py
 run "a tag is read before it leaves" "$PY" scripts/test/test_check_tag.py
+run "a home that lacks a file is seen" "$PY" scripts/test/test_release_homes.py
 run "no consensus field is unset" "$PY" scripts/check_consensus_params.py
 run "supply arithmetic"          "$PY" scripts/verify_supply.py
 
@@ -593,6 +595,13 @@ run "the paid bounty total matches the ledger" \
 # had not launched, a month after it did.
 run "no live page denies what became true" \
     "$PY" scripts/check_stale_denials.py
+
+# The README and the pool's own page told a newcomer to start XMRig, which
+# cannot mine this chain, from the first public commit until 31 December 2026.
+run "a mining command we publish is one that works" \
+    "$PY" scripts/check_mining_commands.py
+run "and that check refuses the ones that do not" \
+    "$PY" scripts/test/test_mining_commands.py
 run "executable bits in index"   bash scripts/test/test_exec_bits.sh
 
 # Its neighbour above checks that a script is marked runnable. This checks
@@ -717,6 +726,12 @@ run "the checker's hash is the checker's" "$PY" scripts/check_checker_hash.py
 # from the thing it describes.
 run "figures about ourselves are measured" \
     "$PY" scripts/check_published_counts.py
+
+# That check also reads a number of blocks beside a time and works the time out
+# at 125.2 s a block, in English and in Arabic. This is what it has to refuse
+# and what it has to let be.
+run "a number of blocks beside a time is worked out" \
+    "$PY" scripts/test/test_published_durations.py
 
 # And the claims nothing can check, because they are about the future. Until
 # 2026-10-04 the front page said the founder's mining addresses "will be
@@ -949,6 +964,7 @@ fi
 # is that somebody read that line, which is luck rather than a check.
 if command -v git >/dev/null 2>&1; then
     run "the three homes hold the same project" "$PY" scripts/check_mirrors.py
+    run "and the files of the release"          "$PY" scripts/check_release_homes.py
 else
     skip "the three homes hold the same project" "git is not installed"
 fi
@@ -1304,7 +1320,7 @@ if [ "${#SKIPPED[@]}" -gt 0 ]; then
         # because that one has node and dig. It produced ten, and every one
         # said the same thing:
         #
-        #     root@169.58.159.165: Permission denied (publickey).
+        #     root@<another seed>: Permission denied (publickey).
         #
         # No seed holds a key to any other seed, including to itself. That is
         # deliberate and it is the safer arrangement -- daily_report.py says
@@ -1325,9 +1341,9 @@ if [ "${#SKIPPED[@]}" -gt 0 ]; then
         echo " Run both, and read them together:"
         echo
         echo "   here:      bash scripts/sweep.sh --nodes \\"
-        echo "                  \"169.58.159.165 5.223.52.200 13.140.33.187\""
+        echo "                  \"$(. "$SCRIPTS_DIR/lib/machines.sh"; wam_machines | tr '\n' ' ' | sed 's/ $//')\""
         echo
-        echo "   on a seed: ssh root@13.140.33.187 \\"
+        echo "   on a seed: ssh root@<one of them> \\"
         echo "                  'cd /opt/wam && bash scripts/sweep.sh'"
         echo
         echo " A check that could not run is not a check that passed, and a"

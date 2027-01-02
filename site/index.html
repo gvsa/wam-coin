@@ -204,8 +204,8 @@ footer { margin-top:60px; padding-top:22px; border-top:1px solid var(--line); co
     <span class="chip en-i">2-minute blocks</span>
     <span class="chip ar-i">بلوك كل دقيقتين</span>
     <span class="chip">DarkGravityWave v3</span>
-    <span class="chip live en-i" id="status-en">Testnet running · mainnet 15 Sep 2026</span>
-    <span class="chip live ar-i" id="status-ar">الشبكة التجريبية تعمل · الإطلاق 15 سبتمبر 2026</span>
+    <span class="chip live en-i">Mainnet live since 15 September 2026</span>
+    <span class="chip live ar-i">الشبكة الرئيسية تعمل منذ 15 سبتمبر 2026</span>
   </div>
   <label class="langbtn" for="lang">
     <span class="en-i">العربية</span><span class="ar-i">English</span>
@@ -296,6 +296,12 @@ prefixes, the genesis block and the ports out of the library instead of copying
 whole value of it. The same caveat holds: a fact kept by somebody else, not an
 endorsement, and nothing anyone can pay with yet.</p>
 
+<h2 class="sec">Build on it</h2>
+<p>WAM is free software, as Bitcoin is. Take the code, change it, publish what you make of
+it, run your own node, pool or explorer: you need nobody's permission, ours included.
+<a href="/developers/">Build on WAM</a> says where to begin, and lists the work the treasury
+pays for.</p>
+
 <h2 class="sec">Links</h2>
 <div class="links">
   <a class="card" href="https://gitlab.com/WAMCoin/wam-coin">
@@ -310,6 +316,8 @@ endorsement, and nothing anyone can pay with yet.</p>
     <b>Discord</b><span>discuss and ask</span></a>
   <a class="card" href="/start/">
     <b>Start here</b><span>run a node, from nothing</span></a>
+  <a class="card" href="/developers/">
+    <b>Build on WAM</b><span>open code, and paid work</span></a>
   <a class="card" href="https://explorer.wamcoin.org">
     <b>Explorer</b><span>every block, as mined</span></a>
   <a class="card" href="https://pool.wamcoin.org">
@@ -324,7 +332,9 @@ endorsement, and nothing anyone can pay with yet.</p>
      rest, listed because a search engine has no reason to connect an account
      to this project unless this domain points at it -- and the account it
      finds instead will be somebody else's, wearing our name. -->
-<p class="dim">Also ours, and nowhere else:
+<p class="dim">Also ours, and nowhere else: the same source and programs on
+<a href="https://github.com/WAMcoin-official/wamcore">GitHub</a> and
+<a href="https://gitea.com/WAMCoin/wam-coin">Gitea</a> ·
 <a href="https://bsky.app/profile/wamcoin.org">Bluesky</a> ·
 <a href="https://www.youtube.com/@WAMcoin-l1z">YouTube</a> ·
 <a href="https://www.reddit.com/user/WAMCoinCore/">Reddit</a> ·
@@ -350,19 +360,19 @@ copy of this list, kept so it can be signed and checked rather than merely belie
 <h2 class="sec">Mining</h2>
 <p>WAM is mined by ordinary computers. There is no pre-sale, no allocation to buy into, and
 no way to acquire it at launch except by mining it or by trading with someone who did.</p>
-<p class="dim">Mainnet opened 15 September 2026. The testnet still runs for development,
-and its coins are worth nothing by design.</p>
-<p class="dim"><strong>If you run a node, subscribe to releases</strong> on
-<a href="https://gitlab.com/WAMCoin/wam-coin">the repository</a> —
-<span class="mono">Watch ▾ → Custom → Releases</span>. Some releases change a consensus
-rule, and a node left on an old one is rejected by the network at the next block it
-disagrees about. It does eventually warn you, in a log nobody is reading. A release
-notification arrives where you got the software, before any of that.</p>
+<p class="dim">Mainnet opened 15 September 2026.</p>
+<p class="dim"><strong>If you run a node, follow the releases</strong>: on
+<a href="https://t.me/wam_coin_updates">Telegram</a>, on
+<a href="https://discord.gg/Gxvmrjy9Qb">Discord</a>, or without any account, with a feed
+reader and <a href="https://gitlab.com/WAMCoin/wam-coin/-/tags?format=atom">this feed</a>.
+Some releases change a consensus rule, and a node left on an old one is rejected by the
+network at the next block it disagrees about. It does eventually warn you, in a log nobody
+is reading. The announcement reaches you before any of that.</p>
 
 <p class="dim"><strong>One pool is not a network.</strong> There is a project pool at
-<a href="https://pool.wamcoin.org">pool.wamcoin.org</a>, and three more run by other
-people are on <a href="https://wamcoin.org/mine/#which-pool">the mining page</a> — which
-is what a network looks like, and what this project cannot manufacture. What keeps a
+<a href="https://pool.wamcoin.org">pool.wamcoin.org</a>, and those run by other people
+are on <a href="https://wamcoin.org/mine/#which-pool">the mining page</a> — which is what
+a network looks like, and what this project cannot manufacture. What keeps a
 chain decentralised is not how a pool is built — a pool is central by definition — it
 is that a miner can leave for one somebody else runs, or mine alone.
 <a href="https://gitlab.com/WAMCoin/wam-coin/blob/main/docs/POOL_OPERATOR.md">POOL_OPERATOR.md</a>
@@ -503,6 +513,11 @@ does not.</p>
 وبادئةٌ تُنسخ خطأً تُرسل العملاتِ إلى لا مكان، وهذه هي قيمتُها كلُّها. والتحفّظُ نفسُه
 قائم: حقيقةٌ يحفظها سوانا، لا تزكيةً، ولا شيئاً يُدفَع به بعد.</p>
 
+<h2 class="sec">ابنِ عليها</h2>
+<p>WAM برنامج حرّ كما بيتكوين. خذ الكود وعدّله وانشر ما تصنعه منه، وشغّل عقدتك أو مجمّعك أو
+مستكشفك: لا تحتاج إذناً من أحد، ولا منّا. وفي صفحة <a href="/developers/">Build on WAM</a>،
+وهي بالإنجليزية، من أين تبدأ، والأعمال التي تدفع الخزينة مقابلها.</p>
+
 <h2 class="sec">الروابط</h2>
 <div class="links">
   <a class="card" href="https://gitlab.com/WAMCoin/wam-coin">
@@ -517,6 +532,8 @@ does not.</p>
     <b>ديسكورد</b><span>للنقاش والأسئلة</span></a>
   <a class="card" href="/start-ar/">
     <b>ابدأ من هنا</b><span>شغّل عقدةً من الصفر</span></a>
+  <a class="card" href="/developers/">
+    <b>ابنِ على WAM</b><span>كود مفتوح، وعمل مدفوع</span></a>
   <a class="card" href="https://explorer.wamcoin.org">
     <b>مستكشف السلسلة</b><span>كل بلوك كما عُدِّن</span></a>
   <a class="card" href="https://pool.wamcoin.org">
@@ -527,7 +544,8 @@ does not.</p>
     <b>القنوات الرسمية</b><span>القائمة المرجعية</span></a>
 </div>
 
-<p class="dim">ولنا أيضاً، ولا شيء غيرها:
+<p class="dim">ولنا أيضاً، ولا شيء غيرها: الكود نفسه والبرامج نفسها على
+<a href="https://github.com/WAMcoin-official/wamcore">GitHub</a> و<a href="https://gitea.com/WAMCoin/wam-coin">Gitea</a> ·
 <a href="https://bsky.app/profile/wamcoin.org">Bluesky</a> ·
 <a href="https://www.youtube.com/@WAMcoin-l1z">YouTube</a> ·
 <a href="https://www.reddit.com/user/WAMCoinCore/">Reddit</a> ·
@@ -552,22 +570,22 @@ does not.</p>
 <h2 class="sec">التعدين</h2>
 <p>تُعدَّن WAM بأجهزة الحاسب العادية. لا يوجد بيع مسبق، ولا حصة تُشترى، ولا طريقة للحصول
 عليها يوم الإطلاق إلا بتعدينها أو بمبادلتها مع من عدّنها.</p>
-<p class="dim">تُفتح الشبكة الرئيسية في 15 سبتمبر 2026. وحتى ذلك الحين تعمل الشبكة التجريبية،
-وعملاتها لا تساوي شيئاً بالتصميم.</p>
-<p class="dim"><strong>ومن يُشغّل عقدةً فليشترك في إشعارات الإصدارات</strong> على
-<a href="https://gitlab.com/WAMCoin/wam-coin">المستودع</a> —
-<span class="mono">Watch ▾ ← Custom ← Releases</span>. فبعض الإصدارات تُغيّر قاعدة إجماع،
-وعقدةٌ تبقى على القديم ترفضها الشبكة عند أول كتلةٍ تختلف عليها. وهي تُحذّرك في النهاية،
-في سجلٍّ لا يقرأه أحد. أمّا إشعار الإصدار فيصلك في المكان الذي أخذتَ منه البرنامج،
-قبل ذلك كله.</p>
+<p class="dim">فُتحت الشبكة الرئيسية في 15 سبتمبر 2026.</p>
+<p class="dim"><strong>ومن يُشغّل عقدةً فليتابع الإصدارات</strong>: على
+<a href="https://t.me/wam_coin_updates">تيليجرام</a>، أو على
+<a href="https://discord.gg/Gxvmrjy9Qb">ديسكورد</a>، أو بلا أيّ حساب، بقارئ خلاصات (RSS)
+و<a href="https://gitlab.com/WAMCoin/wam-coin/-/tags?format=atom">هذا العنوان</a>.
+فبعض الإصدارات تُغيّر قاعدة إجماع، وعقدةٌ تبقى على القديم ترفضها الشبكة عند أول كتلةٍ
+تختلف عليها. وهي تُحذّرك في النهاية، في سجلٍّ لا يقرأه أحد. أمّا الإعلان فيصلك قبل ذلك
+كله.</p>
 
 <p class="dim"><strong>ومجمّعٌ واحد ليس شبكة.</strong> يوجد مجمّع للمشروع على
-<a href="https://pool.wamcoin.org">pool.wamcoin.org</a>، ويجب أن توجد مجمّعاتٌ أخرى ليست
-لنا. فما يحفظ لامركزية السلسلة ليس تصميم المجمّع — المجمّع مركزيٌّ بطبيعته — بل أن يستطيع
+<a href="https://pool.wamcoin.org">pool.wamcoin.org</a>، والمجمّعات التي يديرها غيرنا
+مذكورة في <a href="https://wamcoin.org/mine/#which-pool">صفحة التعدين</a>. فما يحفظ لامركزية السلسلة ليس تصميم المجمّع — المجمّع مركزيٌّ بطبيعته — بل أن يستطيع
 المعدّن أن يرحل إلى مجمّعٍ يديره غيرنا، أو أن يعدّن وحده.
 و<a href="https://gitlab.com/WAMCoin/wam-coin/blob/main/docs/POOL_OPERATOR.md">POOL_OPERATOR.md</a>
-فيه كل شيء: البنية، والإعداد، والدفعات، وما يكلّفه التشغيل. ومن يُنشئ واحداً فليخبرنا،
-ويُذكَر هنا بجانب مجمّعنا.</p>
+فيه كل شيء: البنية، والإعداد، والدفعات، وما يكلّفه التشغيل. ومن يُنشئ واحداً يضيفه بنفسه
+إلى صفحة التعدين بطلب دمج.</p>
 
 <p class="dim"><strong>المؤسّس لا يعدّن، ولا يملك من WAM وحدةً واحدة</strong> — من كتلة
 التكوين إلى اليوم. واحتياطي المؤسّس في كتلة التكوين مقفولٌ بالإجماع حتى سبتمبر 2027، خمسة
@@ -633,40 +651,5 @@ does not.</p>
 
 </div>
 
-<script>
-// The only script on the page: turn the launch date into something a reader
-// can act on. It reads the clock and nothing else -- no network, no storage,
-// no cookies. The language switch above is deliberately CSS-only; this is here
-// because a countdown cannot be computed from a stylesheet.
-//
-// Both chips are written, not just the visible one. Which one is showing is a
-// CSS state this script cannot see, and guessing would leave the other stale
-// for anyone who then switches language.
-(function () {
-  var launch = Date.UTC(2026, 8, 15, 0, 0, 0);   // 15 September 2026, 00:00 UTC
-  var days = Math.ceil((launch - Date.now()) / 86400000);
-
-  var text = {
-    en: days > 1  ? 'Testnet running · mainnet in ' + days + ' days'
-      : days === 1 ? 'Testnet running · mainnet tomorrow'
-      : days === 0 ? 'Mainnet launches today'
-      :              'Mainnet live since 15 September 2026',
-
-    // Arabic marks 3-10 differently from 11+, and 1 and 2 differently again.
-    // "في 5 أيام" is right; "في 15 أيام" is not -- it is "في 15 يوماً".
-    ar: days > 10 ? 'الشبكة التجريبية تعمل · الإطلاق بعد ' + days + ' يوماً'
-      : days > 2  ? 'الشبكة التجريبية تعمل · الإطلاق بعد ' + days + ' أيام'
-      : days === 2 ? 'الشبكة التجريبية تعمل · الإطلاق بعد يومين'
-      : days === 1 ? 'الشبكة التجريبية تعمل · الإطلاق غداً'
-      : days === 0 ? 'الشبكة الرئيسية تُطلق اليوم'
-      :              'الشبكة الرئيسية تعمل منذ 15 سبتمبر 2026'
-  };
-
-  Object.keys(text).forEach(function (lang) {
-    var el = document.getElementById('status-' + lang);
-    if (el) el.textContent = text[lang];
-  });
-})();
-</script>
 </body>
 </html>

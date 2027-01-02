@@ -83,6 +83,16 @@ function duration(sec) {
   return `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h`;
 }
 
+/**
+ * The time that a number of blocks takes once the difficulty has settled. 120
+ * is what the chain aims for; it measures 24 blocks that hold 23 intervals
+ * (WAM_DGW_PAST_BLOCKS in wam-params.h).
+ */
+function blocksTime(blocks) {
+  const secondsPerBlock = 120 * 24 / 23;
+  return duration(blocks * secondsPerBlock);
+}
+
 function ago(ms) {
   if (!ms) return '—';
   return duration((Date.now() - ms) / 1000) + ' ago';
@@ -280,7 +290,7 @@ function renderStats(s) {
       text(sunsetNote,
         `Treasury fee ends at block ${(net.treasuryLastHeight || 0).toLocaleString()} — ` +
         `${net.blocksUntilTreasuryEnds.toLocaleString()} blocks ` +
-        `(~${duration(net.blocksUntilTreasuryEnds * 120)}). After that miners take 100%.`);
+        `(~${blocksTime(net.blocksUntilTreasuryEnds)}). After that miners take 100%.`);
     }
   }
 
@@ -335,9 +345,10 @@ function renderStats(s) {
   const tlsPort = ports.find((p) => p.tls);
   const chosen = tlsPort || (ports.length ? ports[0] : { port: 3333, tls: false });
   const scheme = chosen.tls ? 'stratum+ssl' : 'stratum+tcp';
+  // Our own miner: no other program mines this chain. On one line, because a
+  // line broken with a backslash does not paste into a Windows terminal.
   text($('connectCmd'),
-    `xmrig -a rx/wam -o ${scheme}://${host}:${chosen.port} \\\n` +
-    `      -u YOUR_W_ADDRESS.rig1 -p x --keepalive`);
+    `./wam-miner -o ${scheme}://${host}:${chosen.port} -u YOUR_ADDRESS.rig1 -t 4`);
 
   // ---- randomx -----------------------------------------------------------
   const rx = s.randomx || {};
@@ -359,7 +370,7 @@ function renderStats(s) {
         ? seed.toLocaleString()
         : '—');
   text($('seedRotate'), rx.nextRotationInBlocks
-    ? `${rx.nextRotationInBlocks} blocks (~${duration(rx.nextRotationInBlocks * 120)})`
+    ? `${rx.nextRotationInBlocks} blocks (~${blocksTime(rx.nextRotationInBlocks)})`
     : '—');
 
   text($('updatedAt'), `updated ${new Date(s.updatedAt || Date.now()).toLocaleTimeString()}`);
