@@ -53,6 +53,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path[:0] = [str(HERE), str(HERE / "lib")]
+import machines  # noqa: E402
 import quoted  # noqa: E402
 from wamssh import run as ask_server, UNREACHABLE  # noqa: E402
 
@@ -89,11 +90,8 @@ def mainnet():
 
 
 def servers():
-    """The same list deploy.sh and the borrowed-tool checks use."""
-    said = os.environ.get("WAM_TOOL_HOSTS") or re.search(
-        r'WAM_TOOL_HOSTS:-([^}]+)\}',
-        (HERE / "lib" / "elsewhere.sh").read_text(encoding="utf-8")).group(1)
-    return said.split()
+    """The machines that run (deploy/machines.txt), or the ones it is told."""
+    return os.environ.get("WAM_TOOL_HOSTS", "").split() or machines.addresses()
 
 
 def awake(hosts):
@@ -113,7 +111,7 @@ def judge(seen):
     said = []
     heights = [d["height"] for s in seen for d in s["doors"] if d["ok"]]
     best = max(heights, default=0)
-    machines = {d["address"] for s in seen for d in s["doors"] if d["ok"]}
+    nodes = {d["address"] for s in seen for d in s["doors"] if d["ok"]}
 
     for s in seen:
         carried = f", carried by {s['alias']}" if s["alias"] else ""
@@ -150,7 +148,7 @@ def judge(seen):
             who = s["alias"] or d["address"]
             said.append(("warn", f"{name}: {who} {d['why']}"))
 
-    if len(machines) == 1 and len(seen) > 1:
+    if len(nodes) == 1 and len(seen) > 1:
         said.append(("bad", "every open door leads to one machine: if it stops, "
                             "nobody new can join the network"))
     return said

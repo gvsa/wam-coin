@@ -6,7 +6,7 @@
 #  check_running_version.py -- do our machines run the version we publish?
 # ===========================================================================
 #
-#      python3 scripts/check_running_version.py 169.58.159.165 5.223.52.200
+#      python3 scripts/check_running_version.py 192.0.2.1 198.51.100.7
 #
 #  WHY THIS EXISTS, AND WHY THE EXISTING CHECKS COULD NOT ANSWER IT
 #

@@ -3,7 +3,7 @@
 #  move_testnet_pool.sh -- hold the published stratum ports for mainnet
 # ===========================================================================
 #
-#      bash scripts/move_testnet_pool.sh [HOST]
+#      bash scripts/move_testnet_pool.sh HOST
 #
 #  WHY
 #
@@ -33,7 +33,7 @@
 # ===========================================================================
 
 set -uo pipefail
-H="${1:-169.58.159.165}"
+H="${1:?the address of the machine the pool runs on}"
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'
 

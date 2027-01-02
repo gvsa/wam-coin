@@ -23,7 +23,8 @@ Two things hold from the first step to the last:
 | 4 | the founder signs nine files |
 | 4b | our host serves them, and they are fetched back and run |
 | 4c | `main`, the site, the laboratory, and the tag last |
-| 4d | our own nodes run it |
+| 4d | the three homes carry the files |
+| 4e | our own nodes run it |
 | 5 | the announcement, and one more sweep |
 
 ## 0. Attack it first
@@ -339,7 +340,22 @@ python3 scripts/check_mirrors.py
 runs it too, together with the question of step 0, for every home. A tag that is
 refused is corrected here. One that has left stays as it is.
 
-## 4d. Our own machines run it
+## 4d. The three homes carry the files
+
+Our host is one machine. Each home gets an entry for the tag on its releases
+page, with the title and the text of the note and the same files: nine archives,
+`SHA256SUMS` and `SHA256SUMS.asc`. An entry stays hidden until every file is up,
+where the home can hide one, and it is made once: nothing is deleted to be made
+again. A key that was made for it is taken back the same hour.
+
+```
+python3 scripts/check_release_homes.py v0.1.18
+```
+
+It reads what each home says about each file, without an account, and compares
+it with the signed list.
+
+## 4e. Our own machines run it
 
 ```
 bash scripts/upgrade_seeds.sh v0.1.18 --hosts "<the addresses that are up>"

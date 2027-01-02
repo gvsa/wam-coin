@@ -50,7 +50,8 @@ SCRIPTS_DIR="$HERE/scripts"
 
 HOSTS=("$@")
 if [ "${#HOSTS[@]}" -eq 0 ]; then
-    HOSTS=(169.58.159.165 5.223.52.200 13.140.33.187)
+    . "$HERE/scripts/lib/machines.sh"
+    HOSTS=($(wam_machines)) || exit 2
 fi
 
 GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m'

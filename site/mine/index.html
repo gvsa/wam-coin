@@ -66,6 +66,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
   <a href="/whitepaper/">whitepaper</a>
   <a href="/security/">security</a>
   <a href="/build/">build</a>
+  <a href="/developers/">developers</a>
   <a href="/pool/">pool</a>
   <a href="/rehearsals/">rehearsals</a>
   <a href="https://gitlab.com/WAMCoin/wam-coin/-/blob/main/docs/MINE.md">source</a>
@@ -76,6 +77,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
 <p>Linux, Windows, or a Mac with an Apple chip. About 2 GB of free memory. Nothing else.</p>
 <p><strong>Every command here is for the live chain.</strong> Mainnet opened at 00:00 UTC on 15 September 2026 and these coins are real ones. This page taught the test network until 19 September, with mainnet as an afterthought at the bottom -- so a reader who followed it from the top made a <code>twam1</code> address, pointed it at the live pool, and hashed for nothing until he reached a paragraph explaining why. The test network still exists for people developing against it; it is not on this page, and it is not where you start.</p>
 <p>The Linux commands are first because they are the ones strangers have been running since August. <a href="#windows">Windows</a> and <a href="#macos">macOS</a> are below them and both are new in v0.1.8 — including what each operating system will say about the files when you first run them, which is explained there rather than left to surprise you.</p>
+<p>The commands fetch the programs from wamcoin.org. The same files are on the releases page of <a href="https://gitlab.com/WAMCoin/wam-coin/-/releases">GitLab</a>, <a href="https://github.com/WAMcoin-official/wamcore/releases">GitHub</a> and <a href="https://gitea.com/WAMCoin/wam-coin/releases">Gitea</a>, signed with the same key.</p>
 <h2 id="linux-nine-lines">Linux — nine lines</h2>
 <pre><code>curl -LO https://wamcoin.org/downloads/v0.1.18/wam-coin-v0.1.18-x86_64-linux-gnu.tar.gz
 curl -LO https://wamcoin.org/downloads/v0.1.18/wam-miner-v0.1.18-x86_64-linux-gnu.tar.gz
@@ -270,7 +272,8 @@ node. That is real money; do not leave it running.</code></pre>
 <p>That is also what the miner in our Discord meant by "I'm running the pool locally". He was doing it the hard way, before this existed.</p>
 <h2 id="when-it-does-not-work">When it does not work</h2>
 <p><strong><code>incorrect password attempt</code> in the log.</strong> There is no password. The node writes <code>&lt;datadir&gt;/.cookie</code> at startup and clients read it, so <code>wam-cli</code> needs the same <code>-datadir=</code> as the daemon. A leftover <code>wam.conf</code> carrying <code>rpcuser</code>/<code>rpcpassword</code> fights the cookie; delete those two lines.</p>
-<p><strong><code>accepted</code> stays at 0.</strong> Usually the wrong address format — it must start with <code>wam1</code>. An address beginning <code>twam1</code> belongs to the test chain and the pool refuses it.</p>
+<p><strong>"the pool refused to authorize".</strong> The address is wrong. It must begin with <code>wam1</code>, <code>W</code> or <code>w</code>; one that begins with <code>twam1</code> is for the test network. Copy the address, do not retype it.</p>
+<p><strong><code>accepted</code> stays at 0.</strong> On a pool, the first one can take a few minutes on a slow machine. When you mine alone, with <code>--solo</code>, this number counts blocks, and it stays at 0 until you find one.</p>
 <p><strong>No block ever found.</strong> Normal. One machine among many finds one rarely, which is what the pool is for; your share of what the pool finds is paid to your address anyway.</p>
 <h2 id="your-balance-will-say-zero-and-that-is-normal">Your balance will say zero, and that is normal</h2>
 <p>Two things stand between your machine working and a number appearing in your wallet, and the first of them is a consensus rule rather than anything a pool decided.</p>

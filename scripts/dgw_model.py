@@ -9,7 +9,8 @@
 
 WHY THIS EXISTS
 
-docs/ROADMAP.md section 2.7 says:
+The launch plan, docs/ROADMAP.md as it stood until 31 December 2026, said in
+section 2.7:
 
     Point 20x hashrate at it for an hour, then remove it
     proves DGWv3 absorbs and recovers

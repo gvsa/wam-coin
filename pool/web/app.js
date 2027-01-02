@@ -345,9 +345,10 @@ function renderStats(s) {
   const tlsPort = ports.find((p) => p.tls);
   const chosen = tlsPort || (ports.length ? ports[0] : { port: 3333, tls: false });
   const scheme = chosen.tls ? 'stratum+ssl' : 'stratum+tcp';
+  // Our own miner: no other program mines this chain. On one line, because a
+  // line broken with a backslash does not paste into a Windows terminal.
   text($('connectCmd'),
-    `xmrig -a rx/wam -o ${scheme}://${host}:${chosen.port} \\\n` +
-    `      -u YOUR_W_ADDRESS.rig1 -p x --keepalive`);
+    `./wam-miner -o ${scheme}://${host}:${chosen.port} -u YOUR_ADDRESS.rig1 -t 4`);
 
   // ---- randomx -----------------------------------------------------------
   const rx = s.randomx || {};

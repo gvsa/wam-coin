@@ -58,6 +58,8 @@ from collections import defaultdict
 # means the default datadir, which on both servers is the TESTNET node. Asked
 # to check mainnet, they all quietly checked testnet.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(sys.path[0], "lib"))
+import machines                              # noqa: E402
 from wamcli import flags as _wamcli_flags   # noqa: E402
 
 RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\033[0m"
@@ -82,12 +84,8 @@ RED = "\033[31m"; GRN = "\033[32m"; YEL = "\033[33m"; BLD = "\033[1m"; OFF = "\0
 #
 # With no such file every peer reads as a stranger, which makes this report
 # noisier and never wrong.
-OURS = {
-    "169.58.159.165": "ours (Germany)",
-    "5.223.52.200": "ours (Singapore)",
-    "13.140.33.187": "ours (US-east)",
-    "127.0.0.1": "localhost",
-}
+OURS = {address: f"ours ({place})" for place, address in machines.running()}
+OURS["127.0.0.1"] = "localhost"
 
 
 def _known():

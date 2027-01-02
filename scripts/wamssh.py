@@ -8,7 +8,7 @@
 #
 #      from wamssh import run, UNREACHABLE
 #
-#      rc, out = run("169.58.159.165", "wam-cli -testnet getblockcount")
+#      rc, out = run("192.0.2.1", "wam-cli -testnet getblockcount")
 #      if rc == UNREACHABLE:
 #          warn("could not ask: " + out)      # NOT a finding
 #

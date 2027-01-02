@@ -59,9 +59,11 @@ GRN=$'\033[32m'; RED=$'\033[31m'; YLW=$'\033[33m'; BLD=$'\033[1m'; OFF=$'\033[0m
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 
-# The machines this project runs. Kept here rather than discovered, because a
-# discovered list is a list that grows a machine nobody meant to upgrade.
-HOSTS="169.58.159.165 5.223.52.200 13.140.33.187"
+# The machines this project runs: a written list and not a discovered one, which
+# would grow a machine nobody meant to upgrade.
+. "$ROOT/scripts/lib/machines.sh"
+HOSTS="$(wam_machines)" || exit 2
+HOSTS="${HOSTS//$'\n'/ }"
 
 # EVERY NODE SERVICE ON THE HOST, NOT ONLY MAINNET.
 #
@@ -102,7 +104,9 @@ ok()   { printf '  %s%s%s    %s\n' "$GRN" "ok" "$OFF" "$*"; }
 warn() { printf '  %s%s%s  %s\n' "$YLW" "warn" "$OFF" "$*"; }
 bad()  { printf '  %s%s%s  %s\n' "$RED" "FAIL" "$OFF" "$*"; }
 
-SSH="ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o BatchMode=yes"
+# accept-new: a machine seen for the first time is taken, and one whose identity
+# changed is refused. An address can belong to somebody else since the last run.
+SSH="ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
 
 echo
 printf '%s\n' "=================================================================="

@@ -66,6 +66,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:2.2rem 0}
   <a href="/mine/">mine</a>
   <a href="/whitepaper/">whitepaper</a>
   <a href="/security/">security</a>
+  <a href="/developers/">developers</a>
   <a href="/pool/">pool</a>
   <a href="/rehearsals/">rehearsals</a>
   <a href="https://gitlab.com/WAMCoin/wam-coin/-/blob/main/docs/BUILD.md">source</a>
@@ -161,7 +162,7 @@ RANDOMX_LIB="$PWD/../../build/randomx/build/librandomx.a" \
 <p>There is deliberately <strong>no pure-JavaScript fallback</strong>. A pool that silently degraded to a fake hash function would accept every share and pay out on work nobody did.</p>
 <hr>
 <h2 id="8-building-for-windows">8. Building for Windows</h2>
-<p>There is no <code>.exe</code> in any release yet. This is how one is made, and anybody who runs it is doing something useful: a Windows binary this project has not verified on a second machine is a binary verified on one.</p>
+<p>The Windows files of a release are made this way. Anybody who repeats it is doing something useful: a binary verified on one machine is a binary verified on one.</p>
 <p><strong>Ubuntu 24.04, not 22.04.</strong> 22.04 ships mingw with GCC 10.3, Bitcoin Core v28 requires C++20, and upstream's own <code>doc/dependencies.md</code> puts the floor at GCC 11.1. On 22.04 the build spends forty minutes cross-compiling boost, bdb, libevent and sqlite and <em>then</em> configure refuses. <code>scripts/build_windows.sh</code> checks the compiler in its first second so that cannot happen again.</p>
 <p>On Windows, WSL is enough — in PowerShell as administrator:</p>
 <pre><code>wsl --install -d Ubuntu-24.04</code></pre>
@@ -201,6 +202,18 @@ bash scripts/build_macos.sh</code></pre>
 <p>Then the same proof the Windows section ends with, and for the same reason:</p>
 <pre><code>bash scripts/test/test_platform_consensus.sh out/macos-$(uname -m)</code></pre>
 <p><strong>Apple Silicon is the one that has been proven.</strong> An Intel Mac has not been built or synced by anyone yet, so if you have one, that run is worth more to this project than a second arm64 one.</p>
+<hr>
+<h2 id="10-building-for-linux-on-arm">10. Building for Linux on ARM</h2>
+<p>For a 64-bit ARM computer with Linux and glibc 2.35 or newer. The programs are built on an ordinary x86-64 machine, in a folder outside your home: the last command refuses an archive that carries the name of whoever built it.</p>
+<pre><code>sudo apt install g++-aarch64-linux-gnu
+bash scripts/fetch-upstream.sh
+bash scripts/build_linux.sh --arch aarch64
+bash scripts/package_release.sh --arch aarch64 --version v0.1.18</code></pre>
+<p>The archives land in <code>out/release/</code>, with <code>aarch64-linux-gnu</code> in their names.</p>
+<p>The tests cannot run on the machine that builds. Copy these to the ARM computer and run them there before you trust the build:</p>
+<pre><code>./randomx-tests                        # build/randomx/build-aarch64/
+./test_bitcoin --run_test='wam_*'      # build/wam-core/src/test/
+./wam-miner --self-test                # in the miner's archive</code></pre>
 <hr>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <p><strong><code>randomx.h: No such file or directory</code></strong> <code>CPPFLAGS</code> is not pointing at <code>build/randomx/src</code>. That directory is the include root, not <code>build/randomx</code>.</p>

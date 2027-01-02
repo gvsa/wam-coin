@@ -11,7 +11,7 @@
 
  WHY THIS EXISTS, AND WHAT IT COST TO LEARN
 
- docs/ROADMAP.md section 5 says, in full:
+ docs/ROADMAP.md section 5 says:
 
  wam:quote-begin
      WAM inherits Core's codebase and its vulnerabilities. A fork that stops

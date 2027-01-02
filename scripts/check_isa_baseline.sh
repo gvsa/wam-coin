@@ -237,14 +237,14 @@ for f in "$@"; do
             fi
 
             if [ "$ARM_ABOVE" -gt 0 ]; then
-                printf '  %-16s %s%-10s%s %-10s %sWILL CRASH on an M1%s\n' \
+                printf '  %-16s %s%-10s%s %-10s %sWILL CRASH (found SVE/BF16/I8MM)%s\n' \
                     "$(basename "$f")" "$RED" "$ARM_ABOVE" "$OFF" "$NEON" "$RED" "$OFF"
                 printf '%s' "$AD" | grep -nE \
                     '\bz[0-9]+\.[bhsd]\b|\b(bfdot|bfmmla|smmla|usdot)\b' \
                     | head -2 | sed 's/^/                   /'
                 FAIL=$((FAIL + 1))
             else
-                printf '  %-16s %s%-10s%s %-10s runs on any Apple Silicon\n' \
+                printf '  %-16s %s%-10s%s %-10s no SVE / BF16 / I8MM\n' \
                     "$(basename "$f")" "$GRN" "0" "$OFF" "$NEON"
                 [ "$ARM_DATA" -gt 0 ] && printf \
                     '                   %s%d match(es) discarded as data, not code%s\n' \
@@ -325,7 +325,7 @@ fi
 if [ "$FAIL" -eq 0 ]; then
     [ "$CHECKED" -gt 0 ] && printf ' %sall %d x86-64 binaries stay within the baseline%s\n' \
         "$GRN" "$CHECKED" "$OFF"
-    [ "$ARM_CHECKED" -gt 0 ] && printf ' %sall %d arm64 binaries run on any Apple Silicon%s\n' \
+    [ "$ARM_CHECKED" -gt 0 ] && printf ' %sall %d arm64 binaries contain no SVE, BF16, or I8MM%s\n' \
         "$GRN" "$ARM_CHECKED" "$OFF"
 else
     # Which floor was breached decides what to say and what to rebuild.

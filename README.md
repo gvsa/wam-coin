@@ -11,10 +11,14 @@ RandomX proof of work · DarkGravityWave v3 · 2-minute blocks · consensus-enfo
 [announcements](https://t.me/wam_coin_updates) · [discord](https://discord.gg/Gxvmrjy9Qb) ·
 [security](SECURITY.md)
 
-> Those five are the only official channels, and [CHANNELS.txt](CHANNELS.txt) is the
-> canonical copy of that list — plain text, so it can be signed and checked rather than
-> merely believed. A page that claims to be WAM but is not named there is not WAM. There
-> is no presale, no allocation to buy, and nobody who will ever ask you for funds.
+> [CHANNELS.txt](CHANNELS.txt) names every official channel — plain text, so it can be
+> signed and checked rather than merely believed. A page that claims to be WAM but is not
+> named there is not WAM. There is no presale, no allocation to buy, and nobody who will
+> ever ask you for funds.
+
+**Do you write code?** Take it, change it, publish what you make of it: you need nobody's
+permission. [Build on WAM](docs/DEVELOPERS.md) says where to begin, and which work the
+treasury pays for.
 
 ---
 
@@ -25,7 +29,7 @@ networking, script interpretation, UTXO management and wallet code are inherited
 codebase that has been adversarially reviewed for fifteen years. Retyping that would not
 make WAM more original — it would make it less safe.
 
-What this repository owns is the ~2,000 lines that actually make WAM different:
+What this repository owns is the 3,000 lines or so that actually make WAM different:
 
 ```
 src/wam/                 the consensus layer that is genuinely ours
@@ -82,30 +86,20 @@ curl -fs localhost:8081/api/health || echo "WAM node is down"
 
 ## Project status
 
-**Mainnet is live since 2026-09-15 00:00 UTC. The testnet still runs.**
+**Mainnet is live since 2026-09-15 00:00 UTC.**
 
 | | |
 |---|---|
 | Consensus code | compiles; 46 Boost test cases over the WAM consensus layer pass (`wam_devfee`, `wam_monetary`, `wam_pow`, `wam_vesting`) |
-| Testnet | running, seed nodes in Germany and Singapore, found by DNS |
+| Testnet | open, with no standing miner: a block comes when somebody mines one. To try things, a private chain is quicker (`-regtest`) |
 | Mainnet genesis | mined and committed — `d8d3debe…` |
 | Founder key | generated offline, on paper, never on a networked machine |
 | Founder reserve | fully time-locked; nothing spendable at launch |
-| Release | [v0.1.18](https://wamcoin.org/downloads/), signed with a key that is kept offline |
-| Independent review | two developers outside the project, both still reading — every finding that produced a change is in [SECURITY.md](SECURITY.md) |
+| Release | [v0.1.18](https://wamcoin.org/downloads/), signed with a key that is kept offline. The same files are on the releases page of [GitLab](https://gitlab.com/WAMCoin/wam-coin/-/releases), [GitHub](https://github.com/WAMcoin-official/wamcore/releases) and [Gitea](https://gitea.com/WAMCoin/wam-coin/releases) |
+| Independent review | people outside the project read this code, and are paid for what they find: each finding that was paid for, and what it was paid, is in [SECURITY.md](SECURITY.md) |
 | Registry | [SLIP-0044](https://github.com/satoshilabs/slips/blob/master/slip-0044.md) coin type **5718349** and [SLIP-0173](https://github.com/satoshilabs/slips/blob/master/slip-0173.md) prefix **`wam`** — merged into SatoshiLabs' registry, 2026-08-26 |
 | Library | [NBitcoin](https://github.com/MetacoSA/NBitcoin) — the C# library BTCPay Server and the .NET wallets build on — merged WAM's network definition as `d081293`, 2026-12-04 |
 | Paid security audit | **none** |
-
-Two developers outside the project have read this code. The first found two
-real security holes -- a Redis instance reachable without a password, and a
-share-accounting race -- both fixed; he still follows the repository and sends
-notes. The second began on 2026-08-21, intends to keep following it, and says
-he will bring colleagues who would each take a different area. That last part
-has not started and is written here as an intention, not a fact. The
-correspondence itself is not published here: it is a named reviewer's own
-letters and his to publish, not ours. What came out of it is in
-[SECURITY.md](SECURITY.md), finding by finding, with the fix beside each one.
 
 That is peer review, and peer review is not a paid audit. Nobody has been
 engaged to attack the consensus changes methodically and publish what they
@@ -117,11 +111,11 @@ paid in WAM at the rungs that file publishes. It is paid in WAM and in nothing
 else, which is stated there rather than left to be asked about.
 
 - **[docs/START_HERE.md](docs/START_HERE.md)** — run a node and mine, written for someone who has never done either ([بالعربية](docs/START_HERE_AR.md)).
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — the phased plan from here to a running network.
-- **[docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md)** — the irreversible steps.
-- **[docs/LAUNCH_DAY.md](docs/LAUNCH_DAY.md)** — the order things happen in on 15 September, and where the point of no return is.
+- **[docs/DEVELOPERS.md](docs/DEVELOPERS.md)** — build on WAM: what is open to you, where to begin, and the work that is paid.
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — where WAM stands, where it goes, and the decisions in force.
 - **[docs/TREASURY_CUSTODY.md](docs/TREASURY_CUSTODY.md)** — what holds the 5%, and the dated plan to stop it being one key.
 - **[docs/LISTING_PACKAGE.md](docs/LISTING_PACKAGE.md)** — every parameter an integrator needs.
+- **[docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md)** and **[docs/LAUNCH_DAY.md](docs/LAUNCH_DAY.md)** — how mainnet was launched, step by step, for whoever launches a chain of their own.
 
 ---
 
@@ -320,10 +314,11 @@ node server.js
 
 Dashboard on `http://localhost:8080/`, stratum on 3333 / 3334 / 3335.
 
-Miners authorize as `<W-address>.<worker>`:
+Miners authorize as `<address>.<worker>`, and they mine with [`wam-miner`](miner/README.md):
+no other program mines this chain.
 
 ```bash
-xmrig -a rx/wam -o stratum+tcp://pool.example.org:3333 -u W....rig1 -p x
+./wam-miner -o stratum+tcp://pool.example.org:3333 -u W....rig1 -t 4
 ```
 
 The pool refuses to start if `getblocktemplate` does not report a `devfee` field — an

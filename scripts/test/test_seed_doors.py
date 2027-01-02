@@ -19,6 +19,7 @@ ours and signed.
 import contextlib
 import importlib
 import io
+import os
 import pathlib
 import re
 import socket
@@ -31,6 +32,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parent / "lib")]
 import check_dnssec as dnssec      # noqa: E402
 import check_seed_doors as doors   # noqa: E402
+import machines                    # noqa: E402
 import quoted                      # noqa: E402
 import seed_door as door           # noqa: E402
 
@@ -268,6 +270,15 @@ rc, out = signed_check({"seed1.wamcoin.org": mine, "seed2.wamcoin.org": {
     "AD": False, "Answer": [{"type": 5, "data": "www.wamcoin.org."},
                             {"type": 1, "data": OURS}]}})
 case("an alias inside our own zone is not another operator", "!!" in out, out)
+
+# ---- who it knocks from ----------------------------------------------------
+os.environ.pop("WAM_TOOL_HOSTS", None)
+case("it knocks from the machines of the one list",
+     doors.servers() == machines.addresses(), doors.servers())
+os.environ["WAM_TOOL_HOSTS"] = "192.0.2.7 192.0.2.8"
+case("or from the ones it is told",
+     doors.servers() == ["192.0.2.7", "192.0.2.8"], doors.servers())
+del os.environ["WAM_TOOL_HOSTS"]
 
 print(f"\n  {len(failed)} failed\n" if failed else "\n  every case holds\n")
 sys.exit(1 if failed else 0)

@@ -14,4 +14,4 @@
 #  is missing.
 # ===========================================================================
 
-INSTALLED_HELPERS="wam-backup.sh test-backup-pass.sh wam-concentration-log.sh cert/wam-accept-cert cert/wam-send-cert cert/wam-reload-electrumx"
+INSTALLED_HELPERS="wam-backup.sh test-backup-pass.sh wam-concentration-log.sh cert/wam-accept-cert cert/wam-send-cert cert/wam-reload-electrumx cert/wam-reload-nginx"

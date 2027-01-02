@@ -50,7 +50,8 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 sys.path.insert(0, str(REPO / "scripts"))
-import quoted  # noqa: E402  -- needs the path above
+import machines  # noqa: E402  -- needs the path above
+import quoted  # noqa: E402
 
 
 def _read(p):
@@ -222,7 +223,7 @@ def main():
         # that -- so it is never mistaken for a pass.
         warn("no node answered, so nothing was compared")
         print(f"        declared: {want:#x}")
-        print("        Run it against a node:  --host 169.58.159.165")
+        print(f"        Run it against a node:  --host {machines.first()}")
         print()
         return 2
 

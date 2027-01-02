@@ -166,6 +166,9 @@ start good; touch nginx-says-no; give newer; [ $? != 0 ] && serves good && clean
 
 printf '\n%sthe sending side%s\n' "$BLD" "$OFF"
 tr -d '\r' < "$SENDER" | sed "s,^LIVE=.*,LIVE=\$SEND," > send
+start good; SEND="$W/newer" WAM_CERT_PEERS=" " bash send > said 2>&1 && grep -q "nobody to send it to" said && serves good \
+    && ok "with no other host to send it to, it says so" || bad "with no other host to send it to, it says so"
+export WAM_CERT_PEERS=another.host.test
 start good; SEND="$W/older" bash send > said 2>&1; [ $? != 0 ] && grep -q "DID NOT take it" said \
     && ok "a refusal is reported as one" || bad "a refusal is reported as one"
 start good; SEND="$W/newer" bash send > said 2>&1 && grep -q "accepted it" said && serves newer \

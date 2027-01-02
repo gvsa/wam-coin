@@ -149,7 +149,7 @@ def main() -> int:
 
         # ---- and nobody else, under any name -----------------------------
         for host in ("attacker.example", "wam-ops.attacker.example",
-                     "rebind.test:8080", "169.58.159.165", "example.com:80",
+                     "rebind.test:8080", "203.0.113.9", "example.com:80",
                      "[2001:db8::1]:9787", ""):
             st, body = ask(port, "/state.json", host)
             check(f"Host: {host or '(empty)'} is refused",

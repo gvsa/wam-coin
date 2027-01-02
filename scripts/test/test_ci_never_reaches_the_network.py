@@ -53,6 +53,9 @@ except ImportError:  # pragma: no cover
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import machines  # noqa: E402
+
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 
 GRN, RED, YLW, DIM, OFF = "\033[32m", "\033[31m", "\033[33m", "\033[2m", "\033[0m"
@@ -81,7 +84,7 @@ REFUSAL_VAR = {
     "scripts/test/test_platform_solo.sh": "WAM_ALLOW_CI_MINING",
 }
 
-OUR_HOSTS = ("169.58.159.165", "5.223.52.200", "13.140.33.187",
+OUR_HOSTS = (*(address for address, _, _ in machines.read()),
              "pool.wamcoin.org", "seed.wamcoin.org", "explorer.wamcoin.org")
 
 # A node reaching off the machine.

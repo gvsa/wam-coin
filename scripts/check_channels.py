@@ -322,6 +322,32 @@ def main():
         print(f"  {GRN}ok{OFF}    nothing here points at a GitHub name that is "
               f"gone")
 
+    # ---- 2c. and the front page shows every account -------------------
+    #
+    # "Those are the only accounts", it says under its links, in both
+    # languages. Until 31 December 2026 the links had neither GitHub nor
+    # Gitea, so our own front page called two homes of the source impostors.
+    page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+    absent = []
+    for language, start, end in (
+            ("English", '<div class="en">', "</div><!-- /en -->"),
+            ("Arabic", '<div class="ar" lang="ar"', "</div><!-- /ar -->")):
+        shown = find(page[page.index(start):page.index(end)])
+        absent += [f"{language}: {raw}" for u, raw in listed.items()
+                   if "@" not in u.split("/")[0]
+                   and not re.search(r"(^|\.)wamcoin\.(org|net)$",
+                                     u.split("/")[0])
+                   and u not in shown]
+    if absent:
+        print(f"  {RED}FAIL{OFF}  the front page says it shows our only "
+              f"accounts, and leaves out some of them")
+        for line in absent:
+            print(f"          {line}")
+        bad += 1
+    else:
+        print(f"  {GRN}ok{OFF}    the front page shows every account, in both "
+              f"languages")
+
     # ---- 3. every listed channel still answers ----------------------
     if args.offline:
         print(f"  {YLW}skipped{OFF}  reachability (--offline)")

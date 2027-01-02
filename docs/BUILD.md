@@ -243,9 +243,9 @@ fake hash function would accept every share and pay out on work nobody did.
 
 ## 8. Building for Windows
 
-There is no `.exe` in any release yet. This is how one is made, and anybody
-who runs it is doing something useful: a Windows binary this project has not
-verified on a second machine is a binary verified on one.
+The Windows files of a release are made this way. Anybody who repeats it is
+doing something useful: a binary verified on one machine is a binary verified
+on one.
 
 **Ubuntu 24.04, not 22.04.** 22.04 ships mingw with GCC 10.3, Bitcoin Core v28
 requires C++20, and upstream's own `doc/dependencies.md` puts the floor at GCC
@@ -362,6 +362,32 @@ bash scripts/test/test_platform_consensus.sh out/macos-$(uname -m)
 **Apple Silicon is the one that has been proven.** An Intel Mac has not been
 built or synced by anyone yet, so if you have one, that run is worth more to
 this project than a second arm64 one.
+
+---
+
+## 10. Building for Linux on ARM
+
+For a 64-bit ARM computer with Linux and glibc 2.35 or newer. The programs are
+built on an ordinary x86-64 machine, in a folder outside your home: the last
+command refuses an archive that carries the name of whoever built it.
+
+```bash
+sudo apt install g++-aarch64-linux-gnu
+bash scripts/fetch-upstream.sh
+bash scripts/build_linux.sh --arch aarch64
+bash scripts/package_release.sh --arch aarch64 --version v0.1.18
+```
+
+The archives land in `out/release/`, with `aarch64-linux-gnu` in their names.
+
+The tests cannot run on the machine that builds. Copy these to the ARM
+computer and run them there before you trust the build:
+
+```bash
+./randomx-tests                        # build/randomx/build-aarch64/
+./test_bitcoin --run_test='wam_*'      # build/wam-core/src/test/
+./wam-miner --self-test                # in the miner's archive
+```
 
 ---
 

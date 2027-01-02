@@ -89,6 +89,23 @@ BROKEN = [
      "200,000 blocks (~15 months) is judged with its own line", False),
 ]
 
+# The same claim said the other way round: how many blocks an hour, a day or a
+# week. (the sentence, should it be refused)
+RATES = [
+    ("Miners take 47.5 WAM a block and the chain makes thirty blocks an hour, so", True),
+    ("a chain that adds 720 blocks a day", True),
+    ("about 5,040 blocks per week", True),
+    ("نحو 720 كتلة في اليوم", True),
+    ("ثلاثون كتلة كل ساعة", True),
+    ("the chain makes about twenty-nine blocks an hour, so", False),
+    ("| Blocks | about 690 blocks a day |", False),
+    ("about 700 blocks a day", False),
+    ("نحو 690 كتلة في اليوم", False),
+    ("This paper said 9.1 months, 720 blocks a day, and both were wrong", False),
+    ("over the last 720 blocks, about a day", False),
+    ("one block an hour, late at night", False),
+]
+
 
 def main():
     bad = 0
@@ -108,7 +125,14 @@ def main():
             bad += 1
             print(f"  FAIL  should be {'refused' if want else 'let be'}: "
                   f"{line} / {after}")
-    print(f"\n  {len(WRONG) + len(RIGHT) + len(BROKEN)} sentences, "
+    for text, want in RATES:
+        found = list(counts.wrong_rates(text, A_BLOCK))
+        if bool(found) == want:
+            print(f"  ok    {'refused' if want else 'let be '}  {text}")
+        else:
+            bad += 1
+            print(f"  FAIL  should be {'refused' if want else 'let be'}: {text}")
+    print(f"\n  {len(WRONG) + len(RIGHT) + len(BROKEN) + len(RATES)} sentences, "
           f"{bad} judged wrongly\n")
     return 1 if bad else 0
 

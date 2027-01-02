@@ -232,6 +232,17 @@ def test_every_input_line_reaches_the_output():
 #  The pages as they are committed, which is what nginx serves
 # ---------------------------------------------------------------------------
 
+def test_a_file_without_an_extension_is_linked_to_the_source():
+    """COPYING has neither a dot nor a folder in its name, and the link to the
+    licence was left as it stood: relative, under the page."""
+    got = build_pages.resolve_link("../COPYING", "docs/DEVELOPERS.md")
+    assert got == build_pages.SOURCE_BROWSE + "COPYING", got
+    # A word that is no file here is still handed back, for the check at the
+    # end of the build to refuse.
+    got = build_pages.resolve_link("NOSUCHFILE", "README.md")
+    assert not got.startswith("http"), got
+
+
 def test_no_published_page_has_prose_where_code_belongs():
     bad = []
     for page in sorted((ROOT / "site").glob("**/index.html")):

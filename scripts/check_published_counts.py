@@ -222,6 +222,33 @@ def wrong_durations(line: str, seconds_a_block: float, after: str = ""):
                    true, UNITS[i][1])
 
 
+# The same claim the other way round. SECURITY.md said "thirty blocks an hour"
+# after every number of blocks with a time beside it had been put right.
+_RATE = re.compile(r"(?<![\w.])(\d[\d,']*|"
+                   + "|".join(sorted(NUMBER_WORDS, key=len, reverse=True))
+                   + r")\s+(?:blocks|كتلة|كتل)\s+(?:an?|per|each|every|في|كل)\s+"
+                   r"(?:(?P<hour>hour|(?:ال)?ساعة)|(?P<day>day|(?:ال)?يوم)|"
+                   r"(?P<week>week|(?:ال)?اسبوع))(?!\w)", re.I)
+_PER = {"hour": 3600, "day": 86400, "week": 7 * 86400}
+
+
+def wrong_rates(line: str, seconds_a_block: float):
+    """(what is written, the true number, its unit) for each "N blocks an hour"
+    that this chain does not make. Two in a hundred is rounding; the target of
+    120 seconds is four away from what the chain settles at. A sentence that
+    tells what was once said wrongly is let be."""
+    text = fold(line)
+    for m in _RATE.finditer(text):
+        before = re.split(r"[.;!?](?=\s)", text[:m.start()])[-1]
+        if re.search(r"\b(?:said|used to|wrong)\b", before, re.I):
+            continue
+        unit = next(u for u in _PER if m.group(u))
+        said = NUMBER_WORDS.get(m.group(1).lower()) or num(m.group(1))
+        true = _PER[unit] / seconds_a_block
+        if abs(said / true - 1) > 0.02:
+            yield m.group(0).strip(), true, unit
+
+
 # ---------------------------------------------------------------------------
 # What the repository actually contains
 # ---------------------------------------------------------------------------
@@ -556,16 +583,23 @@ def main() -> int:
         ]
         # What a day of blocks pays, to the treasury, to miners and together.
         a_day = [e["blocks_per_day"] * wam for wam in e["shares"]]
-        per_day = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*WAM\s+(?:a|per)\s+day", re.I)
+        per_day = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*WAM\s+(?:an?|per)\s+"
+                             r"(day|hour)", re.I)
         for rel in docs:
             lines = read(ROOT / rel).splitlines()
             for i, line in enumerate(lines, 1):
                 for m in per_day.finditer(fold(line)):
                     got = float(m.group(1).replace(",", ""))
-                    if min(abs(got - w) / w for w in a_day) > 0.01:
-                        bad(f"{rel}:{i} states {m.group(1)} WAM a day; "
-                            f"{e['blocks_per_day']:.0f} blocks a day pay "
-                            + ", ".join(f"{w:,.0f}" for w in a_day))
+                    unit = m.group(2).lower()
+                    pay = [w / (24 if unit == "hour" else 1) for w in a_day]
+                    if min(abs(got - w) / w for w in pay) > 0.01:
+                        bad(f"{rel}:{i} states {m.group(1)} WAM per {unit}; the "
+                            f"blocks of one {unit} pay "
+                            + ", ".join(f"{w:,.0f}" for w in pay))
+                for said, true, unit in wrong_rates(line, e["equilibrium"]):
+                    bad(f"{rel}:{i} says \"{said}\"; at "
+                        f"{e['equilibrium']:.4f} s a block the chain makes "
+                        f"{true:,.1f} in one {unit}")
                 for blocks, said, true, unit in wrong_durations(
                         line, e["equilibrium"], "".join(lines[i:i + 1])):
                     bad(f"{rel}:{i} puts {blocks:,} blocks at \"{said}\"; at "

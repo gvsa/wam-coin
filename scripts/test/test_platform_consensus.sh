@@ -198,7 +198,10 @@ if [ -n "$BLOCKS" ]; then
     SOURCE=(-networkactive=0 -dnsseed=0 -fixedseeds=0 -reindex -assumevalid=0)
     HOW="from the blocks it was given, with its network off"
 else
-    SOURCE=(-addnode=169.58.159.165 -addnode=5.223.52.200)
+    . "$HERE/scripts/lib/machines.sh"
+    SOURCE=()
+    for a in $(wam_machines); do SOURCE+=("-addnode=$a"); done
+    [ ${#SOURCE[@]} -gt 0 ] || exit 2
     HOW="from genesis, over the real network"
 fi
 "$WAMD" -testnet -datadir="$DATADIR_NATIVE" -rpcport="$RPCPORT" \

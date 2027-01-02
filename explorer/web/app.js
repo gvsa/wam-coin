@@ -31,6 +31,18 @@ function wam(sat, dp = 2) {
     { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
+/** A small difficulty is still a number. The pool's page has the same function,
+ *  and explorer/test/page.test.js holds the two together. */
+function difficulty(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const d = Number(value);
+  if (!Number.isFinite(d)) return '—';
+  if (d === 0) return '0';
+  return d < 1
+    ? d.toLocaleString(undefined, { maximumSignificantDigits: 3 })
+    : d.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
 function hashrate(hs) {
   if (!hs || hs <= 0) return '0 H/s';
   const u = ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s', 'PH/s'];
@@ -147,8 +159,7 @@ function renderTiles(s) {
     ? `tip ${c.bestBlockHash.slice(0, 10)}…` : '');
 
   text($('tHashrate'), hashrate(c.networkHashPerSecond));
-  text($('tDifficulty'), `difficulty ${Number(c.difficulty || 0)
-    .toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+  text($('tDifficulty'), `difficulty ${difficulty(c.difficulty)}`);
 
   if (sup) {
     text($('tSupply'), `${wam(sup.circulating, 0)} WAM`);
@@ -294,8 +305,7 @@ function renderBlocks(blocks) {
     cell(tr, ago(b.time));
     cell(tr, String(b.txCount ?? '—'), 'num');
     cell(tr, bytes(b.size), 'num');
-    cell(tr, Number(b.difficulty || 0).toLocaleString(undefined,
-      { maximumFractionDigits: 2 }), 'num');
+    cell(tr, difficulty(b.difficulty), 'num');
 
     const td = document.createElement('td');
     const span = document.createElement('span');

@@ -67,9 +67,14 @@ function test(name, fn) {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+// A machine of ours, whichever they are today, and strangers in the ranges
+// that exist to be written down.
+const { PLACES } = require('../lib/seeds');
+const [OWN, OWN_PLACE] = Object.entries(PLACES)[0];
+
 const PEERS = [
-    { addr: '169.58.159.165:19555', inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 7200 },
-    { addr: '5.223.52.200:19555',   inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 3600 },
+    { addr: '192.0.2.17:19555',     inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 7200 },
+    { addr: `${OWN}:19555`,         inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 3600 },
     { addr: '198.51.100.73:56797',   inbound: true,  subver: '/WAM:0.1.0/', conntime: now() - 600 },
     { addr: '203.0.113.42:19555',   inbound: true,  subver: '/WAM:0.1.0/', conntime: now() - 60 },
     { addr: '[2001:db8::dead]:19555', inbound: true, subver: '/WAM:0.2.0/', conntime: now() - 30 },
@@ -80,7 +85,7 @@ console.log('\n=== nothing leaks ===');
 
 test('no third-party address appears anywhere in the payload', () => {
     const out = JSON.stringify(net.build(PEERS, new Array(50), null));
-    for (const secret of ['198.51.100.73', '203.0.113.42', '2001:db8::dead',
+    for (const secret of ['192.0.2.17', '198.51.100.73', '203.0.113.42', '2001:db8::dead',
                           'abcdefghijklmnop.onion']) {
         assert.ok(!out.includes(secret), `payload contains ${secret}`);
     }
@@ -103,13 +108,12 @@ test('port numbers of third parties do not leak either', () => {
 test('our own seeds ARE named, because their addresses are public DNS', () => {
     const out = net.build(PEERS, [], null);
     const where = out.seeds.map((s) => s.where).sort();
-    assert.deepStrictEqual(where, ['Germany', 'Singapore']);
+    assert.deepStrictEqual(where, [OWN_PLACE]);
 });
 
 test('but even our seeds are named by place, not by address', () => {
     const out = JSON.stringify(net.build(PEERS, [], null));
-    assert.ok(!out.includes('169.58.159.165'), 'seed address is in the payload');
-    assert.ok(!out.includes('5.223.52.200'), 'seed address is in the payload');
+    assert.ok(!out.includes(OWN), 'seed address is in the payload');
 });
 
 test('a seed connected twice is listed once, not twice', () => {
@@ -118,8 +122,8 @@ test('a seed connected twice is listed once, not twice', () => {
     // on the page whose entire purpose is to report decentralisation
     // honestly. Seen on the live node the first time this ran.
     const both = [
-        { addr: '5.223.52.200:19555', inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 3000 },
-        { addr: '5.223.52.200:41234', inbound: true,  subver: '/WAM:0.1.0/', conntime: now() - 2900 }
+        { addr: `${OWN}:19555`, inbound: false, subver: '/WAM:0.1.0/', conntime: now() - 3000 },
+        { addr: `${OWN}:41234`, inbound: true,  subver: '/WAM:0.1.0/', conntime: now() - 2900 }
     ];
     const o = net.build(both, [], null);
     assert.strictEqual(o.seeds.length, 1, 'one place, one entry');

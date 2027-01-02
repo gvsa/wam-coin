@@ -54,6 +54,7 @@ import sys
 import pathlib as _pathlib
 import sys as _sys
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent / "lib"))
+import machines  # noqa: E402
 import quoted  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -67,11 +68,13 @@ RED = "\033[31m"; GRN = "\033[32m"; BLD = "\033[1m"; OFF = "\033[0m"
 # file would withdraw it from nothing. That is the test for this list -- an
 # address belongs here when it is already public by our own decision, not when
 # it is convenient.
+#
+# Our own are read from deploy/machines.txt. The ones that are gone stay
+# declared: the binaries of their time carry them, and the list says so.
 # wam:quote-begin
 DECLARED = {
-    "169.58.159.165": "seed node, Germany; in DNS and in every published binary",
-    "5.223.52.200":   "seed node, Singapore; in DNS and in every published binary",
-    "13.140.33.187":  "seed node, Singapore (earlier host); same",
+    **{a: f"a machine of ours, {p}; in DNS" for p, a in machines.running()},
+    **{a: f"was ours, {p}; in old binaries" for p, a in machines.gone()},
     "8.8.8.8":        "Google public resolver, named in DNS troubleshooting",
     "1.1.1.1":        "Cloudflare public resolver, same",
     "9.9.9.9":        "Quad9 public resolver, same",

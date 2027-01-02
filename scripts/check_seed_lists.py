@@ -3,38 +3,31 @@
 # Distributed under the MIT software license, see COPYING.
 #
 # ===========================================================================
-#  check_seed_lists.py -- our own seeds are one list, and every page that
-#                         names them names the same ones
+#  check_seed_lists.py -- our machines are one list, and every tool reads it
 # ===========================================================================
 #
 #      python3 scripts/check_seed_lists.py
 #
 #  WHY THIS EXISTS
 #
-#  explorer/lib/seeds.js held three seed addresses with their countries, and
-#  explorer/lib/network.js held its own copy with two. Nobody updated the
-#  second one when the third seed arrived, and nothing could notice: a peer
-#  at the missing address was simply counted as an ordinary stranger.
+#  On 22 November 2026 the explorer said "1 of them a WAM seed" while its own
+#  node was connected to two of ours: explorer/lib/network.js kept a copy of
+#  the list, and nobody had added the third machine to it. That copy went, and
+#  thirteen tools went on keeping theirs.
 #
-#  On 2026-11-22 the explorer said:
-#
-#      73 CONNECTED NOW -- 2 out, 71 in, 1 of them a WAM seed
-#
-#  while getpeerinfo on that node, at that moment, listed both 5.223.52.200
-#  and 13.140.33.187 as connected. The number was 2. The founder saw the 1
-#  and asked why it had been 2 before.
-#
-#  network.js now reads the list from seeds.js, so there is one place to add
-#  a seed. This exists so that the day somebody writes a second list again --
-#  in a page, a script, a config -- it is refused rather than discovered by a
-#  reader of a dashboard.
+#  A copy is wrong twice. It is short on the day a machine joins. And on the
+#  day a machine leaves it goes on knocking at an address that belongs to
+#  somebody else by then.
 #
 #  WHAT IT CHECKS
 #
-#    seeds.js parses and names at least one seed       the list exists
-#    network.js does not define its own seed map       no second copy
-#    every file that hard-codes a seed address names   no short list
-#      all of them
+#    deploy/machines.txt can be read             there is a list
+#    the explorer names those machines exactly   it runs without this tree, so
+#                                                it keeps a copy, compared here
+#    no other code writes one of the addresses   there is no second list
+#    an address that is gone is written nowhere  not in a page either
+#    ssh is never told to skip the identity      an address that changed hands
+#      check                                     must be refused, not entered
 # ===========================================================================
 
 import re
@@ -43,119 +36,118 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import machines  # noqa: E402
 import quoted  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
-GRN, RED, YLW, BLD, OFF = '\033[32m', '\033[31m', '\033[33m', '\033[1m', '\033[0m'
+GRN, RED, BLD, OFF = '\033[32m', '\033[31m', '\033[1m', '\033[0m'
+
+LIST = 'deploy/machines.txt'
+EXPLORER = 'explorer/lib/seeds.js'
+
+# Places that carry an address of ours by design, and why.
+CARRIES = {
+    LIST: 'the list',
+    EXPLORER: 'compared with the list below',
+    'contrib/seeds/nodes_main.txt': 'compiled into the node; changes with a release',
+    'contrib/seeds/nodes_test.txt': 'compiled into the node; changes with a release',
+}
+
+# Prose may name a machine that runs. Code may not: it reads the list.
+PROSE = ('.md', '.txt', '.html')
+
+SKIPS_IDENTITY = re.compile(
+    r'StrictHostKeyChecking["\']?[=\s,"\']+no\b|'
+    r'UserKnownHostsFile["\']?[=\s,"\']+/dev/null')
 
 failures = []
-notes = []
 
 
 def ok(msg):
     print(f'  {GRN}ok{OFF}    {msg}')
 
 
-def bad(msg, detail=''):
+def bad(msg, lines=()):
     print(f'  {RED}FAIL{OFF}  {msg}')
-    if detail:
-        for line in detail.splitlines():
-            print(f'        {line}')
+    for line in lines:
+        print(f'        {line}')
     failures.append(msg)
 
 
-def read(rel):
-    p = ROOT / rel
-    return p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
-
-
 print()
-print(f'{BLD}our seeds are one list{OFF}')
+print(f'{BLD}our machines are one list{OFF}')
 print()
 
-# ---- 1. the one list -------------------------------------------------------
-seeds_js = read('explorer/lib/seeds.js')
-if seeds_js is None:
-    bad('explorer/lib/seeds.js is not here')
+# ---- 1. the list -----------------------------------------------------------
+try:
+    runs = {address: place for place, address in machines.running(ROOT / LIST)}
+    gone = {address: place for place, address in machines.gone(ROOT / LIST)}
+except (OSError, ValueError) as e:
+    bad(f'{LIST} cannot be read', [str(e)])
     sys.exit(1)
+ok(f'{LIST} names ' + ', '.join(f'{p} ({a})' for a, p in runs.items()))
 
-m = re.search(r'const\s+PLACES\s*=\s*\{(.*?)\n\};', seeds_js, re.S)
-if not m:
-    bad('explorer/lib/seeds.js has no PLACES map',
-        'That is the one list every other page is supposed to read.')
-    sys.exit(1)
-
-PLACES = dict(re.findall(r"'([0-9.]+)'\s*:\s*'([^']+)'", m.group(1)))
-if not PLACES:
-    bad('PLACES is empty')
-    sys.exit(1)
-
-ok(f'seeds.js names {len(PLACES)} seed(s): '
-   + ', '.join(f'{a} ({w})' for a, w in sorted(PLACES.items())))
-
-# ---- 2. nobody keeps a second copy -----------------------------------------
-net_js = read('explorer/lib/network.js')
-if net_js is None:
-    bad('explorer/lib/network.js is not here')
+# ---- 2. the explorer's copy ------------------------------------------------
+try:
+    m = re.search(r'const\s+PLACES\s*=\s*\{(.*?)\};',
+                  (ROOT / EXPLORER).read_text(encoding='utf-8'), re.S)
+    places = dict(re.findall(r"'([0-9a-fA-F.:]+)'\s*:\s*'([^']+)'",
+                             m.group(1))) if m else {}
+except OSError:
+    places = {}
+if places == runs:
+    ok('the explorer names exactly those')
 else:
-    literal = re.search(
-        r'const\s+OWN_SEEDS\s*=\s*\{\s*\n\s*\'[0-9.]',
-        net_js)
-    if literal:
-        bad('explorer/lib/network.js defines its own seed map',
-            'That is the second list, and the second list goes short.\n'
-            'Build OWN_SEEDS from the PLACES exported by seeds.js.')
-    else:
-        ok('network.js keeps no list of its own')
+    bad(f'{EXPLORER} names other machines than the list does',
+        [f'the list      {runs}', f'the explorer  {places}'])
 
-# ---- 3. and no file names only some of them --------------------------------
-#
-# A file is allowed to not mention seeds at all. What it may not do is name
-# some of them and not the others: that is a list written by hand, going
-# stale the next time one is added.
-addrs = set(PLACES)
-short = []
-
-# The files of the repository, asked of git: a tree somebody has built in also
-# holds other people's sources, and links that lead nowhere on this system.
-tracked = subprocess.run(['git', 'ls-files', '-z'], cwd=str(ROOT),
-                         capture_output=True, text=True, encoding='utf-8')
-if tracked.returncode != 0:
-    print(f'  {YLW}!!{OFF}    git could not list the tree, so no file was read')
+# ---- 3. no second list, and nobody goes where we are gone from -------------
+r = subprocess.run(['git', 'ls-files', '-z'], cwd=str(ROOT),
+                   capture_output=True, text=True, encoding='utf-8')
+if r.returncode != 0:
+    print('  !!    git could not list the tree, so no file was read')
     sys.exit(2)
 
-for rel in filter(None, tracked.stdout.split('\0')):
-    path = ROOT / rel
-    if path.suffix.lower() not in ('.js', '.py', '.sh', '.json', '.conf', '.yml', '.yaml'):
-        continue
+second, stale, blind = [], [], []
+for rel in filter(None, r.stdout.split('\0')):
     try:
-        # A file that QUOTES a seed address -- a comment explaining the list,
-        # a report being recorded -- is not a file keeping a second list. The
-        # marks are honoured here the way every other text-scanning check in
-        # this repository honours them; see scripts/lib/quoted.py.
-        text = quoted.strip_quoted(path.read_text(encoding='utf-8',
-                                                  errors='replace'))
-    except OSError:
-        continue
-    named = {a for a in addrs if a in text}
-    if named and named != addrs:
-        missing = ', '.join(sorted(addrs - named))
-        short.append(f'{rel} names {len(named)} of {len(addrs)}, missing {missing}')
+        text = quoted.strip_quoted((ROOT / rel).read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError):
+        continue                                    # a picture, or gone
+    for n, line in enumerate(text.splitlines(), 1):
+        if SKIPS_IDENTITY.search(line):
+            blind.append(f'{rel}:{n}  {line.strip()[:90]}')
+        if rel in CARRIES:
+            continue
+        for address in {**runs, **gone}:
+            if not re.search(rf'(?<![\d.]){re.escape(address)}(?![\d.]*\d)', line):
+                continue
+            if address in gone:
+                stale.append(f'{rel}:{n}  {address} ({gone[address]})')
+            elif not rel.endswith(PROSE):
+                second.append(f'{rel}:{n}  {address} ({runs[address]})')
 
-if short:
-    # This is a warning rather than a failure: a runbook quoting one host, or
-    # a test fixture using a single address, is legitimate. It is printed so
-    # a short list is seen rather than assumed.
-    print()
-    print(f'  {YLW}note{OFF}  {len(short)} file(s) name some seeds and not others:')
-    for s in short[:12]:
-        print(f'        {s}')
-    if len(short) > 12:
-        print(f'        ... and {len(short) - 12} more')
-    notes.extend(short)
+if second:
+    bad(f'{len(second)} line(s) of code write the address of a machine by hand',
+        second + ['', f'Read it from {LIST}: scripts/lib/machines.py or .sh.'])
 else:
-    ok('no file names only part of the list')
+    ok('no code keeps a list of its own')
+
+if stale:
+    bad(f'{len(stale)} line(s) still name an address that is not ours any more',
+        stale + ['', 'A tool must not go there, and a page must not send anybody.',
+                 'A record of the past is quoted: scripts/lib/quoted.py.'])
+else:
+    ok('nothing names an address that is not ours any more')
+
+# ---- 4. a machine that is not the one we knew is refused -------------------
+if blind:
+    bad(f'{len(blind)} line(s) tell ssh not to check which machine answered',
+        blind + ['', 'StrictHostKeyChecking=accept-new takes a new machine and '
+                 'refuses a changed one.'])
+else:
+    ok('ssh always checks which machine answered')
 
 print()
 if failures:
@@ -163,6 +155,6 @@ if failures:
     print()
     sys.exit(1)
 
-print(f'{GRN}{BLD}  the seeds are named in one place and read from it{OFF}')
+print(f'{GRN}{BLD}  the machines are named in one place and read from it{OFF}')
 print()
 sys.exit(0)

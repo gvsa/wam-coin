@@ -24,17 +24,17 @@
 //
 //  WHY THE ADDRESSES ARE COUNTED AND NOT THE NAMES
 //
-//  seed1, seed2 and seed3 all resolve to every machine we run. Three names
-//  on two hosts is not three seeds, and a page about decentralisation that
-//  counted names would be flattering itself. Distinct addresses that answer
+//  One machine may carry several names, and one name several machines. Three
+//  names on two hosts is not three seeds, and a page about decentralisation
+//  that counted names would be flattering itself. Distinct addresses that answer
 //  is the number that means something, and this paragraph promised it would
 //  become 3 on its own the day a third machine existed, with no code change.
 //
 //  Half of that was true. US-east arrived and the count did move to 3 by
 //  itself -- and the page then read "3 WAM seed nodes / Germany · Singapore",
 //  because PLACES below is a hand-written map and nobody added the row. The
-//  count measures the network; the names are copied from ops/ops.py by hand,
-//  and the copy drifted. The founder found it by reading his own panel.
+//  count measures the network; the names are a copy of deploy/machines.txt,
+//  and scripts/check_seed_lists.py refuses a copy that differs from it.
 //
 //  NO ADDRESS IS EVER RETURNED. Only counts and, for our own seeds, the
 //  country. A list of who runs a node is a list of who to attack.
@@ -55,9 +55,7 @@ const P2P_PORT = { main: 9555, test: 19555, regtest: 29555 };
 // Places we already publish for our own machines. Anything else stays
 // unnamed: this is a public page.
 const PLACES = {
-    '169.58.159.165': 'Germany',
-    '5.223.52.200': 'Singapore',
-    '13.140.33.187': 'US'
+    '5.223.52.200': 'Singapore'
 };
 
 function reachable(host, port, timeoutMs) {

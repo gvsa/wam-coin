@@ -1,0 +1,6 @@
+#!/bin/sh
+# A renewed certificate is a file. nginx shows the old one until it is told.
+#
+#     install -m 755 deploy/cert/wam-reload-nginx /usr/local/bin/wam-reload-nginx
+#     ln -s /usr/local/bin/wam-reload-nginx /etc/letsencrypt/renewal-hooks/deploy/
+nginx -t -q && systemctl reload nginx

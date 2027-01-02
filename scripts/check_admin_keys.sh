@@ -13,8 +13,8 @@
 #  On 18 September 2026 two entries on the operations panel had been yellow
 #  for days:
 #
-#      nodes agree                    unknown   13.140.33.187 could not be read
-#      deployed code is origin/main   unknown   13.140.33.187 could not be read
+#      nodes agree                    unknown   US-east could not be read
+#      deployed code is origin/main   unknown   US-east could not be read
 #
 #  The host was healthy and answered by hand in three seconds. The cause was
 #  one line out of `ssh -v`: the panel spawned its shell checks through the

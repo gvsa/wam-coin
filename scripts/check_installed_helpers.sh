@@ -21,6 +21,7 @@
 #      wam-send-cert                by certbot, the host that renews
 #      wam-accept-cert              by sshd, the hosts that are sent the result
 #      wam-reload-electrumx         by certbot, the hosts with an ElectrumX
+#      wam-reload-nginx             by certbot, the hosts with a web server
 #
 #  So a change to one of them can be written, reviewed, committed, pushed,
 #  deployed to all three machines and still not be running anywhere. Nothing

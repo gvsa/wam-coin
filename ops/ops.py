@@ -87,11 +87,10 @@ REPO = os.path.dirname(HERE)
 PORT = int(os.environ.get("WAM_OPS_PORT", "9787"))
 STATE = os.path.join(HERE, "state.json")
 
-HOSTS = [
-    ("Germany", "169.58.159.165"),
-    ("Singapore", "5.223.52.200"),
-    ("US-east", "13.140.33.187"),
-]
+sys.path.insert(0, os.path.join(REPO, "scripts", "lib"))
+import machines  # noqa: E402
+
+HOSTS = machines.running()
 
 # Services that are expected on a host. A host that has never run one is not
 # failing by not running it -- the pool lives on one machine only -- so the
@@ -493,8 +492,8 @@ def portable(argv):
     filesystem and its own HOME, and therefore its own ~/.ssh. On 18
     September that cost two panel entries:
 
-        nodes agree                    unknown   13.140.33.187 could not be read
-        deployed code is origin/main   unknown   13.140.33.187 could not be read
+        nodes agree                    unknown   US-east could not be read
+        deployed code is origin/main   unknown   US-east could not be read
 
     while the same two checks run by hand from the operator's shell said
     "all 3 nodes agree" and "every deployed checkout is origin/main". The
@@ -579,7 +578,7 @@ SLOW_EVERY = 600
 # divergence on US-east at all. The panel showed the third host's checkout in
 # its card and no check ever read it.
 #
-# Derived from HOSTS now, so a fourth machine is one line in one place.
+# Derived from HOSTS now, and HOSTS from deploy/machines.txt.
 ALL_IPS = [ip for _, ip in HOSTS]
 
 CHECKS = [
@@ -596,14 +595,14 @@ CHECKS = [
                                   + ALL_IPS, 180),
     ("everyone can follow mainnet", [sys.executable,
                                      "scripts/check_peer_versions.py",
-                                     "--node", "169.58.159.165",
+                                     "--node", ALL_IPS[0],
                                      "--network", "mainnet"], 200),
     # Added 2026-09-15, an hour into mainnet, because nothing on this panel
     # asked who was writing the chain -- and one party had just written 80 of
     # the first 82 blocks. 54 launch checks, and not one of them looked.
     ("no one party writes the chain", [sys.executable,
                                        "scripts/check_concentration.py",
-                                       "--node", "169.58.159.165",
+                                       "--node", ALL_IPS[0],
                                        "--network", "mainnet"], 600),
     ("nodes agree", ["bash", "scripts/check_nodes_agree.sh"] + ALL_IPS, 150),
     # Added 2026-11-01, the day "nodes agree" went red and said less than it
@@ -629,7 +628,7 @@ CHECKS = [
     # sweeps, and this was the service it never looked at.
     ("electrum servers answer and agree",
      [sys.executable, "scripts/check_electrum.py",
-      "--node", "169.58.159.165", "--network", "mainnet",
+      "--node", ALL_IPS[0], "--network", "mainnet",
       "electrum.wamcoin.org", "electrum2.wamcoin.org"], 200),
     # Their own row, because these are not ours: cup runs one, in Seoul, and
     # Jeeves runs the other, on machines we hold no ssh on and should not. A
@@ -640,7 +639,7 @@ CHECKS = [
     # the operator, or to take the endpoint out of the entry.
     ("a server we do not own agrees",
      [sys.executable, "scripts/check_electrum.py",
-      "--node", "169.58.159.165", "--network", "mainnet",
+      "--node", ALL_IPS[0], "--network", "mainnet",
       "wam.zcd.lol", "wamcoin.vslabs.co.in"], 150),
     ("deployed code is origin/main",
      ["bash", "scripts/check_deployed_code.sh"] + ALL_IPS, 300),
@@ -650,6 +649,13 @@ CHECKS = [
     ("listing entries match source", [sys.executable,
                                       "scripts/check_listing_entry.py"], 120),
 ]
+
+
+# Agreement is not a property one machine has: with a single one these two can
+# only ever say "could not check", and a line that never changes is not read.
+if len(ALL_IPS) < 2:
+    CHECKS = [c for c in CHECKS if c[0] not in
+              ("nodes agree", "the same keys get a shell everywhere")]
 
 
 def collector():

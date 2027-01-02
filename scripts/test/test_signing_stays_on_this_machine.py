@@ -54,7 +54,7 @@ passes = 0
 # crosses a bridge has crossed a network.
 REMOTE = ["203.0.113.9", "198.51.100.4", "10.0.0.5", "192.168.1.50",
           "172.17.0.2", "2001:db8::1", "example.com", "node.internal",
-          "0.0.0.0", "169.58.159.165"]
+          "0.0.0.0", "192.0.2.1"]
 
 LOCAL = ["127.0.0.1", "127.0.0.53", "::1", "[::1]", "localhost", "LOCALHOST"]
 
